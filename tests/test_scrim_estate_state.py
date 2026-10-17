@@ -86,6 +86,19 @@ class RedIpResolution(unittest.TestCase):
                     red_stage.stage_red_tlaloc(args, comp, {}, Path(td) / "run")
             self.assertIs(seen["placement"], placed)
 
+    def test_the_pipeline_ctx_carries_the_estates_run_id(self):
+        """The private red bridge is named from the deploy's run id; an invented one
+        re-points red01 at a bridge that does not exist (live 2026-10-17: the scrim
+        crashed on the missing attribute, and the deploy resume that supplied a fresh id
+        failed red01's provisioning)."""
+        with tempfile.TemporaryDirectory() as td:
+            comp = Path(td)
+            (comp / "estate-state.json").write_text(
+                '{"schema_version": 1, "identity": {"run_id": "run-abc",'
+                ' "scoring_vm_id": 1000}, "run": {"last_phase": 8}}')
+            ctx = red_stage._PipelineCtx(comp, SimpleNamespace(), "/tmp/key")
+        self.assertEqual(ctx.run_id, "run-abc")
+
 
 if __name__ == "__main__":
     unittest.main()

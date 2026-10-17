@@ -345,7 +345,7 @@ def stage_red(args, comp, creds, run_dir):
 class _PipelineCtx:
     """The little `ctx` the deploy pipeline's phase 7 expects.
 
-    `plant_assume_breach` reads comp_dir / ssh_key / engine_vmid / red_ip /
+    `plant_assume_breach` reads comp_dir / ssh_key / engine_vmid / red_ip / run_id /
     state / comp_id and saves a state document; the harness has `args` and
     `comp` instead. One adapter, so both callers run the SAME v2 deploy.
     """
@@ -353,6 +353,11 @@ class _PipelineCtx:
     def __init__(self, comp, args, ssh_key, engine_vmid=None):
         self.comp_dir = Path(comp)
         self.comp_id = getattr(args, "comp_id", None) or self.comp_dir.name
+        # The deploy's own run id: the private red bridge is named from it, and a re-stage
+        # that invents a new one re-points red01 at a bridge that does not exist (live
+        # 2026-10-17: the scrim crashed on the missing attribute; the deploy resume that
+        # supplied a fresh id failed red01's provisioning).
+        self.run_id = core.read_state(self.comp_dir).get("run_id")
         self.ssh_key = str(ssh_key)
         self.ssh_key_abs = str(ssh_key)
         self.engine_vmid = engine_vmid
