@@ -266,7 +266,7 @@ The entrypoint calls `verifier.cli.run()` (Ctrl-C → 130) and re-exports the ga
 - `check_plant_coverage()` fails closed (see [usage-agents.md](usage-agents.md#verify-competitionpy)). `record_coverage` clears a machine's stale failures on a clean replant. The golden plant records `{box}-golden` / `{box}-golden-slot{N}` (slot configs name machines identically, so keys mustn't collide) on every completion path; a skip guarantees the record exists without erasing a prior failure; an `alpine_services`-tolerated failure is recorded since it's a real golden gap. A failure on any slot's golden flags every team copy.
 - `check_round_loop(fix=…)` is consumed by main and FAILs for the current run; `--fix-round-loop` POSTs start/unpause, then rerun verify.
 - Exit code: isolation and misconfig are never optional (a failed isolation check means teams can reach each other now; a misconfig missing on one clone breaks the same-misconfigs fairness guarantee). Down services are soft unless `--strict-services`.
-- Remote loops (`check_domains`, misconfig probes) use the 8-worker pool (pure SSH/agent probes) and re-serialize aggregation, so output and exit codes are unchanged (`tests/test_parallel_verify.py`).
+- Remote loops (`check_domains`, misconfig probes) use the 8-worker pool (pure SSH/agent probes) and re-serialize aggregation, so output and exit codes are unchanged (`tests/verify/test_parallel_verify.py`).
 
 ## generate-packet.py
 
