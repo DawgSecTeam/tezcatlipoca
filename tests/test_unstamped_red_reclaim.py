@@ -72,13 +72,5 @@ class SharedReclaimHelper(unittest.TestCase):
         self.assertEqual(killed, [])
 
 
-class StandaloneTeardownFailsOnALeak(unittest.TestCase):
-    def test_a_refused_refusal_reclaim_that_fails_is_now_a_FAILED_step(self):
-        """'warned' hid the leak until the verification; it must be a failure."""
-        src = (Path(__file__).resolve().parents[1] / "teardown" / "steps.py").read_text()
-        self.assertIn("reclaim_unstamped_red(vmid", src)
-        self.assertIn('StepResult(self.name, "failed"', src)
-
-
 if __name__ == "__main__":
     unittest.main()

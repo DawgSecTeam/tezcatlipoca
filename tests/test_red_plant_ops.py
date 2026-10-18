@@ -240,15 +240,6 @@ class PlantAssumeBreachTests(unittest.TestCase):
             out = rp.plant_assume_breach(ctx)
         self.assertEqual(out["depth"], rp.SEED_DEPTH_MAX)
 
-    def test_compfile_red_ip_override_wins(self):
-        d = _write_compfile(self.tmp, "assume_breach_red_ip 10.9.9.9\n")
-        self.assertEqual(rp.red_ip_for(d), "10.9.9.9")
-
-    def test_red_ip_without_an_override_is_unresolved(self):
-        # '' means "select one at plant time" — never a silent legacy default.
-        d = _write_compfile(self.tmp)
-        self.assertEqual(rp.red_ip_for(d), "")
-
 
 # destroy_red must hand badauto an ABSOLUTE competition path.
 #

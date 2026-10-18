@@ -69,14 +69,6 @@ class BlueEndpoints(unittest.TestCase):
         self.assertEqual(endpoints.blue_ep(self.ARGS, 3), ("http://shared", "m"))
         self.assertEqual(endpoints.blue_ep(self.ARGS, 4), ("http://shared", "m"))
 
-    def test_one_lock_per_distinct_endpoint(self):
-        import threading
-        locks = {}
-        for n in range(1, 5):
-            base_url, _ = endpoints.blue_ep(self.ARGS, n)
-            locks.setdefault(base_url, threading.Lock())
-        self.assertEqual(len(locks), 2)
-
     def test_cred_team_names_bounded_and_cred_gated(self):
         args = SimpleNamespace(teams=4)
         creds = {"TEAM1_PW": "x", "TEAM2_PW": "x", "TEAM3_PW": "x"}

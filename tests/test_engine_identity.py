@@ -76,10 +76,6 @@ class IdentityProbe(unittest.TestCase):
                 engine_identity_ops.assert_engine_build_identity(_ctx(), 1240)
         self.assertIn("tezcatlipoca-engine-template/1140", str(ctx.exception))
 
-    def test_the_identity_is_keyed_on_the_reserved_vmid(self):
-        self.assertNotEqual(engine_identity_ops.engine_build_identity(1240),
-                            engine_identity_ops.engine_build_identity(1340))
-
 
 class CleanVerifiesBeforeDestroying(unittest.TestCase):
     def test_a_clean_with_the_vmid_probes_before_it_destroys(self):

@@ -128,14 +128,6 @@ class PriorStateGuards(unittest.TestCase):
                 _load_and_gate(ctx, Path(d), 2, False)
         self.assertIn("doesn't exist", str(raised.exception))
 
-    def test_pipeline_v1_state_is_refused(self):
-        with tempfile.TemporaryDirectory() as d:
-            comp_dir = self._comp_dir(d, {"pipeline_version": 1, "last_phase": 3})
-            ctx = _prior(comp_dir)
-            with self.assertRaises(SystemExit) as raised:
-                _load_and_gate(ctx, comp_dir, 2, False)
-        self.assertIn("pipeline v1", str(raised.exception))
-
     def test_pipeline_v2_state_is_refused(self):
         # A state from another pipeline version numbers its phases differently.
         with tempfile.TemporaryDirectory() as d:

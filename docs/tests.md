@@ -116,7 +116,6 @@ the pytest run above rather than this table.
 | `tests/_deploy_patch.py` | Not a test: `dpatch(name)` patches one name in every `deploy_lib` module that binds it |
 | `test_deploy_phases.py` | Phase-boundary defects offline: golden hash loop (every box, unmanaged included), the `--from-phase` resume guard, phase 6's always-persist coverage repair |
 | `test_deploy_phase_units.py` | Per-phase units for `deploy_lib/phases/` with every infra call patched |
-| `test_pipeline_api.py` | `create-competition.py --plan-only` runs through `pipeline_api` |
 | `test_engine_steps.py` | `engine_cmd_ops`: every remote step names itself on failure, and Quotient `.env` secrets never appear in argv |
 | `test_redeploy_state.py` | Redeploy's state writes go through the document API; its Linux hardening order holds (sudoers grant before DNS fix) |
 | `test_jump_parallel.py` | `build_jump_vms` runs satellites concurrently (bound 4) without dropping one or turning a hard abort into a partial build |

@@ -98,11 +98,6 @@ class PortalApp(unittest.TestCase):
         self.assertEqual(self.login("admin", "adminpw", admin).status_code, 200)
         self.assertEqual(admin.post("/api/admin/access", json={"open": True}).status_code, 200)
 
-    def test_unauthenticated_requests_get_401(self):
-        self.assertEqual(self.client.get("/api/me").status_code, 401)
-        self.assertEqual(self.client.post("/api/console", json={"box": "web01"}).status_code, 401)
-        self.assertEqual(self.client.get("/api/admin/teams").status_code, 401)
-
     def test_wrong_password_and_refused_accounts(self):
         self.assertEqual(self.login("team1", "nope").status_code, 401)
         self.assertEqual(self.login("scoring", "s").status_code, 401)
@@ -273,8 +268,11 @@ class PortalApp(unittest.TestCase):
         self.assertEqual([r["team"] for r in rows], ["team1"])
 
     def test_unauthenticated_requests_get_401(self):
+        self.assertEqual(self.client.get("/api/me").status_code, 401)
         self.assertEqual(self.client.get("/api/requests").status_code, 401)
         self.assertEqual(self.client.post("/api/requests", json={"box": "web01"}).status_code, 401)
+        self.assertEqual(self.client.post("/api/console", json={"box": "web01"}).status_code, 401)
+        self.assertEqual(self.client.get("/api/admin/teams").status_code, 401)
 
     def test_resolved_status_frees_the_box_for_a_new_request(self):
         self.login("team1", "t1pw")

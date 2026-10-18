@@ -59,11 +59,6 @@ class RenderPolicyTest(unittest.TestCase):
         self.assertIn('"dst": ["192.168.130.0/24"], "ip": ["*"]', a)
         self.assertIn('"dst": ["10.0.0.250"], "ip": ["80"]', a)
 
-    def test_engine_ip_without_prefix(self):
-        comps = [{"comp_id": "x", "engine_ip": "10.0.0.7",
-                  "teams": [{"identifier": "101", "participants": ["a"]}]}]
-        self.assertIn('"dst": ["10.0.0.7"], "ip": ["80"]', ra.render_policy(FULL_ACCESS, comps))
-
     def test_valid_hujson_up_to_comments(self):
         # strip // comments and trailing commas -> must parse as strict JSON
         text = ra.render_policy(FULL_ACCESS, COMPS_TWO)

@@ -84,14 +84,6 @@ class ReportVerifyLine(unittest.TestCase):
         self.assertTrue(manifest["verify"]["interim"])
         self.assertIn("interim deploy-time verify-competition.py exit 1", text)
 
-    def test_the_report_marks_the_interim_reading(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            test_path = Path(tmp)
-            (test_path / "test.json").write_text(json.dumps(
-                {"verify": {"exit_code": 1, "interim": True, "log": "verify.log"}}))
-            text = a_report.render_report_skeleton(test_path)
-        self.assertIn("interim deploy-time verify-competition.py exit 1", text)
-
     def test_reports_an_authoritative_verify_plainly(self):
         with tempfile.TemporaryDirectory() as tmp:
             test_path = Path(tmp)

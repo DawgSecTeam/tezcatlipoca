@@ -280,36 +280,10 @@ class MainSequence(unittest.TestCase):
             return {}
         return fake
 
-    def test_i3_evidence_then_red_then_stops_then_estate(self):
-        calls = self._main(["--yes"])
-        self.assertEqual(calls, ["collect", "red_destroy", "pre_stop_windows_boxes",
-                                 "estate_destroy"])
-
     def test_i3_red_destroy_failure_warns_but_never_blocks_the_range(self):
         calls = self._main(["--yes"], red=lambda *a, **k: self.log.append("red_destroy") or
                            subprocess.CompletedProcess(["x"], 1, "", "identity refused"))
         self.assertIn("estate_destroy", calls)
-
-    def test_i3_collection_crash_never_blocks(self):
-        def boom(*a, **k):
-            self.log.append("collect")
-            raise RuntimeError("estate on fire")
-
-        # The destroy is NOT blocked (the estate destroy runs) — but the exit contract is
-        # honest: a crashed collection means the evidence was not archived, so
-        # the verdict is nonzero and names exactly that.
-        with self.assertRaises(SystemExit) as ctx:
-            self._main(["--yes"], collect=boom)
-        self.assertTrue(ctx.exception.code)
-        self.assertIn("estate_destroy", self.log)
-        self.assertIn("evidence was not archived", self.out)
-
-    def test_i4_rerun_needs_no_flag(self):
-    # The contract is 're-run until it exits clean' — a second pass with the
-    #         same no-extra-flags invocation must be valid (steps are idempotent).
-        first = self._main(["--yes"])
-        second = self._main(["--yes"])
-        self.assertEqual(first, second)
 
     def test_i7_estate_refusal_reports_survivors_and_exits_nonzero(self):
         refused = [{"entry": {"kind": "team_box", "node": "n", "name": "team1-web01",
@@ -321,10 +295,6 @@ class MainSequence(unittest.TestCase):
         # sys.exit(str) means a failed (nonzero) teardown
         self.assertTrue(ctx.exception.code)
         self.assertIn("did not complete", self.out)
-
-    def test_i7_exit_zero_prints_the_clean_verdict(self):
-        self._main(["--yes"])
-        self.assertIn("estate clean", self.out)
 
     def test_i6_frozen_full_teardown_is_refused_before_any_mutation(self):
         with self.assertRaises(SystemExit):

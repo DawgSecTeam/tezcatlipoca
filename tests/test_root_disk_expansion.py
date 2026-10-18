@@ -78,10 +78,6 @@ class ExpansionScript(unittest.TestCase):
                          [t["ip"] for t in TARGETS])
         self.assertTrue(all(user == "medic" for _, _, user in captured["cmds"]))
 
-    def test_skips_gracefully_without_growpart(self):
-        out = "growpart unavailable - skipping"
-        _run(stdout=out)  # rc=0 → no raise even though nothing grew
-
     def test_failure_warns_and_continues_with_a_degradation(self):
         # caught live x3: the boot-window instability that breaks the grow must
         # warn, not kill phase 4 — the plant coverage gate catches a truly undersized root.

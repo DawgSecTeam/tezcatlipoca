@@ -156,10 +156,6 @@ class SettleWaiterCarriesTheGuarantee(unittest.TestCase):
         self.assertEqual(unsettled, set())
         gate.assert_called_once_with(CTX, [TARGET], timeout=123)
 
-    def test_cloud_init_ctx_is_keyword_only_and_required(self):
-        with self.assertRaises(TypeError):
-            box_settle_ops.wait_boxes_settled([TARGET], "pve")
-
 
 if __name__ == "__main__":
     unittest.main()

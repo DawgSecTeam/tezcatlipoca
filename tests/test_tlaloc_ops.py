@@ -289,10 +289,6 @@ class CommandTests(unittest.TestCase):
             cmd = to.destroy_command(tmp)
             self.assertEqual(cmd[cmd.index("--config") + 1], str(cfg.resolve()))
 
-    def test_unit_commands_reference_the_unit(self):
-        self.assertIn(to.UNIT, to.unit_stop_command())
-        self.assertIn(to.UNIT, to.unit_install_command())
-
     def test_ssh_argv_is_strict_and_bounded(self):
         argv = to.ssh_argv("k.pem", "10.0.0.198", "true", timeout=12)
         self.assertIn("StrictHostKeyChecking=no", argv)

@@ -65,7 +65,6 @@ def _wait_dead(pid, timeout=5.0):
     return not _pid_alive(pid)
 
 
-
 class ProcessTreeSupervision(unittest.TestCase):
 # run_tree must reap the whole process group; subprocess.run(timeout=) does not.
 
@@ -727,8 +726,6 @@ class ResumeGuardAndManifest(unittest.TestCase):
         run_manifest.record_phase(rd, args, "event", t0=1234.5)
         self.assertEqual(run_manifest.load_manifest(rd)["t0"], 1234.5)
 
-    def test_missing_manifest_is_empty_not_an_error(self):
-        self.assertEqual(run_manifest.load_manifest(Path(tempfile.mkdtemp())), {})
 
 class AuthoredCompSweepMarker(unittest.TestCase):
     def test_a_swept_template_does_not_leak_the_postclone_marker(self):

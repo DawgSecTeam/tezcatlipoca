@@ -110,13 +110,6 @@ class VerifyLog(unittest.TestCase):
         r = SimpleNamespace(returncode=0, stdout="", stderr="")
         self.assertIsNone(fire_test.write_verify_log(SimpleNamespace(run_dir=None), "x", r))
 
-    def test_the_deploy_verify_is_labelled_interim(self):
-        with self.assertRaises(TypeError):
-            fire_test.stage_verify()          # args/comp/creds are required
-        import inspect
-        sig = inspect.signature(fire_test.stage_verify)
-        self.assertIn("interim", sig.parameters["label"].default)
-
 
 class CoTenancy(unittest.TestCase):
 

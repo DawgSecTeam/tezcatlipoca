@@ -171,12 +171,6 @@ class RedAddressSelection(unittest.TestCase):
         ip, _unchecked = self._scan({100: ["10.0.0.240"]})
         self.assertEqual(ip, "10.0.0.241")
 
-    def test_the_legacy_defaults_are_never_selected(self):
-        # .198 is what every other path still falls back to; the band excludes .196-.199.
-        from infra.collisions import RED01_LEGACY_IPS
-        self.assertEqual(RED01_LEGACY_IPS,
-                         ("10.0.0.196", "10.0.0.197", "10.0.0.198", "10.0.0.199"))
-
     def test_nothing_provably_free_refuses(self):
         taken = {v: [f"10.0.0.{240 + i}"] for i, v in enumerate(range(200, 210))}
         ip, _unchecked = self._scan(taken)

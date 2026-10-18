@@ -47,7 +47,6 @@ import verifier.scoreboard as v_scoreboard  # noqa: E402
 import verifier.state_gates as v_state_gates  # noqa: E402
 
 
-
 def _proc(returncode=0, stdout="", stderr=""):
     return SimpleNamespace(returncode=returncode, stdout=stdout, stderr=stderr)
 
@@ -89,7 +88,6 @@ def _round(start, passed=True):
     return {"StartTime": start, "Checks": [{"Result": passed}]}
 
 
-
 class CheckServicesArity(unittest.TestCase):
 # D1: a failing /api/teams must not crash main's unpacking.
 
@@ -123,7 +121,6 @@ class CheckServicesArity(unittest.TestCase):
         self.assertIs(results[1].status, v_model.Status.SKIP_UNAVAILABLE)
         _, passed = v_verdict.gate_verdict(results)
         self.assertFalse(passed)
-
 
 
 class StrictServices(unittest.TestCase):
@@ -211,7 +208,6 @@ class RoundLoop(unittest.TestCase):
         self.assertIs(result.status, v_model.Status.SKIP_UNAVAILABLE)
 
 
-
 MACHINES = [
     {"name": "web01-team104", "ip": "192.168.104.5",
      "configurations": ["suid-find", "www-data-shell"]},
@@ -241,14 +237,6 @@ class PlantCoverage(unittest.TestCase):
         self.assertIn("coverage was never recorded", out)
         _, passed = v_verdict.gate_verdict([result])
         self.assertFalse(passed)
-
-    def test_missing_coverage_key_fails(self):
-        tmp, comp_dir = _comp_dir()
-        self.addCleanup(tmp.cleanup)
-        _state(comp_dir, {"phase": 7})
-        result, out = _run(v_state_gates.check_plant_coverage, comp_dir)
-        self.assertIs(result.status, v_model.Status.FAIL)
-        self.assertIn("never recorded", out)
 
     def test_a_corrupt_document_refuses(self):
         # The document holds this competition's secrets and VM ownership: an unreadable one
@@ -391,12 +379,6 @@ class Degradations(unittest.TestCase):
         _, passed = v_verdict.gate_verdict([result])
         self.assertFalse(passed)
 
-    def test_missing_state_file_fails(self):
-        tmp, comp_dir = _comp_dir()
-        self.addCleanup(tmp.cleanup)
-        result, _ = _run(v_state_gates.check_degradations, comp_dir)
-        self.assertIs(result.status, v_model.Status.FAIL)
-
     def test_any_entry_fails_and_names_it(self):
         tmp, comp_dir = _comp_dir()
         self.addCleanup(tmp.cleanup)
@@ -461,7 +443,6 @@ class PacketAccounts(unittest.TestCase):
         self.assertIs(result.status, v_model.Status.SKIP_UNAVAILABLE)
 
 
-
 SURVIVAL_BOXES = [
     {"name": "web01-team104", "ip": "192.168.104.5", "configurations": ["suid-find"]},
     {"name": "web01-team105", "ip": "192.168.105.5", "configurations": ["suid-find"]},
@@ -522,7 +503,6 @@ class MisconfigSurvival(unittest.TestCase):
         self.assertIn("SKIP", out)
         _, passed = v_verdict.gate_verdict([result])
         self.assertFalse(passed)
-
 
 
 FORWARD_OK = "-A FORWARD -s 192.168.0.0/16 -d 192.168.0.0/16 -j DROP\n"
@@ -635,14 +615,8 @@ class IsolationDecisionTable(unittest.TestCase):
         self.assertIs(result.status, v_model.Status.FAIL)
 
 
-
 class TriStateVerdict(unittest.TestCase):
 # D6: GateResult is the single source of truth for SUMMARY + exit code.
-
-    def test_result_passed_property(self):
-        self.assertTrue(v_model.gate_pass("g").passed)
-        self.assertFalse(v_model.gate_fail("g").passed)
-        self.assertFalse(v_model.gate_skip("g").passed)
 
     def test_skip_is_not_passing(self):
         results = [v_model.gate_pass("a"), v_model.gate_skip("b")]

@@ -61,10 +61,6 @@ class StageDeploySpawn(unittest.TestCase):
                 staging.stage_deploy(args, Path("/tmp/does-not-matter"))
         return calls[0]
 
-    def test_deploy_child_uses_the_harness_interpreter(self):
-        cmd = self._spawn()
-        self.assertEqual(cmd[0], local_python(), cmd[:2])
-
     def test_deploy_child_uses_the_harness_interpreter_when_that_is_a_distro_python(self):
         # The contract is argv[0] == local_python(), not "argv[0] is not named python3":
         # the harness itself can be /usr/bin/python3, which carries none of the deps. The

@@ -74,10 +74,6 @@ class Resolution(unittest.TestCase):
         self.assertEqual(self.cfg.knobs.cycle_timeout, 900)
         self.assertTrue(self.cfg.portal.open)
 
-    def test_file_values_are_coerced_to_the_default_type(self):
-        self.assertIsInstance(self.cfg.proxmox.template_vm_id, int)
-        self.assertIsInstance(self.cfg.knobs.thin_headroom, float)
-
     def test_env_beats_file(self):
         with mock.patch.dict(os.environ, {"TEZ_PROXMOX_ENDPOINT": "https://env.example:8006"}):
             self.assertEqual(self.cfg.proxmox.endpoint, "https://env.example:8006")

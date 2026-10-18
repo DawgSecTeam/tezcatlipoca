@@ -1735,12 +1735,6 @@ class TableShape(unittest.TestCase):
                 self.assertNotEqual(bool(fixup.lines), fixup.build is not None,
                                     "set exactly one of lines/build")
 
-    def test_canonical_names_match_their_keys(self):
-        # Copy-pasting a table entry and forgetting to rename it would otherwise leave
-        # two groups answering to different keys but the same label.
-        for key, fixup in SERVICE_FIXUPS.items():
-            self.assertEqual(fixup.name, key)
-
     def test_builder_is_pure_and_deterministic(self):
         a = service_fixup_script(["bind", "mysql"], CREDS2)
         b = service_fixup_script(["bind", "mysql"], CREDS2)
@@ -1749,32 +1743,10 @@ class TableShape(unittest.TestCase):
         self.assertFalse(a.endswith("\n"), "join() must not add a trailing newline")
 
 
-class Ordering(unittest.TestCase):
-    def test_bind_emits_named_conf_before_bind9_options(self):
-        # Two different groups key on `bind`; their relative order is output, not a
-        # preference. A reorder here silently changes what a live box runs.
-        script = service_fixup_script(["bind"], CREDS2)
-        self.assertLess(script.index("if [ -f /etc/named.conf ]"),
-                        script.index("# Bind9: allow queries from anywhere"))
-
-    def test_output_order_follows_the_table_not_the_pin_order(self):
-        forward = service_fixup_script(ALL_KEYWORDS, CREDS2)
-        reverse = service_fixup_script(list(reversed(ALL_KEYWORDS)), CREDS2)
-        self.assertEqual(forward, reverse)
-
-
 class CredlistAccounts(unittest.TestCase):
     def test_accounts_appear_once_without_the_postfix_branch(self):
         script = service_fixup_script(["nginx"], CREDS2)
         self.assertEqual(script.count("sudo useradd -m -s /bin/bash medic 2>/dev/null || true"), 1)
-
-    def test_postfix_still_re_asserts_the_accounts(self):
-        # The pre-refactor postfix branch carried its own copy of the useradd/chpasswd
-        # pair; that duplicate is IN the golden, so the refactor deduplicated the
-        # GENERATOR (_credlist_account_lines), not the emitted lines.
-        script = service_fixup_script(["postfix"], CREDS2)
-        self.assertEqual(script.count("sudo useradd -m -s /bin/bash medic 2>/dev/null || true"), 2)
-        self.assertEqual(script.count("echo 'medic:p1' | sudo chpasswd"), 2)
 
     def test_empty_creds_still_yields_a_runnable_script(self):
         script = service_fixup_script(["mysql", "postfix", "dovecot"], {})

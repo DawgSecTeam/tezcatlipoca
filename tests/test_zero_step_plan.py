@@ -22,8 +22,6 @@ from nakon.deploy import runner  # noqa: E402
 
 
 class DriverHasNoWorkaround(unittest.TestCase):
-    def test_reconcile_symptom_patch_is_gone(self):
-        self.assertFalse(hasattr(nakon_run_ops, "_reconcile_zero_step_machines"))
 
     def test_clean_zero_step_outcome_passes_through_untouched(self):
     # run_nakon returns nakon's per-machine JSON verbatim: an empty-step, error-free

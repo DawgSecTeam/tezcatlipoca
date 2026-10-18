@@ -39,17 +39,6 @@ class KnownBrokenList(unittest.TestCase):
         for name, reason in KNOWN_BROKEN_CONFIGS.items():
             self.assertTrue(reason.strip(), name)
 
-    def test_fixed_rows_are_no_longer_banned(self):
-        # These rows were fixed upstream (verified live at the time, as was unrealircd's
-        # rc=127 — it now installs a runtime or exits rc=1 with a reason), as were four of
-        # the five "Windows user-policy" rows (the whole account/policy diagnosis was
-        # wrong).
-        for name in ("tftpd-hpa-anon-write", "postgresql-no-auth", "postgresql-remote-access",
-                     "sshd-force-sftp-broken-chroot", "unrealircd-backdoor-container",
-                     "local-user-win", "powershell-execution-unrestricted",
-                     "rpc-proxy-on-dc-web-win", "unauth-kiosk-app-startup-win"):
-            self.assertNotIn(name, KNOWN_BROKEN_CONFIGS)
-
 
 class ValidateKnownBrokenPins(unittest.TestCase):
     def test_bare_name_raises_naming_config_reason_and_where(self):

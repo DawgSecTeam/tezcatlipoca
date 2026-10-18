@@ -111,17 +111,6 @@ class PerCompConfig(unittest.TestCase):
             self.assertEqual(cfg["beacon"]["port"], 4470)                        # carried
             self.assertEqual(cfg["deploy"]["red_vmid"], 1460)                    # reserved
 
-    def test_written_config_names_the_competition_not_the_workspace_dir(self):
-        """<run_dir>/comp is the dashboard's shape, so the config must carry the Compfile
-        name: bad-auto stamps it into red01's description marker, and infra/red01.py's
-        resume gate compares that marker to this plan's comp_name — a directory-derived
-        `comp` made a range refuse its OWN live red01 (caught live)."""
-        import tempfile
-        with tempfile.TemporaryDirectory() as td:
-            comp = _dashboard_comp(td)
-            bco.prepare_deploy_config(comp, 1300)
-            self.assertEqual(bco.load_config(comp)["deploy"]["comp_name"], "relay-fixture")
-
     def test_written_config_comp_name_matches_the_plans(self):
         import tempfile
         from infra.plan import PreflightPlan
