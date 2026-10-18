@@ -166,7 +166,7 @@ def _resolve_red_ip(args, comp, placement):
 
 
 def stage_red(args, comp, creds, run_dir):
-    # v2 (tlaloc) runs its own loop, its own C2 and its own seed: ONE deploy path
+    # tlaloc runs its own loop, its own C2 and its own seed: ONE deploy path
     # shared with the deploy pipeline's phase 7 (red/tlaloc_ops.plant_assume_breach)
     # so the harness cannot drift from a dashboard deploy. Everything below this
     # function is bad-auto's staging.
@@ -347,7 +347,7 @@ class _PipelineCtx:
 
     `plant_assume_breach` reads comp_dir / ssh_key / engine_vmid / red_ip / run_id /
     state / comp_id and saves a state document; the harness has `args` and
-    `comp` instead. One adapter, so both callers run the SAME v2 deploy.
+    `comp` instead. One adapter, so both callers run the SAME tlaloc deploy.
     """
 
     def __init__(self, comp, args, ssh_key, engine_vmid=None):
@@ -370,9 +370,9 @@ class _PipelineCtx:
 
 
 def stage_red_tlaloc(args, comp, creds, run_dir):
-    """Stage a tlaloc v2 run: red01 + Mythic (Gaia) + payload freeze + seed.
+    """Stage a tlaloc run: red01 + Mythic (Gaia) + payload freeze + seed.
 
-    Shape follows the v1 path deliberately — provision, configure, gate, seed,
+    Shape follows the bad-auto path deliberately — provision, configure, gate, seed,
     wipe trails, start the loop — because the pre-T0 contract is the same: a
     scrim that starts with no planted presence or a C2 whose callbacks cannot
     reach red01 is not the event anyone asked for.
@@ -382,7 +382,7 @@ def stage_red_tlaloc(args, comp, creds, run_dir):
     _resolve_red_ip(args, comp, read_placement(comp))
     ssh_key = (creds or {}).get("KEY_PATH") or core.REPO / "proxmox"
     ctx = _PipelineCtx(comp, args, ssh_key)
-    log(f"staging tlaloc v2 on red01 {args.red_ip} (vmid {args.red_vmid}) — "
+    log(f"staging tlaloc on red01 {args.red_ip} (vmid {args.red_vmid}) — "
         f"Mythic via Gaia, payload freeze, day-0 seed")
     out = tlaloc_ops.plant_assume_breach(ctx, ssh_key=str(ssh_key),
                                          red_ip=args.red_ip)
@@ -408,7 +408,7 @@ def stage_red_tlaloc(args, comp, creds, run_dir):
 def verify_tlaloc_seeded(args, comp):
     """Pre-T0 gate: tlaloc's seed must have landed access on at least one box.
 
-    The v1 path gates on red reaching every team; v2's seed IS that proof (it
+    The bad-auto path gates on red reaching every team; tlaloc's seed IS that proof (it
     plants per box over SSH and records per-box results), so the gate reads the
     manifest the seed just wrote rather than re-running a bad-auto verify.
     """

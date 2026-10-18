@@ -109,27 +109,26 @@ def phase7_domains_and_final(ctx):
     # prebaked Realm C2 beacons + the persistence/evasion layer) BEFORE the
     # snapshot, so the restore point every box carries is already-compromised
     # and phase 8 starts the clock on a range red owns.
-    # Engine selection: `red.engine tlaloc` runs the v2 design (same red01, its
+    # Engine selection: `red.engine tlaloc` runs tlaloc's design (same red01, its
     # own loop/decisions/effects); anything else — including every existing
-    # Compfile — keeps the v1 path. v2 is not the production red until it has
-    # passed a scrim (migration plan phase 0/6).
+    # Compfile — keeps the bad-auto path.
     from red import tlaloc_ops
     tlaloc_selected = tlaloc_ops.red_engine(ctx.comp_dir) == "tlaloc"
     if tlaloc_selected or compfile_flag(ctx.comp_dir / "Compfile", "assume_breach"):
         if tlaloc_selected:
-            print("  Planting assume-breach red presence (tlaloc v2: red01 + "
+            print("  Planting assume-breach red presence (tlaloc: red01 + "
                   "C2 payloads + persistence)...")
             with timed(ctx.comp_dir, 7, "assume_breach"):
                 red_out = tlaloc_ops.plant_assume_breach(ctx)
-                # Red failing to deploy is a BLOCKER for a v2 comp (owner's directive,
+                # Red failing to deploy is a BLOCKER for a tlaloc comp (owner's directive,
                 # the run that found it): warn-and-continue covers a range whose other components
                 # are healthy, not one with no red team at all — the first live smoke
                 # went "live" with red skipped entirely and looked successful.
                 if not (red_out or {}).get("ok"):
                     raise RuntimeError(
-                        "tlaloc v2 red deployment failed ("
+                        "tlaloc red deployment failed ("
                         f"{(red_out or {}).get('reason') or 'see degradations'}) — "
-                        "refusing to leave a v2 competition without its red team")
+                        "refusing to leave a competition without its red team")
         else:
             print("  Planting assume-breach red presence (red01 + beacons + persistence)...")
             with timed(ctx.comp_dir, 7, "assume_breach"):

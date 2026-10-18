@@ -143,9 +143,11 @@ ACCOUNT_FILE_MODE_CONFIGS = {
 POST_CLONE_CONFIGS = (PREDOMAIN_STAGE_CONFIGS | FINAL_STAGE_CONFIGS
                       | ACCOUNT_FILE_MODE_CONFIGS)
 
-# Pin-var requirements (M4 pin fix). The catalog DB carries no required-vars metadata
-# (only depends_on), so this curated table is the operator-level source of truth:
-# a bare-name selection of one of these configs is rejected at generate time instead
+# Pin-var requirements (M4 pin fix). The catalog now carries real required-vars metadata —
+# each configuration row declares `required_vars` (curated via vulndb-cli; nakon gates pins
+# on it), so this table's job narrowed to the two things the catalog cannot know: the var
+# KIND (auto-fill machine identity vs operator literal) and pre-domain/final-stage-only
+# timing. A bare-name selection of one of these configs is rejected at generate time instead
 # of failing mid-plant (caught live: sudoers-rule rc=2, hosts-redirect-linux
 # rc=2, unrealircd rc=127). Var kinds:
 #   "ip"      — machine-identity: auto-filled with that machine's own IP at stage-file
@@ -158,7 +160,8 @@ POST_CLONE_CONFIGS = (PREDOMAIN_STAGE_CONFIGS | FINAL_STAGE_CONFIGS
 #               boxes.json or generate fails loudly.
 #   "literal" — operator-supplied: pin as {"name": ..., "vars": {...}} in
 #               box_services.json / box_vulns.json; a bare name is a generate error.
-# Catalog-side resolution is deferred to upstream nakon/vulndb (see known-issues).
+# Catalog-side var DECLARATION lives upstream now (vulndb required_vars column, gated
+# by nakon catalog check); this table adds operational kinds/timing the catalog can't know.
 REQUIRED_VARS = {
     # writes "IP  HOSTS" into /etc/hosts: IP = the machine's own address
     # (identity — auto-filled per machine, post-clone only), HOSTS = the

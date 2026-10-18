@@ -1,8 +1,7 @@
-"""tlaloc v2 as the range's red team — deploy, seed, verdict, destroy (phase 7).
+"""tlaloc as the range's red team — deploy, seed, verdict, destroy (phase 7).
 
-Selected by the Compfile knob ``red.engine tlaloc``. The default is **badauto**
-(v1): the migration plan keeps v1 as the production red team until v2 passes a
-scrim, so a competition that says nothing is unchanged.
+Selected by the Compfile knob ``red.engine tlaloc``. The default is **badauto**,
+so a competition that says nothing runs bad-auto.
 
 What this module owns:
 
@@ -49,7 +48,7 @@ STATE_DIR = "/var/lib/tlaloc"
 INTEL_DIR = "/var/lib/tlaloc/intel"
 UNIT = "tlaloc.service"
 UNIT_SRC = TLALOC_REPO / "systemd" / "tlaloc.service"
-# A v2 red01 hosts Mythic, and a beacon-sized disk cannot: the install filled 9.8G
+# A tlaloc red01 hosts Mythic, and a beacon-sized disk cannot: the install filled 9.8G
 # to 100% mid-clone ('no space left on device'), Mythic's containers never started
 # and the channel had no C2 to reach (caught live in a smoke run). The deploy grows the
 # disk to this floor before the Gaia step; `red.disk_gb` in the Compfile overrides
@@ -177,12 +176,12 @@ def _gb_from_df(line):
     return int(number * {"G": 1, "M": 1 / 1024, "T": 1024}[match.group(2)])
 
 ENGINE_KEY = "red.engine"
-# v1 first: a competition that says nothing keeps running the engine that has.
+# bad-auto first: a competition that says nothing keeps running the engine that has.
 ENGINES = ("badauto", "tlaloc")
 DEFAULT_ENGINE = "badauto"
 
 # The knobs this module understands in a Compfile (dotted `red.` keys, the
-# `red_yaml` pointer, and the legacy v1 names so existing competitions keep
+# `red_yaml` pointer, and the legacy names so existing competitions keep
 # working). Anything else is passed through untouched.
 LEGACY_ASSUME = {"0": "off", "1": "light"}
 # Keys that belong in tlaloc's own config vs. keys the ENGINE consumes.
@@ -259,7 +258,7 @@ def red_block(comp_dir):
 
 
 def red_engine(comp_dir):
-    """Which red engine this competition deploys (default: the v1 path)."""
+    """Which red engine this competition deploys (default: bad-auto)."""
     block = red_block(comp_dir)
     engine = str(compfile_lines(comp_dir).get(ENGINE_KEY)
                  or block.get("engine") or DEFAULT_ENGINE).strip().lower()
@@ -404,7 +403,7 @@ def seed_command(comp_dir=None):
 
     `cd /opt/tlaloc` is not cosmetic: the package is staged, so `python3 -m
     tlaloc` from the login dir dies with "No module named tlaloc" and the whole
-    pre-T0 seed is lost (v1's badge, one module later).
+    pre-T0 seed is lost (bad-auto's badge, one module later).
     """
     # No --depth: the CLI seeds at the depth the pushed config (and therefore the
     # competition's Compfile) declares, so the config stays the single source.
@@ -434,7 +433,7 @@ def comp_prep_command(comp_dir, transports=("http", "webhook")):
 
 
 def destroy_command(comp_dir):
-    """The VM + NAT teardown still belongs to the v1 provisioning path."""
+    """The VM + NAT teardown still belongs to the bad-auto provisioning path."""
     from red import badauto_config_ops
     comp_dir = Path(comp_dir).resolve()
     cmd = [local_python(), "-m", "badauto"]
@@ -546,7 +545,7 @@ def verify_config_contract(ssh_key, red_ip, *, intended=None, runner=None,
     by itself — red01 falls back to the default. A defect is a field the deploy
     MEANT to set (it is in `intended`) that the pushed file does not carry.
 
-    The v1 lesson this exists for: a push allowlist that omits a field the red VM
+    The earlier lesson this exists for: a push allowlist that omits a field the red VM
     reads makes the feature dead on the VM while every local test stays green
     (the multi-transport beacon shipped that way and planted one legacy channel
     per box).
@@ -588,7 +587,7 @@ def _missing(cfg, dotted):
 
 def plant_assume_breach(ctx, *, runner=None, ssh_key=None, red_ip=None,
                         provision=None, mythic=None, mythic_runner=None):
-    """[7/8] Deploy red01 (v1 provisioning) and seed tlaloc's assume-breach presence.
+    """[7/8] Deploy red01 (bad-auto provisioning) and seed tlaloc's assume-breach presence.
 
     Warn-and-continue: every failure is a degradation, never an aborted deploy.
     """
@@ -624,7 +623,7 @@ def plant_assume_breach(ctx, *, runner=None, ssh_key=None, red_ip=None,
                      c2_url=block.get("c2_url") or lines.get("red.c2_url"),
                      c2_operation=block.get("c2_operation") or lines.get("red.c2_operation"))
 
-    # 1. red01 + the engine DNAT come from the existing (v1) provisioning path,
+    # 1. red01 + the engine DNAT come from the existing (bad-auto) provisioning path,
     #    including its per-competition identity reservation: red01's vmid/IP are
     #    reserved in the comp's OWN config and its deploy stamp lives beside it,
     #    so a validation deploy can never recycle another session's red01.
@@ -655,7 +654,7 @@ def plant_assume_breach(ctx, *, runner=None, ssh_key=None, red_ip=None,
         from red import red_plant_ops
         red_ip = red_plant_ops.red_ip_for(comp_dir)
 
-    # 1.4 Size red01 for the C2 BEFORE anything installs on it. A v2 red01 hosts
+    # 1.4 Size red01 for the C2 BEFORE anything installs on it. A tlaloc red01 hosts
     #     Mythic; a beacon-sized disk (9.8G here) filled to 100% mid-install and
     #     Docker never started (caught live in a smoke run). Grow, then verify from the
     #     box's own df — an unextended filesystem fails exactly the same way.
@@ -706,14 +705,14 @@ def plant_assume_breach(ctx, *, runner=None, ssh_key=None, red_ip=None,
         gaia_ops.degrade(mythic_result, "step")
         if mythic_result.get("c2"):
             gaia_ops.apply_c2_to_config(cfg_path, mythic_result["c2"])
-        # A v2 comp with no C2 is not a range: the seed's channel stage, the loop's
+        # A tlaloc comp with no C2 is not a range: the seed's channel stage, the loop's
         # takedowns over the channel and the frozen payloads all depend on it. Red
         # failing to deploy is a BLOCKER (owner's directive) — the deploy
         # stops here instead of going live with a red team that cannot check in.
         if not mythic_result.get("ok"):
             detail = "; ".join(mythic_result.get("degradations") or [])[:500]
             raise RuntimeError(
-                f"tlaloc: the Mythic step failed — refusing to deploy a v2 comp with "
+                f"tlaloc: the Mythic step failed — refusing to deploy a tlaloc comp with "
                 f"no C2 ({detail})")
 
     # 2. comp-prep: build + freeze the payload matrix while Mythic is idle.
@@ -763,7 +762,7 @@ def plant_assume_breach(ctx, *, runner=None, ssh_key=None, red_ip=None,
         # competition — the deploy stops rather than scoring an empty range.
         raise RuntimeError(
             f"tlaloc: the day-0 seed failed on red01 {red_ip} — refusing to deploy a "
-            f"v2 comp with no planted red presence ({_tail(seeded)})")
+            f"tlaloc comp with no planted red presence ({_tail(seeded)})")
     try:
         ctx.state["assume_breach"] = summary
         ctx.save_state()

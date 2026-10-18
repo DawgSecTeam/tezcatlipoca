@@ -163,16 +163,14 @@ def run_range_teardown(args, *, evidence_done=False, red_vmid=None):
     teams = json.loads((comp_dir / "teams.json").read_text())
     boxes = json.loads((comp_dir / "boxes.json").read_text())
     name, _, _ = load_compfile(comp_dir / "Compfile")
-    # red01's absence proof is independent of the artifact outcome, so it is journalled either
-    # way; only a collection that produced a record may let the plan skip its own artifact step
+    # the red01 absence proof is independent of the artifact outcome, so it is journalled either way
     record_evidence_done(comp_dir,
                          test_dir=getattr(args, "test_dir", None) if evidence_done else None,
                          red_vmid=red_vmid)
     try:
         report = run_terminal_teardown(
             comp_dir, teams, boxes, name, env={**os.environ}, log=log,
-            # --keep-templates keeps the golden + engine templates (the mid-event mode), so
-            # a practice run's next cycle reuses the exact artifacts it tested.
+            # --keep-templates: this comp's next cycle reuses the tested golden + engine templates
             full=not getattr(args, "keep_templates", False))
     except Refusal as r:
         raise RuntimeError(f"range teardown refused: {r}") from r
@@ -188,20 +186,14 @@ def stage_teardown(args, creds=None):
         log("teardown: red LLM tunnel stopped")
     collected = None
     if creds:
-        # The final red pull MUST land BEFORE the report is generated. The report grades
-        # red's own world.json (footholds, artifact set, beacon score), but that pull used
-        # to live only inside teardown_red — i.e. AFTER write_interaction_report — so the
-        # report raced it and graded red's PREVIOUS state. Caught live: world.json
-        # held 2 Windows footholds while the report written 2 s earlier read 0, and the
-        # rehearsal's windows_footholds gate failed against a world that did not exist yet.
+        # The final red pull MUST land BEFORE the report: it grades red's own world.json, and
+        # pulling only inside teardown_red made the report grade red's PREVIOUS state.
         try:
             red_link.pull_red_state(args)
         except Exception as e:  # evidence capture must never block teardown
             log(f"WARNING: red state pull failed before the report: {type(e).__name__}: {e}")
-        # The collector owns the red01 pull now — one implementation shared with
-        # destroy-competition.py (artifacts_lib/artifacts_ops.py's docstring: two callers must agree) —
-        # and it MUST run before `badauto destroy` below, which erases red01. It never
-        # raises: an unreachable red01 is recorded as `unreachable` in collection.json.
+        # Must run before `badauto destroy` below, which erases red01. Never raises: an
+        # unreachable red01 is recorded as `unreachable` in collection.json.
         collected = test_folder.collect_run_artifacts(args)
         test_folder.write_interaction_report(args)
     log("teardown: red01 + NAT")

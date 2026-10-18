@@ -33,7 +33,7 @@ from common.utils import compfile_value, competition_name
 # parses as YAML, so hand-written JSON in it also loads).
 CONFIG_NAME = ".badauto-config.yaml"
 
-# The pre-placement address: read only as a v1 document's recorded value or a scrim's
+# The pre-placement address: read only as a legacy document's recorded value or a scrim's
 # last-resort fallback. A fresh range SELECTS its address (infra.collisions.select_red_ip).
 DEFAULT_RED01_IP = "10.0.0.198"
 
@@ -139,7 +139,7 @@ def red01_vmid_for(comp_dir, engine_vmid=None, placement=None):
 
 
 def red01_vmid_legacy(comp_dir, engine_vmid):
-    """The pre-placement derivation (override, else engine+170) — a v1 document's own range."""
+    """The pre-placement derivation (override, else engine+170) — a legacy document's own range."""
     override = red01_vmid_override(comp_dir)
     return override if override is not None else int(engine_vmid) + 170
 
@@ -175,7 +175,7 @@ def red01_ip_legacy(comp_dir):
     return red01_ip_override(comp_dir) or DEFAULT_RED01_IP
 
 
-def red01_v1_target(comp_dir, engine_vmid):
+def red01_legacy_target(comp_dir, engine_vmid):
     """(vmid, ip) the pre-placement code would have deployed this range's red01 at."""
     return red01_vmid_legacy(comp_dir, engine_vmid), red01_ip_legacy(comp_dir)
 
