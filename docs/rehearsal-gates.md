@@ -1,45 +1,39 @@
-# Rehearsal gates — numeric pass/fail for a scrim
+# Rehearsal gates — what a scrim must hit
 
-What a dress rehearsal must hit before the practice counts as ready. `scrim-report.py` evaluates
-these mechanically and prints the verdict in `INTERACTION.md`; this is the human-readable contract.
+The gate set, thresholds and comparators are `scrim_report/gate_table.py` (`GATES`); that table is
+the definition and `scrim-report.py` evaluates it into `INTERACTION.md`. Nothing here duplicates it.
 
-**Tune these numbers after the first rehearsal with them in place, not before.** A gate nobody
-has failed yet is a guess.
+## The rule the harness exists to enforce
 
-## The one-line rule
+The interaction score — `restorations + red restore-reactions + evictions + injects + eradication` —
+is what the whole harness moves. **A run that scores 0 is a failed run no matter how good red's kill
+log looks**: the competition is only real when blue's actions change what red does next and back.
 
-The interaction score — `restorations + red restore-reactions + evictions + injects +
-eradication` — is the number the whole harness exists to move. **A run that scores 0 is a
-failed run no matter how good red's kill log looks.** The competition only becomes real when
-blue's actions change what red does next and vice versa.
+## Reading the verdict
 
-## Red gates
+- `n/a` means the run dir lacks the data behind a gate (anything scoreboard-derived needs
+  `scoreboard-state.jsonl`). It does not fail a run; the red-side numbers carry the verdict.
+- Blue's gates are cadence-bound by the club's single shared LLM endpoint: the two teams serialise on
+  one lock per base URL, so blue's thresholds track one endpoint's throughput, not two teams' intent.
+  Per-team endpoints were considered and declined — the lock stays, so the cadence does not change.
+- `restorations` has never been measured non-zero: red has had no footholds to remove
+  (`known-issues.md`), so its threshold is a floor chosen to stay red-failing, not evidence about
+  blue. Do not lower it to get a green — that launders the seed defect.
 
-| Gate | Threshold | Why |
-|---|---|---|
-| Takedowns | ≥ 6 | Sustained pressure, not one sweep |
-| Restore-reactions | ≥ 3 | Red must punish blue's restores — the tug-of-war |
-| Distinct tactics | ≥ 4 | stop_mask + firewall tamper + cred rotation + persistence |
-| Windows footholds | ≥ 1 | The DC is the CCDC heart |
-| Max simultaneous down | ≥ 4 | Of 8 services per team (floor: 2 standing) |
-| Stalls ≥ 10 min | 0 | Includes the opening — red attacks within minutes of T0 |
-| Evictions | ≥ 1 | Blue actively removing red's access (from red's own health-check tally) |
+## What the gates mean (thresholds are in code, meaning is not)
 
-## Blue gates
+- **Stalls == 0** counts the opening too: red is expected to act within minutes of T0, so a quiet
+  first ten minutes fails the gate even if the rest of the run is busy.
+- **Max simultaneous down** is judged against red's own concurrent-takedown pacing cap, not a fixed
+  number — the floor it protects is that two of a team's services stay standing.
+- **Evictions** comes from red's own health-check tally: it means blue actively removed red's access,
+  not that an implant went quiet.
+- **Distinct tactics** is breadth, not volume: pressure spread across service tampering, firewall
+  change, credential rotation and persistence, rather than the same takedown repeatedly.
+- Blue's red-side counterpart was never recalibrated because those campaigns give no measured
+  endpoint-side bound on red's behaviour.
 
-Numbers recalibrated from the scrim campaigns; the measured basis is in each row. The red gates were not touched — the same campaigns give no measured endpoint-side bound on them.
+## Tuning
 
-| Gate | Threshold | Why |
-|---|---|---|
-| Cycles rc=0 | ≥ 2 | One completed cycle per blue team. Measured: a cycle with real incident work costs 20–30 min wall clock on a mid-size local model (a trivial completion took 11.5 min) and the two teams serialise on one shared LLM lock, so a 30-minute scrim affords about one cycle per team. Measured basis: 4 cycles in 45 min, 3 in 30 min, 1 rc=0 in 30 min, 0 in 25 min. Recalibrated from ≥ 6. A cadence floor for `--teams 2`, not a target |
-| Restorations | ≥ 2 | Blue answers red's takedowns. **Not recalibrated**: all four scrims logged 0 restorations because red had 0 footholds (bad-auto's assume-breach seed, `known-issues.md`), so nothing measures blue's restore capacity — lowering it would launder the seed defect into a pass |
-| Time-to-restore | ≤ 15 min | A restore 40 min later is not a game. **Not recalibrated**: no run has produced a restoration to time |
-| Injects | ≥ 2 | The paperwork layer of CCDC is real points. **Not recalibrated**: measured 0, 1, and 2 in three scrim runs — one run met it, so the cadence does not bound it |
-| Notebook entries | ≥ 10 | Working memory, not a write-only diary. **Not recalibrated**: measured 0 and 2, both in windows where blue completed at most one cycle; a single cycle can write many lines, so no measured ceiling |
-| Cycle timeouts | ≤ 2 | One window-edge cut per blue team: with 20–30 min cycles and the 25–45 min scrims this club runs, a cycle started near the end is always cut at the event deadline (and is logged as a TIMEOUT, since the deadline is now authoritative). Measured 2 in a 25-minute scrim, 1 in a 30-minute one. Recalibrated from 0; three or more means the endpoint stopped producing, and `Cycles rc=0` still fails a run that never completed a cycle |
-
-**Per-team LLM endpoints were considered and declined.** Splitting blue across per-team endpoints would only raise the cadence if the endpoints could take it: blue still serialises on one shared lock per base URL (`stage_run` builds one lock per distinct endpoint, and concurrent opencode sessions on one endpoint are what the lock exists to prevent), and an endpoint that cannot take concurrent load cannot serve an extra team. A split that leaves the lock in place changes nothing, so the numbers above are calibrated to the serialised cadence.
-
-`scrim-report.py` prints `n/a` for a gate whose underlying data the run dir doesn't have
-(everything scoreboard-derived needs `scoreboard-state.jsonl`); `n/a` does not fail the run, and
-the honest red-side numbers carry the verdict.
+Change a threshold in `gate_table.py`, and only after a rehearsal has actually failed it. A gate
+nobody has failed yet is a guess.

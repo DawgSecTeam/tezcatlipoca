@@ -145,8 +145,8 @@ real `--teams N --yes`, verify, destroy — all from the worktree root.
   run exists to find defects so they can be killed at the root: the goal is a
   stack that runs end-to-end with no agent intervention, not a run that an
   agent shepherds past its failures. Diagnose from evidence before retrying; a
-  failure you cannot explain is not resolved, and "flaky" means broken. Every
-  fix lands in code with a regression test. No workarounds during a run (no
+  failure you cannot explain is not resolved, and "flaky" means broken. No
+  workarounds during a run (no
   manual SSH repairs, hand-edited VMs, hand-cleared flags, `--force`) — if a
   workaround feels necessary, the thing that made it feel necessary is the
   bug. Fixes may cross layers when that is the elegant fix; the exception is
