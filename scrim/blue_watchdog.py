@@ -17,10 +17,6 @@ WATCHDOG_INTERVAL = 60
 def watchdog_script(services, box_pw):
     units = []
     for svc in services:
-        # box_services entries are strings OR dicts ({name, plant_only, score_only, ...})
-        # — the dict form used to raise TypeError (unhashable) in .get / `in`
-        # (a Windows box's plant_only/score_only pins killed the watchdog at T+1min
-        # on the run that found it).
         name = svc.get("name") if isinstance(svc, dict) else svc
         if not name:
             continue
@@ -35,9 +31,7 @@ def watchdog_script(services, box_pw):
     return "\n".join(lines)
 
 
-# non-LLM dead-man's switch (winad-scrim2 rec 7): an account-wide rate limit killed both
-# blue agents at once and web01 sat ~2h unwatched; keeps availability up only — it does
-# not hunt or close the entry vector
+# dead-man's switch for when the LLM feed itself dies: keeps services up, does not hunt
 def blue_watchdog_loop(args, creds, t0, stop):
     comp = resolve_comp_dir(args.competition, getattr(args, "comp_dir", None))
     boxes = core.read_comp_json(comp, "boxes.json")

@@ -9,9 +9,7 @@ from scrim import core
 from scrim.core import log
 
 
-# reverse SSH tunnel so red01 (node LAN, no tailscale) can reach an operator-side LLM
-# endpoint; keepalives + a restart supervisor because the dress rehearsal ran an event
-# red-LLM-less after a plain `ssh -R` died unnoticed
+# reverse SSH tunnel: red01 (node LAN, no tailscale) reaches an operator-side LLM endpoint
 class RedTunnel:
 
     def __init__(self, llm_base_url, red_ip, key, user):
@@ -19,11 +17,10 @@ class RedTunnel:
         host = url.hostname or "127.0.0.1"
         port = url.port or (443 if url.scheme == "https" else 80)
         if host in ("localhost", "127.0.0.1", "::1"):
-            # Base URL already names an operator-side relay — mirror that port.
+            # base URL already names an operator-side relay: mirror its port
             self.remote_port, self.target = port, f"127.0.0.1:{port}"
         else:
-            # Endpoint reachable only from the operator: bind 8180 on red01 and
-            # forward straight at it (no socat relay needed).
+            # operator-only endpoint: bind 8180 on red01, forward straight at it
             self.remote_port, self.target = 8180, f"{host}:{port}"
         self.red_ip, self.key, self.user = red_ip, key, user
         self.proc = None
@@ -56,10 +53,8 @@ class RedTunnel:
                 log("red LLM tunnel died — restarting")
                 self._spawn()
 
-    # _supervise only notices a proc that has exited; an ssh still running but wedged
-    # (no longer forwarding) needs an explicit kill+respawn — SIGKILL after a short grace
-    # so a hung ssh cannot hold the forwarded port and fail the respawn with
-    # ExitOnForwardFailure
+    # _supervise only notices exited procs; a wedged-but-running ssh must be killed.
+    # SIGKILL after grace so it can't hold the forwarded port and fail the respawn.
     def restart(self):
         if self.proc is not None and self.proc.poll() is None:
             with contextlib.suppress(ProcessLookupError):

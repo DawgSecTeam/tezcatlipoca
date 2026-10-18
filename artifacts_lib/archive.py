@@ -11,19 +11,12 @@ from estate import config
 
 
 def default_archive_root():
-# Durable home for test folders whose worktree is about to be deleted.
-#
-# Same convention as the deploy locks (~/.tezcatlipoca/): outside the repo, so discarding a
-# practice-run worktree cannot take a month of test history with it.
+# Same ~/.tezcatlipoca/ convention as the deploy locks: a discarded worktree takes no history.
     return Path(config.active().knobs.artifacts_archive
                 or Path.home() / ".tezcatlipoca" / "automated-tests")
 
 
 def archive_test(comp_dir, key, *, dest_root=None):
-# Copy a finished test folder outside the repo and verify every byte landed.
-#
-# Only needed when the comp dir lives in a linked worktree — but there the alternative is
-# losing the artifact with the worktree, so the copy is verified by hash, not assumed.
     comp_dir = Path(comp_dir)
     source = test_dir(comp_dir, key)
     if not source.is_dir():

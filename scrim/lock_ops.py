@@ -10,21 +10,12 @@ _LOCKS = {}  # lock path -> open fh (kept referenced so the flock survives)
 
 
 def scrim_lock_path(comp):
-    """The lock file for a resolved competition workspace."""
     slug = re.sub(r"[^A-Za-z0-9._-]", "_", str(Path(comp).resolve()))
     return Path.home() / ".tezcatlipoca" / "locks" / f"scrim-{slug}.lock"
 
 
 def acquire_scrim_lock(comp):
-    """Take this range's scrim flock, or refuse naming the holder; idempotent per process.
-
-    Two scrims of one range collide on everything the harness touches: the fire test (each
-    stops nginx, so the second reads the first's DOWN), red01 (a second bad-auto deploy
-    reconfigures the first's live red), and the Quotient sessions (every qlogin evicts the
-    other harness's cookie — seen with two concurrent scrims on one range, one of them
-    cancelled). The flock releases on process exit
-    or crash, exactly like `nakonops.nakon_lock_ops.acquire_engine_lock`.
-    """
+    """Refuses with the holder's name when another scrim of this range holds the lock."""
     lock_path = scrim_lock_path(comp)
     if str(lock_path) in _LOCKS:
         return

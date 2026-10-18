@@ -65,11 +65,8 @@ def timing_rows(test_path):
 
 
 def render_report_skeleton(test_path):
-# The synthesis document, with every machine section filled and judgement marked.
-#
-#     Deliberately does NOT invent a success metric: the interaction score and the
-#     docs/rehearsal-gates.md table are the definition (scrim-report.py evaluates them), and a
-#     second opinion computed here would drift from them.
+# Machine sections filled, judgement left for a human: the interaction score and gate table are
+# scrim-report.py's to compute, and a second opinion here would drift from them.
     test_path = Path(test_path)
     manifest = load_manifest(test_path)
     collection = load_collection(test_path)

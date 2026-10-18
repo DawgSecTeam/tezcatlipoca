@@ -219,7 +219,7 @@ def destroy_red(comp_dir, env=None, timeout=900):
 
 def _record_attempt(ctx, red_ip, reason, vmid=None):
     """Record a FAILED assume-breach attempt in the deploy state too. A failed
-    deploy may still have left red01 standing (caught live: the V1
+    deploy may still have left red01 standing (caught live: an earlier
     validation deploy failed after `badauto deploy` created the VM, and the
     teardown exited 0 with red01 up because nothing recorded the attempt).
     verify_clean keys on this record to demand red01's destruction."""

@@ -1,8 +1,5 @@
 #!/usr/bin/env python3
-"""Post-deploy verifier for a Quotient scoring range: logins, services, isolation, misconfig spot-check, injects.
-
-Thin CLI entrypoint: the gates live in the `verifier/` package (one module per concern).
-"""
+"""Post-deploy verifier for a Quotient scoring range: logins, services, isolation, misconfig spot-check, injects."""
 
 import urllib3
 

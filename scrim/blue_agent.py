@@ -21,9 +21,7 @@ from scrim.core import log
 
 
 LOCAL_BLUE_CTX = 60000
-# A cycle is watched in short slices so the event deadline can abort it: the supervisor's
-# join past the deadline is capped by the window (scrim/supervisor.py), and a cycle that
-# ignored stop for the rest of its CYCLE_TIMEOUT would keep the driver alive past it.
+# Short communicate slices so the event deadline or stop flag can abort a running cycle.
 CYCLE_POLL_SEC = 1.0
 
 
@@ -39,8 +37,8 @@ def local_endpoint_n_ctx(base_url, timeout=5):
         return None
 
 
-# opencode's own prompt is ~20k tokens: advertising more context than the endpoint really
-# has makes opencode self-compact fatally. Unreadable /props only warns.
+# opencode's own prompt is ~20k tokens: advertising more context than the endpoint
+# really has makes opencode self-compact fatally.
 def assert_local_ctx(base_url):
     n_ctx = local_endpoint_n_ctx(base_url)
     if n_ctx is None:
@@ -52,13 +50,7 @@ def assert_local_ctx(base_url):
 
 
 def credlist_literal(box_creds):
-    """`CREDLIST=(...)` for scrim.env: a bash array of quoted "user:password" pairs.
-
-    A bash ARRAY — the helpers iterate "${CREDLIST[@]}". ";"-separated entries inside `( )`
-    are a syntax error, so `source ./scrim.env` failed for EVERY helper and each blue cycle
-    spent its first minutes repairing the harness by hand (a blue team's own notebook
-    recorded it). Each pair is quoted for the password's punctuation.
-    """
+    """A bash ARRAY — the helpers iterate "${CREDLIST[@]}"; ";"-separated entries inside `( )` are a syntax error that broke every helper's `source ./scrim.env`."""
     return "(" + " ".join(shlex.quote(f"{u}:{pw}") for u, pw in box_creds.items()) + ")"
 
 
@@ -75,10 +67,6 @@ def stage_blues(args, comp, run_dir, creds, t0):
         (wd / "submissions").mkdir(exist_ok=True)
         tid = creds[f"TEAM{n}_ID"]
         state = core.read_state(comp)
-        # A bash ARRAY (the helpers iterate "${CREDLIST[@]}"): ";"-separated entries inside
-        # `( )` are a syntax error, so `source ./scrim.env` failed for EVERY helper and each
-        # blue cycle spent its first minutes repairing the harness by hand (caught live,
-        # A blue team's notebook). Quote each pair for the password's punctuation.
         credlist = credlist_literal(state.get("box_creds") or {})
         (wd / "scrim.env").write_text(
             f"ENGINE_IP={creds['ENGINE_IP']}\nMY_TEAM=team{n}\nMY_PW={creds[f'TEAM{n}_PW']}\n"
@@ -104,16 +92,15 @@ def stage_blues(args, comp, run_dir, creds, t0):
             blue_helpers.OPENCODE_PROJECT_CFG
             .replace("{PROVIDER_KEY}", endpoints.provider_key(base_url))
             .replace("{BASE_URL}", base_url)
-            # a public entry names its own key env; only an operator-side endpoint gets
-            # the literal "local" (llama.cpp ignores the header entirely)
+            # a public entry names its own key env; "local" is operator-side only
+            # (llama.cpp ignores the header entirely)
             .replace("{API_KEY_FIELD}", ("{env:%s}" % key_env) if key_env else "local")
             .replace("{MODEL_ID}", blue_model)
             .replace("{CTX}", str(LOCAL_BLUE_CTX) if local_blue else "120000")
             .replace("{OUT}", "4000" if local_blue else "16000")
             .replace("{EFFORT}", "" if local_blue else endpoints.effort_json(args.reasoning_effort)))
         log(f"blue workdir team{n} ready ({blue_model} @ {base_url})")
-    # Blue's identity and where its deliverables live, recorded while the workdirs are being
-    # made: teardown must not have to guess workdir names to collect them (INV5).
+    # record blue's identity here so teardown never guesses workdir names to collect
     test_folder.record_blue_agents(args, run_dir)
 
 
@@ -121,9 +108,8 @@ def _opencode_run(args, prompt, wd, env, stop=None):
     m = re.search(r"team(\d+)$", wd.name)
     n_team = int(m.group(1)) if m else 1
     base_url, blue_model = endpoints.blue_ep(args, n_team)
-    # subprocess cwd= does not update $PWD and opencode resolves its project
-    # (and thus the per-workdir opencode.jsonc defining the scrim-llm provider)
-    # from $PWD; it also needs a shell parent to survive — see docs/scrim-harness.md.
+    # opencode resolves its project — and the per-workdir opencode.jsonc defining the
+    # scrim-llm provider — from $PWD, which cwd= does not set; it also needs a shell parent
     child_env = {**env, "PWD": str(wd), "CYCLE_PROMPT": prompt}
     proc = subprocess.Popen(["bash", "-c",
                              "exec opencode run -m "
@@ -138,21 +124,17 @@ def _opencode_run(args, prompt, wd, env, stop=None):
                 timeout=min(CYCLE_POLL_SEC, max(0.05, deadline - time.time())))
             return subprocess.CompletedProcess(proc.args, proc.returncode, out, err)
         except subprocess.TimeoutExpired:
-            # a retried communicate loses no output (documented Popen behavior); the cycle
-            # ends on its own budget OR on the event deadline, whichever comes first
+            # retried communicate loses no output; the cycle ends on its own budget
+            # OR the event deadline, whichever comes first
             if time.time() >= deadline or (stop is not None and stop.is_set()):
                 break
-    # opencode leaves a server grandchild holding the pipes; killing only the
-    # direct child made subprocess.run block for that grandchild's lifetime
-    # (run-12: one hung cycle held the shared lock ~80 min). bash is the
-    # session leader (start_new_session), so killpg takes the whole tree.
+    # opencode leaves a server grandchild holding the pipes, so killing only the
+    # direct child blocks on it; bash is the session leader, killpg takes the tree
     with contextlib.suppress(ProcessLookupError):
         os.killpg(proc.pid, signal.SIGKILL)
     out, err = proc.communicate()
-    # ...but opencode's managed `serve --service` grandchild starts its OWN session,
-    # so killpg leaves it holding the cycle's port and the NEXT cycle dies on
-    # "port already in use" (caught live: a 4 h orphan squatted 49374 and
-    # every later cycle failed). HOME is per-cycle and unique, so it identifies it.
+    # opencode's managed `serve --service` grandchild starts its OWN session — killpg
+    # misses it and it squats the next cycle's port; per-cycle HOME identifies it
     _reap_managed_servers(child_env.get("HOME", ""))
     try:
         (wd / "cycles").mkdir(exist_ok=True)
@@ -164,7 +146,6 @@ def _opencode_run(args, prompt, wd, env, stop=None):
 
 
 def _reap_managed_servers(home):
-    """SIGKILL leftover `opencode serve --service` processes started under `home`."""
     if not home:
         return
     for p in Path("/proc").iterdir():
@@ -209,9 +190,8 @@ def blue_feed_loop(n, args, creds, t0, stop, llm_lock, first_delay=0.0):
             (home / sub).mkdir(parents=True, exist_ok=True)
         svc_cfg = home / "config" / "opencode"
         svc_cfg.mkdir(parents=True, exist_ok=True)
-        # Fresh OS-assigned port every cycle: the fixed 49370+n collides with any
-        # orphaned opencode service left by an earlier run/team on this host
-        # (one team's first cycle was burned by exactly such an orphan).
+        # OS-assigned port every cycle: the fixed 49370+n collided with orphaned
+        # opencode services from earlier runs/teams on this host
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             svc_port = sock.getsockname()[1]
@@ -220,8 +200,7 @@ def blue_feed_loop(n, args, creds, t0, stop, llm_lock, first_delay=0.0):
                "HOME": str(home), "XDG_DATA_HOME": str(home / "data"),
                "XDG_CONFIG_HOME": str(home / "config"), "XDG_CACHE_HOME": str(home / "cache")}
         try:
-            # the same key the workdir's config asks opencode for, exported where opencode
-            # reads env ({env:...} in opencode.jsonc resolves against this process)
+            # export the key under the env name the workdir's opencode.jsonc resolves
             _base_url, _ = endpoints.blue_ep(args, n)
             _key_env = endpoints.key_env_name(_base_url) or "OPENROUTER_API_KEY"
             env[_key_env] = endpoints.api_key(_base_url)
@@ -258,20 +237,8 @@ def blue_feed_loop(n, args, creds, t0, stop, llm_lock, first_delay=0.0):
         stop.wait(min(600, max(30, core.CYCLE_TARGET_PERIOD - took)))
 
 
-# the exact header scrim-report.py counts as a timeout, always written from the timeout
-# path — including when the RETRY is the attempt that timed out. The report's
-# `timeouts == 0` rehearsal gate finds this string and nothing else, so a timeout that
 def finalize_blue_narratives(args):
-    """Write a blue narrative for every team that ran, whatever its cycles did. Never raises.
-
-    opencode is asked to write REPORT.md, and it only does so when a cycle ends with judgement to
-    record: a timed-out, crashed or never-started cycle leaves nothing behind, so the artifact set
-    got a stub `BLUE-TEAM.md` for a blue side that really did run (logged every run as
-    "BLUE-TEAM.md is ABSENT although this run had a blue agent"). The narrative below is the
-    harness's own record — the cycle feed's rc= lines, blue's LOG.md, the scoreboard delta — and it
-    says so in the first line, so nobody files it as blue's own account. An existing substantive
-    REPORT.md is never touched.
-    """
+    """Harness-reconstructed REPORT.md for teams whose cycles left nothing; never touches a substantive one."""
     run_dir = Path(getattr(args, "run_dir", None) or ".")
     for n in range(1, (getattr(args, "teams", 0) or 0) + 1):
         wd = run_dir / f"blue-team{n}"
@@ -318,18 +285,15 @@ def finalize_blue_narratives(args):
             log(f"WARNING: could not write blue-team{n} REPORT.md: {e}")
 
 
-# the `timeouts == 0` rehearsal gate finds this string and nothing else, so a timeout that
-# skips it passes the gate silently.
+# the exact header scrim-report.py's `timeouts == 0` gate greps, written from the timeout
+# path even when the RETRY is the attempt that timed out — a skip passes the gate silently
 def write_cycle_timeout(wd, elapsed):
     with (Path(wd) / "feed.log").open("a") as f:
         f.write(f"\n===== cycle T+{elapsed} TIMEOUT =====\n")
 
 
-# one lock acquisition per attempt: the lock used to wrap the attempt AND its retry, so
-# two hung attempts held it for up to 2 x CYCLE_TIMEOUT and starved every other team on
-# the shared endpoint of its whole cycle. Releasing between attempts lets a waiter run
-# while this team is between attempts; the concurrency cap is unchanged. The retry is
-# skipped once stop is set, so teardown is never held up by a doomed second attempt.
+# one lock acquisition PER ATTEMPT: wrapping the retry too held the shared endpoint
+# 2 x CYCLE_TIMEOUT on hung attempts, starving every other team
 def run_cycle_with_retry(args, prompt, wd, env, llm_lock, stop, team=None):
     who = team if team is not None else "?"
     with llm_lock:

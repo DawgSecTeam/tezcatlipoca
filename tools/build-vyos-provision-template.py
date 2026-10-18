@@ -59,7 +59,7 @@ BRIDGE = config.active().knobs.vyos_bridge
 PW = (config.active().knobs.vyos_pw or "tez-vyos-build")
 BOOTSTRAP_LAN = "192.168.1.1"
 PUBKEY_FILE = Path("proxmox.pub")
-# A throwaway team id for `check` (no collision with anything real; undone before seal)
+# Throwaway team id for `check`; undone before seal
 CHECK_TID = "200"
 CHECK_DNAT = ["4470->192.168.200.9"]
 
@@ -97,7 +97,6 @@ def type_line(text, inter_key_s=0.04, after_s=0.8):
 
 
 def console_screenshot(out_path):
-# PNG of the VM's VGA console via the shared infra.console RFB handshake.
     from infra.console import vnc_screenshot
     return vnc_screenshot(config.require("proxmox.endpoint").rstrip("/"),
                           config.require("proxmox.api_token"), node(), VMID, out_path)
@@ -112,10 +111,7 @@ def _node_ssh(cmd, timeout=30):
 
 
 def _guest_argv():
-# SSH argv to the guest through the node (node-side alias on BRIDGE), no remote
-#     command: the CLI session arrives on stdin, forced-PTY (-tt — the 2026.03 CLI ignores
-#     piped stdin without a tty; one-shot `ssh vyos@host 'show ...'` does NOT reach the
-#     CLI on this build).
+# -tt: the 2026.03 CLI ignores piped stdin without a tty; one-shot `ssh host 'cmd'` never reaches it.
     proxy = f"ssh -i {Path('proxmox').resolve()} -o BatchMode=yes -W %h:%p root@{node_host()}"
     return ["ssh", "-tt", "-i", str(Path("proxmox").resolve()), "-o", "BatchMode=yes",
             "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
@@ -129,11 +125,8 @@ def _strip_ansi(text):
 
 
 def _guest_ssh(script=None, timeout=120):
-# Run `script` (CLI lines) through the guest over a REAL local PTY sized 24x80,
-#     expect-style: the next line goes in only after the transcript shows a prompt.
-#     Blind feeding loses twice on this image (caught live): bulk-written
-#     input wedges the CLI inside `save`, and save flushes the tty input queue on
-#     return, eating any line still queued behind it. Returns (returncode, transcript).
+# Expect-style feeding: the 2026.03 CLI wedges on bulk input, and `save` flushes queued
+# tty input on return, so each line waits for a prompt in the transcript.
     import fcntl
     import pty
     import select
@@ -240,20 +233,15 @@ def create():
 
 
 def install():
-# Console-typed `install image`. The live ISO does NOT autologin (2026.03 stream):
-#     log in vyos/vyos first. The prompt sequence below matches the 2026.03 stream
-#     (verified caught live): continue → image name (default) → vyos password ×2 →
-#     console (default K) → disk (default /dev/sda) → delete-all-data Yes → free space
-#     (default) → boot config file (default 1). VERIFY with `shot` — when a prompt
-#     differs, finish the walk with `type`.
+# The live ISO (2026.03) does NOT autologin — vyos/vyos first.
     print("typing the installer walk (assumes the live-boot login prompt, ~90s after start)")
-    type_line("vyos", after_s=2)             # login:
-    type_line("vyos", after_s=3)             # Password: (live ISO default creds)
+    type_line("vyos", after_s=2)
+    type_line("vyos", after_s=3)
     type_line("install image", after_s=4)
     type_line("Yes", after_s=3)              # Would you like to continue? [y/N]
     type_line("", after_s=3)                 # image name: accept the default
     type_line(PW, after_s=2)                 # password for user 'vyos'
-    type_line(PW, after_s=2)                 # confirm
+    type_line(PW, after_s=2)
     type_line("", after_s=3)                 # default console [K]
     type_line("", after_s=3)                 # disk: accept /dev/sda
     type_line("Yes", after_s=3)              # delete all data on the drive? [y/N]
@@ -264,28 +252,22 @@ def install():
 
 
 def reboot_into_disk():
-# The installer left the ISO attached; detach it BEFORE rebooting or the live ISO
-#     boots again (boot order is ide2 first). The 2026.03 `reboot` op command asks for a
-#     confirmation.
+# Detach the ISO BEFORE rebooting or the live ISO boots again (boot order ide2 first).
     n = node()
     print("detaching the ISO, then rebooting into the installed disk")
     proxmox_api("PUT", f"/nodes/{n}/qemu/{VMID}/config", data={"delete": "ide2"})
     type_line("reboot", after_s=3)
-    type_line("Yes", after_s=2)              # Are you sure you want to reboot?
+    type_line("Yes", after_s=2)
     print("rebooting — ~60-90s to the installed system's login prompt")
 
 
 def provision():
-# Console-typed bootstrap contract: eth1 = 192.168.1.1/24, SSH on, serial getty,
-#     deploy key in vyos's config (system_login.py regenerates authorized_keys from the
-#     config at boot — a file-based key is wiped on the first reboot), and NO hw-id pins:
-#     VyOS stamps each configured interface's MAC as `hw-id` and pins the interface NAME
-#     to it at boot, so a clone with fresh MACs gets bumped to eth2/eth3 and the config
-#     fails to apply. Unpinned names assign in PCI order on every clone (live-found
-#     caught live). Assumes the installed system's login prompt.
+# Deploy key goes in the config, not authorized_keys: system_login.py regenerates the file
+# from config at boot, wiping a file-based key. hw-ids deleted: VyOS pins interface names
+# to MACs, so a clone with fresh MACs lands on eth2/eth3 and the config fails to apply.
     print("logging in and typing the provision config")
-    type_line("vyos", after_s=2)             # login:
-    type_line(PW, after_s=3)                 # Password:
+    type_line("vyos", after_s=2)
+    type_line(PW, after_s=3)
     type_line("configure", after_s=2)
     type_line(f"set interfaces ethernet eth1 address {BOOTSTRAP_LAN}/24", after_s=1)
     type_line("set service ssh port 22", after_s=1)
@@ -297,7 +279,7 @@ def provision():
     type_line("delete interfaces ethernet eth1 hw-id", after_s=1)
     type_line("commit", after_s=4)
     type_line("save", after_s=4)
-    type_line("exit", after_s=2)             # back to op mode
+    type_line("exit", after_s=2)
     key = PUBKEY_FILE.read_text().strip().split()
     print("setting the deploy key in the config (boot-persistent)")
     type_line("configure", after_s=2)
@@ -318,8 +300,6 @@ def alias(add=True):
 
 
 def check_key():
-# Proof the deploy's SSH path works: alias on the node bridge, then the deploy key
-#     answers on the bootstrap address (piped CLI: one-shot commands don't reach it).
     alias(add=True)
     try:
         rc, out = _guest_ssh("show version | grep Version\nexit\n", timeout=60)
@@ -331,11 +311,7 @@ def check_key():
 
 
 def check():
-# LIVE-validate the REAL generated phase-5 scripts against this image BEFORE it is
-#     sealed: push the pass-A script (throwaway team id, DNAT path exercised), require the
-#     commit canary, confirm eth naming, then delete everything pass A created so the
-#     sealed template carries only the bootstrap contract. Pass B is NOT run here — it
-#     moves eth1 off the bootstrap address; its syntax is a subset of pass A's.
+# Pass B is not run here — it moves eth1 off the bootstrap address; its syntax is a subset of pass A's.
     alias(add=True)
     try:
         rc, eth = _guest_ssh("show interfaces | grep eth\nexit\n", timeout=60)
@@ -381,8 +357,7 @@ def seal():
     n = node()
     st = proxmox_api("GET", f"/nodes/{n}/qemu/{VMID}/status/current")["data"]["status"]
     if st == "running":
-        # console-typed: `poweroff` asks "Are you sure ...? [y/N]" and the expect-style
-        # CLI feeder cannot see a y/N prompt, so answer both lines at the VGA console
+        # console-typed: poweroff asks y/N and the expect-style CLI feeder cannot see that prompt
         type_line("poweroff", after_s=3)
         type_line("Yes", after_s=2)
     wait_status("stopped", 300, "poweroff after provisioning")

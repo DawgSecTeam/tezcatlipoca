@@ -64,7 +64,6 @@ def _monitor(vmid, command):
 
 
 def console_screenshot(vmid, out_path):
-    """PNG of the VM's VGA console via the shared infra.console RFB handshake."""
     from infra.console import vnc_screenshot
     return vnc_screenshot(config.require("proxmox.endpoint").rstrip("/"),
                           config.require("proxmox.api_token"), node(), vmid, out_path)
@@ -133,18 +132,15 @@ def seal():
     print(f"{NEWID} sealed as a template")
 
 
-# qemu-guest-agent retrofit
-
-
-FW_ADMIN = "admin"          # uid 0 on pfSense; the deploy key (proxmox.pub) is in its authorizedkeys
+FW_ADMIN = "admin"          # uid 0 on pfSense
 QGA_VMID = int((config.active().knobs.pfsense_qga_vmid or 958))
 QGA_WORK_NAME = "pfsense-provision-qga"
 QGA_BACKUP_NAME = "pfsense-provision-agentless-bak"
 QGA_BRIDGE = config.active().knobs.qga_bridge
-QGA_ALIAS_IP = "192.168.1.2"                    # aliased on QGA_BRIDGE for the node->guest SSH hop
+QGA_ALIAS_IP = "192.168.1.2"                    # node-side alias so the node can reach the guest on QGA_BRIDGE
 QGA_GUEST_STAGE = "/root/qga-stage"
 QGA_BOOT_BUDGET_S = 420
-QGA_PKG_BRANCH = config.active().knobs.qga_pkg_branch   # default: the guest's own ABI
+QGA_PKG_BRANCH = config.active().knobs.qga_pkg_branch
 QGA_STAGE_DIR = Path(config.active().knobs.qga_stage_dir)
 FREEBSD_PKG_BASE = "https://pkg.freebsd.org"
 
@@ -180,9 +176,8 @@ def agent_clone():
         "newid": QGA_VMID, "name": QGA_WORK_NAME, "full": 1,
         "description": "pfsense-provision + qemu-guest-agent (build-pfsense-provision-template.py)"})
     wait_for_proxmox_task(n, up["data"])
-    # agent=1 must exist BEFORE the first boot: it adds the virtio-serial guest-agent
-    # channel the daemon (and our REST ping verify) need. net0/net1 both on the bridge:
-    # vtnet1 is the template's LAN 192.168.1.1; vtnet0 (factory WAN, unconfigured) is inert.
+    # agent=1 must land BEFORE first boot — it adds the virtio-serial channel the daemon
+    # and REST ping need. vtnet0 is factory WAN, inert; vtnet1 is the template's LAN.
     proxmox_api("PUT", f"/nodes/{n}/qemu/{QGA_VMID}/config", data={
         "agent": 1,
         "net0": f"virtio,bridge={QGA_BRIDGE}",
@@ -209,8 +204,6 @@ def _wait_guest_ssh():
 
 
 def _resolve_packages(branch, want="qemu-guest-agent"):
-    """Download packagesite for `branch` and walk `want`'s dependency closure; return
-    [(pkg_name, repo_path)] in dependency order (deps first, `want` last)."""
     QGA_STAGE_DIR.mkdir(parents=True, exist_ok=True)
     meta = QGA_STAGE_DIR / "packagesite.pkg"
     if not meta.exists():
@@ -245,8 +238,7 @@ def _resolve_packages(branch, want="qemu-guest-agent"):
 
 
 def _agent_ping(node_name, budget_s=60):
-    """REST /agent/ping, retried — the success signal (NOT `qm guest ping`, which does
-    not exist on this PVE version)."""
+    """Retried REST /agent/ping; `qm guest ping` does not exist on this PVE version."""
     deadline = time.time() + budget_s
     while True:
         try:
@@ -260,9 +252,7 @@ def _agent_ping(node_name, budget_s=60):
 
 def _install_script(packages):
     lines = ["#!/bin/sh", "set -u",
-             # pfSense's 14-CURRENT kernel reports an older __FreeBSD_version than the
-             # packages were built on; syscall ABI is stable within the 14 major and
-             # the agent ping below is the functional proof.
+             # pfSense's kernel reports an older __FreeBSD_version than the pkgs; ABI is stable within 14.
              "export ASSUME_ALWAYS_YES=yes IGNORE_OSVERSION=yes",
              f"cd {QGA_GUEST_STAGE}", "FAIL=0",
              "installed() { pkg info -e \"$1\" >/dev/null 2>&1; }",
@@ -281,11 +271,8 @@ def _install_script(packages):
               "[ -n \"$port\" ] || { echo NO_VTCON; exit 5; }",
               "printf 'qemu_guest_agent_enable=\"YES\"\\n' > /etc/rc.conf.local",
               "printf 'qemu_guest_agent_flags=\"-d -v -p /dev/vtcon/%s\"\\n' \"$port\" >> /etc/rc.conf.local",
-              # pfSense boot never runs /usr/local/etc/rc.d/* — find_local_scripts_new
-              # only globs *.sh — so the rc.conf enable alone is inert. The pfSense-
-              # native hook is <system><afterbootupshellcmd> in config.xml (/etc/rc.bootup
-              # mwexec's it at the end of bootup). Phase 5's generated configs carry the
-              # same tag (firewall_ops.generate_team_config).
+              # the rc.conf enable alone is inert: pfSense boot only globs *.sh in rc.d.
+              # Native hook is <afterbootupshellcmd>; phase 5 configs carry the same tag.
               "if ! grep -q afterbootupshellcmd /cf/conf/config.xml; then "
               f"sed -i '' -e 's,<system>,<system><afterbootupshellcmd>{QGA_SHELLCMD}"
               "</afterbootupshellcmd>,' /cf/conf/config.xml; fi",
@@ -296,9 +283,7 @@ def _install_script(packages):
 
 
 def _safe_guest_name(fname):
-    """Strip the pkg hash suffix (`~2$<hash>.pkg`): `$` in the name gets eaten by the
-    remote shell during the push regardless of local quoting, so the guest sees a
-    hash-free name and the install script refers to the same one."""
+    """Strip the pkg hash suffix: a `$` in the name gets eaten by the remote shell on push."""
     import re
     return re.sub(r"~2\$[A-Za-z0-9]+\.pkg$", ".pkg", fname)
 
@@ -344,9 +329,8 @@ def agent_install():
         raise SystemExit(f"install failed rc={r.returncode}: {(r.stderr or '').strip()[:300]}")
     _guest_ssh(f"rm -rf {QGA_GUEST_STAGE}")
 
-    # Boot-path proof: an in-session `service onestart` dies with the SSH session's
-    # hangup (the rc script runs qemu-ga foreground under -d), so reboot and let
-    # rc.conf.local bring the agent up the way every future clone will see it.
+    # Boot-path proof: in-session `service onestart` dies with the SSH hangup, so reboot
+    # and let rc.conf.local start the agent the way every future clone will.
     print("rebooting the guest — rc.conf.local must start the agent at boot")
     try:
         _guest_ssh("nohup sh -c 'sleep 2; /sbin/reboot' >/dev/null 2>&1 &", timeout=15)
@@ -367,9 +351,7 @@ def _vm_status(n, vmid):
 
 
 def _halt_and_wait(n):
-    """halt via the guest SSH, retrying until PVE reports stopped: the halt call itself
-    fails softly (rc=255 whether the session dropped because the halt FIRED or because
-    sshd refused), so the state poll is the only truth."""
+    """The halt call fails softly either way — the PVE state poll is the only truth."""
     for attempt in range(5):
         if _vm_status(n, QGA_VMID) == "stopped":
             return
@@ -377,7 +359,7 @@ def _halt_and_wait(n):
             _guest_ssh("halt -p", timeout=30)
         except Exception:                            # noqa: BLE001 - session drop is fine
             pass
-        for _ in range(12):                          # 60s per attempt
+        for _ in range(12):
             time.sleep(5)
             if _vm_status(n, QGA_VMID) == "stopped":
                 return
@@ -388,10 +370,8 @@ def agent_seal():
     n = node()
     _halt_and_wait(n)
     _node_ssh(f"ip addr del {QGA_ALIAS_IP}/24 dev {QGA_BRIDGE} 2>/dev/null || true")
-    # Name is the resolution contract (deploy resolves templates by NAME); vmid is
-    # convention. Swap names so `pfsense-provision` points at the retrofit, keep the
-    # old provisioning template as a stopgap rollback. NEWID (957), NOT SOURCE_VMID —
-    # the rollback must keep SSH + the deploy key.
+    # Deploy resolves templates by NAME, so swap names to point `pfsense-provision` at
+    # the retrofit; back up NEWID, not SOURCE_VMID — the rollback must keep SSH + key.
     for vmid, name in ((NEWID, QGA_BACKUP_NAME), (QGA_VMID, NAME)):
         proxmox_api("PUT", f"/nodes/{n}/qemu/{vmid}/config", data={"name": name})
     proxmox_api("PUT", f"/nodes/{n}/qemu/{QGA_VMID}/config", data={"tags": "template"})

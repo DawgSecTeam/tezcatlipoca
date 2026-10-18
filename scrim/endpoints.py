@@ -4,7 +4,7 @@ from scrim import core
 from scrim import llm_endpoints
 
 
-# per-team endpoint attrs come from --blue{N}-base-url/--blue{N}-model; shared fallback
+# per-team --blue{N}-base-url/--blue{N}-model attrs, shared fallback
 def blue_ep(args, n):
     base = getattr(args, f"blue{n}_base_url", None)
     if base:
@@ -13,18 +13,7 @@ def blue_ep(args, n):
 
 
 def api_key(base_url=None, local=None):
-    """The API key for an endpoint — resolved from the table, never invented.
-
-    A base_url naming a PUBLIC table entry MUST have its key in the environment: a missing
-    `DEEPSEEK_API_KEY` raises here instead of degrading to the literal "local" (which reached
-    blue as a 401 on every cycle, and red as a bogus bearer token — an "empty room" that looked
-    like a working defense).
-
-    No base_url, or a host that is not in the table (operator-side llama.cpp / a tailnet LLM
-    host), keeps the
-    legacy order: `OPENROUTER_API_KEY`, then bad-auto/.env's `BAuto_LLM_API_KEY`, then the
-    literal "local" when `local=True` (a local llama.cpp ignores whatever it is sent).
-    """
+    """A public table entry with no key raises rather than degrading to "local" (a fake working defense)."""
     ep = llm_endpoints.lookup(base_url) if base_url else None
     if ep and ep.kind == llm_endpoints.PUBLIC:
         key = (os.environ.get(ep.key_env) or "").strip()

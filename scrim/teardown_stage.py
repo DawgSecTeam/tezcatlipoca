@@ -17,19 +17,12 @@ from red import badauto_config_ops
 
 
 def _config_red_vmid(comp_dir):
-    """The red vmid bad-auto's destroy will actually act on: the comp's own
-    bad-auto config, deploy.red_vmid.
-
-    `badauto destroy` follows its config by design (cmd_destroy refuses to be a
-    silent target override), so this is the number to reconcile `--red-vmid`
-    against. Per-competition — the sibling
-    checkout's shared config.yaml named whichever session staged last."""
+    """badauto destroy acts on its config's red_vmid, not CLI args — reconcile against this."""
     return ((badauto_config_ops.load_config(comp_dir).get("deploy") or {})
             .get("red_vmid"))
 
 
 def _manifest_red_vmid(args):
-    """red's vmid from this run's manifest, when the run recorded one."""
     test_dir = getattr(args, "test_dir", None)
     if not test_dir:
         return None
@@ -43,10 +36,7 @@ def _manifest_red_vmid(args):
 
 
 def _red_vm_still_exists(vmid):
-    """True when `vmid` is still present in the cluster.
-
-    None (could not ask) is treated as "not proven gone" by the caller — this is a
-    teardown assertion, so an unverifiable check must not read as success."""
+    """None (could not ask) counts as not-proven-gone, never as success."""
     if not vmid:
         return None
     try:
@@ -58,11 +48,6 @@ def _red_vm_still_exists(vmid):
 
 
 def _reclaim_unstamped_red(vmid, comp_path):
-    """Delegate to the one reclaim implementation (infra/red01.reclaim_unstamped_red).
-
-    Kept as a shim so the harness path states its own intent: whatever badauto could not remove
-    because it is unstamped is reclaimed here, before the teardown fails.
-    """
     from infra import red01
     name = competition_name(comp_path)
     placement = read_placement(comp_path)
@@ -72,21 +57,10 @@ def _reclaim_unstamped_red(vmid, comp_path):
 
 
 def teardown_red(args, env):
-    """Destroy red01 + its NAT, then PROVE the VM is gone. Returns the vmid the
-    proof ran against (None when unknowable) so the caller can journal it for
-    verify_clean.
-
-    caught live: a stray red01 survived `badauto destroy` and had to be
-    destroyed by hand. The stage ran with check=False and never looked at the result, so
-    a destroy that removed nothing was indistinguishable from one that worked — the
-    driver printed DONE while a red box with a live LLM key and beacon tasking stayed
-    up on the range. Both halves are needed: surface the exit code, and assert the
-    specific vmid this run deployed."""
+    """Destroy red01 + its NAT, then prove THIS run's vmid is gone — a destroy that removed nothing must not read as success."""
     log("teardown: red01 + NAT")
-    # Pull what red actually planted BEFORE destroy erases the VM. The artifact
-    # collector also lists world.json, but it treats red01 as one target and skips
-    # every remaining file once the first scp fails — so the record the persistence
-    # verification depends on is fetched out-of-band here, via sudo-staged copies.
+    # Pull what red actually planted BEFORE destroy erases the VM: the artifact collector
+    # skips every remaining red01 file once its first scp fails, so persistence evidence is fetched here.
     try:
         red_link.pull_red_state(args)
     except Exception as e:  # evidence capture must never block teardown
@@ -94,33 +68,18 @@ def teardown_red(args, env):
     comp_path = str(resolve_comp_dir(args.competition, getattr(args, "comp_dir", None)).resolve())
     configured = _config_red_vmid(comp_path)
     if args.red_vmid and configured and int(configured) != int(args.red_vmid):
-        # Not fatal — badauto's identity guards are the authority on what is safe to
-        # delete — but it is exactly the stale-config shape that lost red01, so say it.
+        # non-fatal: badauto's identity guards are the authority on what is safe to delete
         log(f"WARNING: the comp config's deploy.red_vmid is {configured} but this run "
             f"deployed {args.red_vmid}; badauto destroy follows its config")
-    # One retry: the first attempt's rc=1 can be a transient Proxmox task/API hiccup,
-    # and the fail-loud raise below aborts the whole teardown mid-sequence (the range
-    # destroy never runs, and the harness dies leaving everything up — live-found
-    # caught live: the manual re-run succeeded in seconds). Identity guards live inside
-    # badauto, so a retry cannot widen what may be deleted.
+    # One retry: rc=1 can be a transient Proxmox task/API hiccup, and the fail-loud raise below
+    # aborts the whole teardown mid-sequence. badauto's identity guards cap what a retry may delete.
     proc = None
-    # The --competition value must be the SAME string stage_red wrote into the
-    # config's competition_dir (the resolved path): bad-auto's destroy cross-checks
-    # the two and refuses a mismatch (teardowns failed on the bare
-    # name). --config threads the comp's OWN config so destroy reads the comp's
-    # own deploy stamp) — only when it exists:
-    # a missing --config silently falls back to built-in defaults (vmid 999).
+    # --competition must equal the config's competition_dir — bad-auto cross-checks the two and
+    # refuses a mismatch. --config only when it exists: missing, it silently uses built-in defaults (vmid 999).
     cmd = [core.local_python(), "-m", "badauto"]
     comp_cfg = badauto_config_ops.config_path(comp_path)
-    # A run that never staged red has no per-comp bad-auto config and no recorded red vmid.
-    # Running `badauto destroy` then means running it against the HOST's default config — which
-    # on a shared ops host belongs to whichever session touched bad-auto last. caught live:
-    # tearing down a workspace whose run died at phase 4 read the other session's tdred-2026
-    # checkout (`stamp competition_dir .../tezcatlipoca-teardown-redesign/competitions/tdred-2026
-    # != .../the run/comp`) and refused with rc 17, failing the whole teardown of a run that
-    # had no red01 at all; had the stamps agreed it would have destroyed another session's box.
-    # Skip the step outright; the vmid proof below still runs, so a red01 that DOES exist is
-    # caught and the teardown still fails loudly if it survives.
+    # Without the comp's config, `badauto destroy` acts on the HOST's default config — another
+    # session's box on a shared ops host. Skip outright; the vmid proof below still catches survivors.
     if comp_cfg.exists():
         cmd += ["--config", str(comp_cfg)]
         env = {k: v for k, v in env.items() if k != "BAuto_CONFIG"}
@@ -140,8 +99,7 @@ def teardown_red(args, env):
                 f"retrying once before failing the teardown"
                 + (f"; stderr: {(proc.stderr or '')[-300:]}" if proc.stderr else ""))
         else:
-            # Leave the evidence where the post-mortem will look: the test folder
-            # survives the harness crash and the archive carries it out of the worktree.
+            # the test folder survives the harness crash and the archive carries it out of the worktree
             test_dir = getattr(args, "test_dir", None)
             if test_dir:
                 try:
@@ -159,13 +117,8 @@ def teardown_red(args, env):
                 f"{core.BAD_AUTO}, or destroy vmid {args.red_vmid} by hand and re-run "
                 f"destroy-competition.py.")
 
-    # Order matters: what this run deployed, then what the run recorded, then what
-    # the comp config says, then the comp's own reservation (Compfile red01_vmid,
-    # else derived from the deploy state's scoring vmid) — one of them is the
-    # number `badauto destroy` acted on, and an unknown vmid is an unverifiable
-    # teardown (one run logged "vmid None could not be verified gone").
-    # No fall-through to bad-auto's built-in 999 — a shared default vmid is the
-    # vmid-999 kill class.
+    # Fallback order: one of these is the vmid `badauto destroy` acted on; an unknown vmid makes
+    # the proof unverifiable. Never fall through to bad-auto's shared built-in vmid 999.
     state_vmid = None
     try:
         state_vmid = core.read_state(comp_path).get("scoring_vm_id")
@@ -179,13 +132,10 @@ def teardown_red(args, env):
         from infra import red01
         verdict = red01.occupant_verdict(vmid, competition_name(comp_path))
         if verdict == "foreign":
-            # The occupant's marker names another competition: our red01 is gone and this
-            # vmid was recycled. Accounted for, so it is not this range's leak.
             log(f"  red01 vmid {vmid} now holds another competition's red01 "
                 f"({red01.occupant_label(vmid)}) — this range's red01 is gone")
             still = False
-        # badauto's identity guard will not act without its deploy stamp, and a deploy that died
-        # before stamping leaves exactly that (see _reclaim_unstamped_red).
+        # badauto's identity guard will not touch a VM its deploy never stamped
         elif _reclaim_unstamped_red(vmid, comp_path):
             still = _red_vm_still_exists(vmid)
     if still:
@@ -205,12 +155,7 @@ def teardown_red(args, env):
 
 
 def run_range_teardown(args, *, evidence_done=False, red_vmid=None):
-    """The range half of the harness teardown: the SAME terminal teardown the
-    standalone CLI runs, in-process (teardown-redesign: one engine, no
-    subprocess re-entry). The harness's own evidence work and red destroy are
-    journalled as done when they produced a record, so the plan skips them instead
-    of re-running them against dead boxes; a collection that failed leaves the plan's
-    artifact step to retry it before the destroy."""
+    """Same terminal teardown the standalone CLI runs, in-process; journalled harness steps skip re-running against dead boxes."""
     from teardown import Refusal
     from teardown.runner import record_evidence_done, run_terminal_teardown
 

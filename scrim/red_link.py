@@ -10,28 +10,17 @@ from scrim import procs
 from scrim.core import log
 
 
-# A canonical document smaller than this is a stub (the collector writes one when it finds
-# nothing), never a narrative: 524 bytes was the observed BLUE-TEAM.md stub size.
+# A canonical document below this is a collector stub (written when it finds
+# nothing), never a narrative: observed stub size 524 B.
 STUB_MAX_BYTES = 1024
-# Bounded grace for red's OWN report to land after the event clock stops. red writes
-# /var/lib/bad-auto/report-<utc>.md when its director sees the duration run out, which can be
-# seconds after the harness stops its own clock — the pre-teardown pull used to race exactly
-# that gap and record a present red as "unreachable", losing its account of the event every run.
+# red writes its report when IT sees the event end, seconds after the harness
+# stops its clock — the pre-teardown pull raced that gap and lost red's account.
 RED_REPORT_GRACE_SEC = 90
 RED_REPORT_POLL_SEC = 10
 
 
 def _red_ssh_spec(args):
-    """`(ssh spec, common scp/ssh args)` for red01 — the one place its address is resolved.
-
-    Two callers, one construction: `_red_ssh_ctx` (the harness's own scp/ssh) and
-    `record_red_agent` (the `ssh` record in test.json that the teardown-time collector
-    dials). They must not be able to disagree — a collector pointing at a different address
-    fails silently as `unreachable`. The address is THIS run's own: the competition's
-    bad-auto config (written by stage_red from the comp's reservation) when it
-    carries one, else the CLI arg — never the sibling checkout's shared
-    config.yaml, which on concurrent sessions names whichever red01 staged last
-    (that read used to overwrite --red-ip outright)."""
+    """The one place red01's address is resolved (harness and teardown collector dial it): this run's comp config wins over the CLI arg — never the sibling checkout's shared config.yaml, which names whichever red01 staged last."""
     from red import badauto_config_ops
     red_ip = getattr(args, "red_ip", None) or badauto_config_ops.DEFAULT_RED01_IP
     comp = resolve_comp_dir(args.competition, getattr(args, "comp_dir", None))
@@ -52,17 +41,11 @@ def _red_ssh_spec(args):
 
 
 def _red_ssh_ctx(args):
-    """(target, common ssh/scp args, engine jump ProxyCommand or None) for red01."""
     spec, common = _red_ssh_spec(args)
     return f"{spec['user']}@{spec['host']}", common, spec["jump"]
 
 
 def _pull_red_files(args, files, tag=None):
-    """Best-effort scp of red01 files — direct first, then via the engine jump.
-
-    Never raises: in-run snapshots and teardown both use this, and a flaky scp must
-    not take down a run that is otherwise fine.
-    """
     ev = Path(args.run_dir) / "evidence" / "red"
     ev.mkdir(parents=True, exist_ok=True)
     target, common, jump = _red_ssh_ctx(args)
@@ -83,20 +66,16 @@ def _pull_red_files(args, files, tag=None):
     return got
 
 
-# The red01 paths each engine keeps: v1 (bad-auto) writes under /var/lib/bad-auto
-# with dated reports; tlaloc v2 writes /var/lib/tlaloc/{report.md,
-# report-secrets.md,restore-table.json,world.json,events.jsonl} from its unit.
 RED_STATE_DIRS = {"badauto": "/var/lib/bad-auto", "tlaloc": "/var/lib/tlaloc"}
 RED_UNITS = {"badauto": "bad-auto.service", "tlaloc": "tlaloc.service"}
 
 
 def red_engine_of(args):
-    """The engine this run's competition selects (badauto when it says nothing)."""
     try:
         from red import tlaloc_ops
         comp = resolve_comp_dir(args.competition, getattr(args, "comp_dir", None))
         return tlaloc_ops.red_engine(comp)
-    except Exception:                                       # noqa: BLE001 - v1 default
+    except Exception:                                       # noqa: BLE001 - bad-auto default
         return "badauto"
 
 
@@ -109,25 +88,18 @@ def red_unit(args):
 
 
 def red_artifact_names(args):
-    """The root-owned artifacts to stage + pull from red01's state dir."""
     names = ["world.json", "events.jsonl", "report-secrets.md"]
     if red_engine_of(args) == "tlaloc":
-        # v2's after-action artifacts: the restore table is what the verdict and
-        # the organizer's undo list are built from, and report.md is the one the
-        # canonical RED-TEAM.md is landed from.
+        # RED-TEAM.md is landed from report.md; the verdict and undo list from restore-table.json
         names += ["report.md", "restore-table.json"]
     return names
 
 
 def _red_report_names(args, base=None):
-    """Basenames of red's `report-*.md` on red01, newest last (the name carries the UTC stamp).
-
-    Best effort, never raises: an unreadable listing means "no report yet", not a failed pull.
-    """
+    """Basenames of red's report files on red01, newest last (the name carries the UTC stamp)."""
     base = base or red_state_dir(args)
-    # v1 writes dated reports (report-<utc>.md); tlaloc v2 writes report.md from
-    # its own unit. report-secrets.md is the organizer-only file, never the
-    # narrative, so it is filtered out either way.
+    # tlaloc writes report.md, bad-auto dated report-<utc>.md; report-secrets.md is
+    # organizer-only, never the narrative — filtered out either way
     glob = "report*.md" if red_engine_of(args) == "tlaloc" else "report-*.md"
     target, common, jump = _red_ssh_ctx(args)
     cmd = f"ls -1 {base}/{glob} 2>/dev/null || true"
@@ -145,12 +117,6 @@ def _red_report_names(args, base=None):
 
 
 def pull_red_snapshot(args, tag=None):
-    """Best-effort in-run pull from red01: events.jsonl AND red's own report. Never raises.
-
-    The report was only ever fetched at teardown, so a run whose red01 died mid-event (or whose
-    teardown-time pull raced red's own write) had no narrative at all. Same cadence as the
-    events snapshot — the harness calls this every ~60 s.
-    """
     files = [(f"{red_state_dir(args)}/events.jsonl", "events.jsonl")]
     for name in _red_report_names(args)[-1:]:      # newest only: the final narrative
         files.append((f"{red_state_dir(args)}/{name}", name))
@@ -166,13 +132,6 @@ def pull_red_snapshot(args, tag=None):
 
 
 def await_red_report(args, grace=RED_REPORT_GRACE_SEC, interval=RED_REPORT_POLL_SEC):
-    """Wait, bounded, for red's after-action report to appear on red01. Never raises.
-
-    red is an autonomous agent: it writes its report when IT sees the event end, and the harness
-    stops the clock first. Polling the remote listing (the report is written directly into
-    /var/lib/bad-auto as root, so this looks at the originals, not the staged copies) closes that
-    race without turning teardown into a gate — an expired grace is logged and the run continues.
-    """
     deadline = time.time() + max(0, grace)
     while True:
         if _red_report_names(args):
@@ -185,12 +144,7 @@ def await_red_report(args, grace=RED_REPORT_GRACE_SEC, interval=RED_REPORT_POLL_
 
 
 def _land_canonical_red_report(args, got):
-    """File the newest pulled report as the test folder's canonical RED-TEAM.md.
-
-    The collector does this too, but only when its own scp-jump route succeeds; landing it here
-    means a report the harness already holds cannot be lost to a collector-route failure. Never
-    overwrites a substantive narrative.
-    """
+    """Backstop for the collector's own filing — a report the harness already holds must not be lost to a collector-route failure; never overwrites a substantive narrative."""
     test_dir = getattr(args, "test_dir", None)
     if not test_dir:
         return None
@@ -214,7 +168,6 @@ def _land_canonical_red_report(args, got):
 
 
 def _staged_report_names(args):
-    """Basenames of the report-*.md copies already staged under /tmp/ba (best effort)."""
     target, common, jump = _red_ssh_ctx(args)
     cmd = "ls -1 /tmp/ba 2>/dev/null | grep '^report-' || true"
     for extra in ([], (["-o", jump] if jump else [])):
@@ -230,25 +183,13 @@ def _staged_report_names(args):
 
 
 def pull_red_state(args):
-    """Final pull of what red actually planted, BEFORE `badauto destroy` erases red01.
-
-    world.json is the only record of the artifact set the persistence verification
-    works from, and both it and events.jsonl are root-owned 0600 inside
-    /var/lib/bad-auto — so they are staged to a readable path with sudo first. The
-    artifact collector treats red01 as ONE target and marks every later file
-    "skipped: target unreachable" after the first scp failure (RED-TEAM.md is a
-    root-owned pattern match that fails when report-secrets.md is 0600), which is
-    how a whole run's world.json went missing.
-    """
+    """Final pull of red's state — must run BEFORE `badauto destroy` erases red01."""
     target, common, jump = _red_ssh_ctx(args)
-    # red's narrative is written at the END of the event, seconds after the harness clock stops:
-    # wait (bounded) for it before the staging copy below, or the pull races it and RED-TEAM.md
-    # is recorded absent for an agent that was present and did report.
+    # red's narrative lands seconds after the harness clock stops; pulling without
+    # this wait races it and records an absent report for a red that reported
     await_red_report(args)
-    # report-secrets.md (the organizer-only credlist restore table) is 0600 root, so
-    # the collector's scp as the box user fails on it and marks the whole red target
-    # unreachable — losing its siblings too. Stage every root-owned artifact to a
-    # world-readable dir first; the collector reads the staged copies.
+    # Artifacts are root-owned 0600: the collector's box-user scp failure on one marks
+    # the whole red target unreachable, losing every sibling — read the staged copies.
     stage = ("sudo -n mkdir -p /tmp/ba && sudo -n chmod 755 /tmp/ba; " +
              "".join(f"sudo -n cp {red_state_dir(args)}/{name} /tmp/ba/{name} "
                      f"2>/dev/null; " for name in red_artifact_names(args)) +
@@ -275,14 +216,7 @@ def pull_red_state(args):
 
 
 def start_red_director(args):
-    """Start red's director AFTER the day-0 seed has landed.
-
-    `badauto deploy --start` boots the director before the seed runs: the director
-    loads an EMPTY world.json, and its next save then overwrites the seed's artifact
-    record (lost update — meta.seed_done gone, beacon_score reading single digits,
-    per-channel re-plant blind to the seeded set). Starting it here fixes that and
-    lines red's event clock up with T0.
-    """
+    """Start the director AFTER the day-0 seed: `badauto deploy --start` boots it before the seed, it loads an EMPTY world.json, and its next save overwrites the seed's artifact record (lost update)."""
     target, common, jump = _red_ssh_ctx(args)
     unit = red_unit(args)
     cmd = (f"sudo -n systemctl start {unit}; sleep 3; "
@@ -301,16 +235,7 @@ def start_red_director(args):
 
 
 def red_box_power_state(args):
-    """red01's power state straight from the hypervisor — liveness that does NOT need the
-    guest's network.
-
-    Every other red01 signal (ssh probe, event snapshot, report pull) travels the same path that
-    is itself under suspicion, so a dead guest and a dead ROUTE TO it look identical. Live
-    caught live: red01 vanished at T+13 and stayed gone for the rest of a 45-minute
-    event; six red gates and RED-TEAM.md died with it, and the run log could never say whether the
-    box was down or the route to it was — the post-mortem had to reconstruct it from another
-    session's deploy times. This asks Proxmox, which needs no guest networking at all.
-    """
+    """Power state straight from the hypervisor — every other red01 signal travels the route under suspicion, so only this distinguishes a dead box from a dead route."""
     vmid = getattr(args, "red_vmid", None)
     if not vmid:
         return None
@@ -332,23 +257,11 @@ def red_box_power_state(args):
 
 
 def red_liveness(args):
-    """The out-of-band answer to "is red01 alive?", naming the signal that answered.
-
-    Every guest-path signal (ssh probe, event snapshot, report pull) travels the route that may
-    itself be dead, so it cannot distinguish "red is down" from "the path to red is down". The
-    hypervisor state needs no guest networking, so it answers even when ssh cannot connect
-    (caught live: 30 minutes of `No route to host` with no way to tell).
-    """
     return red_box_power_state(args) or "no red vmid recorded — no out-of-band signal"
 
 
 def check_red_llm(args, base_url):
-    """From-red01 LLM reachability gate.
-
-    validate-llm runs operator-side and proves nothing about what red01 can
-    reach — the dress run went red-LLM-less the whole event on exactly that
-    gap. Probes <base_url>/models from red01 itself (direct, then through the
-    engine jump host)."""
+    """LLM reachability probed FROM red01 — operator-side validate-llm proves nothing about what red01 can dial."""
     target, common, jump = _red_ssh_ctx(args)
     probe = f"curl -sm 10 -o /dev/null -w '%{{http_code}}' {base_url.rstrip('/')}/models"
     for path, extra in (("direct", []), ("engine jump", ["-o", jump] if jump else None)):
@@ -358,16 +271,13 @@ def check_red_llm(args, base_url):
             r = procs.run_tree(["ssh"] + common + extra + [target, probe],
                                timeout=45, check=False)
             code = (r.stdout or "").strip()
-            # 401/403 mean the endpoint ANSWERED: the probe carries no key on purpose (a key
-            # would have to be shipped into red01's shell for a check that only asks "can red
-            # dial this?"). Requiring exactly 200 made a keyed public API look unreachable and
-            # aborted the run pre-T0.
+            # 401/403 mean the endpoint ANSWERED: the probe carries no key on purpose and
+            # requiring 200 made keyed public APIs look unreachable, aborting runs pre-T0
             if code in ("200", "401", "403"):
                 log(f"red01 reached the LLM endpoint ({path}, HTTP {code} — unauthenticated probe)")
                 return True
-            # say WHAT is unreachable: the box or the path to it. The out-of-band state is
-            # asked on EVERY failure — an ssh that never connected produces no code, and the
-            # old `if code` guard skipped the signal on exactly that shape.
+            # ask liveness on EVERY failure: an ssh that never connects yields no code,
+            # so a `if code` guard skipped the signal on exactly that shape
             log(f"red01 LLM probe ({path}) -> {code or (r.stderr or '').strip()[:80] or 'no answer'}"
                 f" [{red_liveness(args)}]")
         except subprocess.TimeoutExpired:
@@ -376,10 +286,6 @@ def check_red_llm(args, base_url):
 
 
 def red_llm_url(args):
-    """The LLM base URL as red01 dials it (tunnel-local when a tunnel is up).
-
-    args.red_tunnel holds the CLI string until stage_red overwrites it with the
-    live RedTunnel object (local endpoints only) — a truthy string must not be
-    mistaken for a tunnel (openrouter run crashed at the first monitor tick)."""
+    """The LLM base URL as red01 dials it. args.red_tunnel holds the CLI string until stage_red replaces it with the live RedTunnel — a truthy string is not a tunnel."""
     tunnel = getattr(args, "red_tunnel", None)
     return tunnel.red_base_url() if hasattr(tunnel, "red_base_url") else args.llm_base_url

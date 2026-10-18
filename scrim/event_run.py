@@ -14,8 +14,7 @@ from scrim.core import log
 
 def stage_run(args, creds, t0):
     stop = threading.Event()
-    # One lock per distinct LLM endpoint — teams sharing an endpoint share its
-    # concurrency cap; teams 3/4 used to silently inherit team1's endpoint + lock.
+    # one lock per distinct endpoint: teams sharing one share its concurrency cap
     endpoint_locks = {}
     for n in range(1, args.teams + 1):
         base_url, _ = endpoints.blue_ep(args, n)
@@ -41,17 +40,15 @@ def stage_run(args, creds, t0):
             + " — that team's feed/monitoring was not running; treat the evidence as partial")
 
 
-# teardown MUST still run even when a worker died (the range is expensive and a live cycle
-# can otherwise be destroyed under it), but the failure is returned so main() exits
-# non-zero after the evidence is safely on disk
+# teardown runs even after a worker died (expensive range); the failure is returned so
+# main() exits non-zero only once evidence is safely on disk
 def run_event_and_finish(args, creds, t0):
     failure = None
     try:
         stage_run(args, creds, t0)
     except supervisor.WorkerDiedError as e:
         failure = str(e)
-    # Before the capture, so a blue team that finished without writing REPORT.md still gets a
-    # narrative into the artifact set (the harness holds the cycle record; blue was present).
+    # before capture: a team that never wrote REPORT.md still gets the harness's cycle record
     try:
         blue_agent.finalize_blue_narratives(args)
     except Exception as e:
@@ -60,10 +57,8 @@ def run_event_and_finish(args, creds, t0):
     evidence.stage_capture(args, creds)
     run_manifest.record_phase(args.run_dir, args, "teardown")
     teardown_stage.stage_teardown(args, creds)
-    # Last, and after teardown, so it also runs when --keep-range skipped the range
-    # destroy: stubs + REPORT.md + index.json make the folder a standard test artifact
-    # either way. Wrapped, because reporting must never turn a finished run into a crash
-    # (the destroy has already happened by now).
+    # last, after teardown, so it also runs when --keep-range skipped the destroy; must
+    # never turn a finished (already-torn-down) run into a crash
     test_dir = getattr(args, "test_dir", None)
     if not test_dir:
         log("WARNING: no test folder on this run — test artifacts not finalized")

@@ -1,7 +1,4 @@
-"""Run-dir file names shared by the harness (writer) and scrim_report (reader).
-
-One spelling each: the report silently reads nothing when the two sides drift.
-"""
+"""Run-dir file names shared by the harness (writer) and scrim_report (reader)."""
 
 RUN_MANIFEST = "run.json"
 ALERTS_FILENAME = "alerts.jsonl"

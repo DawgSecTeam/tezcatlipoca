@@ -1,16 +1,4 @@
-"""The append-only audit log (events.jsonl). Principle 7: everything is
-logged with its reason.
-
-Every decision record carries the full chain: the question bundle sent to
-clef, the answer, the probabilities, the threshold that was applied, the
-source (clef / llm_arbiter / deterministic), and what was executed. The
-after-action verdict and threshold recalibration read this file; the replay
-harness replays the recorded bundles against a stubbed clef (tests/test_decide.py).
-
-Secrets are masked on write (password values under known key names). v1 note:
-masking is key-name based, so free-text must never interpolate a password —
-effects record credential SOURCES, not values.
-"""
+"""The append-only audit log (events.jsonl): every decision keeps its chain."""
 
 import json
 import traceback

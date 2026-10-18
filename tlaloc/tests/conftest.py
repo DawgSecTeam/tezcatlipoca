@@ -1,10 +1,4 @@
-"""Shared pytest fixtures + the hermeticity guard.
-
-The guard is the mechanical version of the plan's rule: "no test may spawn ssh
-or network". It fails loud rather than relying on reviewers, because a test that
-silently dials a range address is how v1's destroy tests looked green while they
-really talked to the club LAN.
-"""
+"""Shared pytest fixtures; no test may spawn a process or open a socket unless marked net."""
 
 import socket
 import subprocess
@@ -20,7 +14,6 @@ from tests.helpers import DEFAULT_COMP, FakeSSH  # noqa: E402
 
 @pytest.fixture(autouse=True)
 def _hermetic(monkeypatch, request):
-    """No process spawn, no socket, unless the test asks for `net`."""
     if "net" in request.keywords:
         return
 

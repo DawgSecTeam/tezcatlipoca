@@ -14,12 +14,8 @@ _VERDICT_SECTION = re.compile(r"^## Verdict\s*$(.*?)(?=^## |\Z)", re.M | re.S)
 
 
 def ingest_verdict(test_path, *, source="evidence/harness/INTERACTION.md"):
-# Fold scrim-report.py's verdict into test.json's machine verdict.
-#
-#     Parsed rather than recomputed on purpose: scrim-report.py owns the interaction score and the
-#     docs/rehearsal-gates.md gate table, and a second implementation here would drift from it.
-#     Tolerant of a missing/partial file (returns {} and leaves the manifest alone) because
-#     INTERACTION.md is produced by a best-effort step.
+# Parse scrim-report.py's verdict rather than recompute it — it owns the interaction score and
+# the gate table. Tolerant of a missing/partial file: INTERACTION.md is a best-effort step.
     test_path = Path(test_path)
     path = test_path / source
     if not path.exists():

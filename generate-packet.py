@@ -155,7 +155,6 @@ def build_packet(comp_dir):
     )
     lines.append("")
     if compfile_flag(comp_dir / "Compfile", "portal", 0):
-        # Student portal (docs/portal.md): Quotient team login -> Proxmox web console.
         where = compfile_value(comp_dir / "Compfile", "portal_hostname", "")
         lines.append("### Web console")
         lines.append("")

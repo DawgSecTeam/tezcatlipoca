@@ -1,10 +1,4 @@
-"""The exception taxonomy every layer shares (leaf module, imports nothing).
-
-GuardrailError vs PolicyError is load-bearing: a guardrail breach HALTS the run
-(something tried to touch what it must never touch), a policy breach rejects one
-candidate and the loop continues. v1 collapsed the distinction in places and
-sweeps crashed on an unimported PolicyError; the hierarchy is the contract.
-"""
+"""The exception taxonomy every layer shares."""
 
 
 class TlalocError(Exception):
@@ -20,15 +14,11 @@ class StateError(TlalocError):
 
 
 class GuardrailError(TlalocError):
-    """Hard safety violated (out-of-ROE target, kill switch, danger lint).
-
-    The loop must stop, not re-plan: a guardrail breach means the design was
-    wrong or something upstream is broken.
-    """
+    """Breach of hard safety: the run halts, it does not re-plan."""
 
 
 class PolicyError(TlalocError):
-    """ROE bound rejected this candidate (ladder tier, caps, windows)."""
+    """A policy bound rejects this candidate; the loop re-plans."""
 
 
 class EffectParamError(TlalocError):
@@ -36,7 +26,7 @@ class EffectParamError(TlalocError):
 
 
 class ClefError(TlalocError):
-    """The decision model is down / refused / over budget."""
+    pass
 
 
 class LLMError(TlalocError):

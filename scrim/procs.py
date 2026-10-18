@@ -7,14 +7,10 @@ import threading
 from scrim.core import log
 
 
-# Grace between the SIGINT that lets a child release its resources and the SIGKILL that
-# sweeps whatever ignored it.
 TREE_STOP_GRACE = 30
 
 
-# subclasses TimeoutExpired so the handlers around the blue cycles and the watchdog keep
-# catching it; __str__ names the recovery path because a timed-out deploy/verify is
-# resumed, not restarted (--skip-deploy/--from-phase, or --resume-event past T0)
+# subclasses TimeoutExpired so the handlers around blue cycles and the watchdog keep catching it
 class ScrimTimeout(subprocess.TimeoutExpired):
 
     def __init__(self, cmd, timeout):
@@ -31,9 +27,9 @@ class ScrimTimeout(subprocess.TimeoutExpired):
                   "if T0 was already recorded)")
 
 
-# fed from a thread because communicate(input=...) cannot be re-entered after
-# TimeoutExpired (exactly what the kill-and-drain path needs); the pipe is closed
-# immediately — an open stdin pipe keeps a straggler grandchild alive
+# threaded: communicate(input=...) cannot be re-entered after TimeoutExpired, exactly what
+# the kill-and-drain path needs; stdin closes immediately — an open pipe keeps a straggler
+# grandchild alive
 def _feed_stdin(proc, text):
     try:
         proc.stdin.write(text)
@@ -42,8 +38,6 @@ def _feed_stdin(proc, text):
         pass
 
 
-# SIGINT first, so a child can release what it holds; SIGKILL because the grandchildren
-# this exists to reap may ignore SIGINT. killpg on an already-empty group is a no-op.
 def _kill_tree(proc, grace=TREE_STOP_GRACE):
     with contextlib.suppress(ProcessLookupError):
         os.killpg(proc.pid, signal.SIGINT)
@@ -55,11 +49,8 @@ def _kill_tree(proc, grace=TREE_STOP_GRACE):
         os.killpg(proc.pid, signal.SIGKILL)
 
 
-# own session so a timeout kills the whole tree, not just the direct child: subprocess.run
-# SIGKILLs the DIRECT child only, after which create-competition.py/badauto/their
-# nakon/ssh grandchildren survive with the deploy lock held and keep mutating
-# infrastructure (one hung opencode cycle held the shared lock ~80 min because a
-# grandchild outlived the kill). SIGINT to the group, escalate to SIGKILL after `grace`.
+# own session: a timeout must kill the whole tree — the direct child alone leaves
+# grandchildren alive holding the deploy lock and still mutating infrastructure
 def run_tree(cmd, cwd=None, env=None, timeout=None, check=True, tail=None,
              stdin_text=None, grace=TREE_STOP_GRACE):
     cmd = [str(c) for c in cmd]
