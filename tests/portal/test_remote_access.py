@@ -238,6 +238,16 @@ class VerifyRemoteAccessTest(unittest.TestCase):
         self.assertFalse(ok)
         self.assertTrue(any("not registered" in p for p in problems))
 
+    def test_a_stale_router_registration_does_not_shadow_the_live_one(self):
+        # headscale keeps the old node under the same hostname after a rebuild.
+        routes = [{"name": "eng-mine", "available_routes": ["192.168.121.0/24"],
+                   "subnet_routes": []},
+                  {"name": "eng-mine", "available_routes": ["192.168.101.0/24"],
+                   "subnet_routes": ["192.168.101.0/24"]}]
+        with _hs_patch(routes=routes, policy_text='"comp-mine-alice@"'):
+            ok, problems = ra.verify_remote_access(self.STATE, "mine", ["101"])
+        self.assertTrue(ok, problems)
+
     def test_a_late_route_approval_is_not_a_failure(self):
         # route_conflicts reads first, then the verify loop: advertised-but-unapproved one read,
         # SERVING the next (live 2026-11-28: headscale auto-approved mid-verify).

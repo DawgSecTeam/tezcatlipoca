@@ -719,7 +719,14 @@ def verify_remote_access(state, comp_id, planned_identifiers):
         if not ours:
             problems.append(f"router node '{ra.get('router_node')}' not registered")
             break
-        serving = set(ours[0].get("subnet_routes") or [])
+        # A rebuilt engine re-enrolls as a NEW headscale node and the old registration survives
+        # under the same hostname; the router this deploy made is the one advertising this run's
+        # subnets (live 2026-11-28, tiny-linux: a stale offline 121-run node shadowed the live one,
+        # whose /24 was SERVING).
+        current = [e for e in ours
+                   if {team_subnet(i) for i in planned_identifiers}
+                   & set(e.get("available_routes") or [])]
+        serving = set().union(*(set(e.get("subnet_routes") or []) for e in current or ours))
         missing = [i for i in planned_identifiers if team_subnet(i) not in serving]
         if not missing:
             break
