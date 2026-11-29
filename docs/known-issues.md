@@ -28,7 +28,8 @@ not blanket-revert or blanket-commit the drift.
 
 The gcp backend runs the full eight-phase deploy for a mixed Linux + Windows range (engine
 template, six golden images, team boxes, AD promotion and plants, Sliver C2, the day-0 seed,
-prepared machine-image points, injects) and the teardown verifies its own estate clean.
+prepared machine-image points, injects), the prepared reset and its re-arm, and the teardown
+verifies its own estate clean — each exercised live on `scrim-one-gcp` (2026-11-29).
 
 Refused at preflight by NAME, never a silent half-deploy:
 
@@ -41,24 +42,44 @@ Still open on gcp:
 - **portal consoles** — there is no VNC on GCP, so the portal's vncproxy tier has no gcp path.
   A browser-SSH console gateway is the pending design; `portal 1` ranges deploy on proxmox only.
 - **prepared-range fingerprint** — `prepared/fingerprint.py` probes PVE channels (VM configs,
-  snapshot lists, guest-agent exec), so `record`/`check` are a note on gcp: a prepared reset
-  there restores the machine images but has no behavioural reading to compare against.
+  snapshot lists, guest-agent exec), so `record`/`check` are a note on gcp: the reset restores
+  the machine images but has no behavioural reading to compare against.
 
-Reset parity: every reset-shaped redeploy mode routes through the provider. PVE moves a disk
-back in place; a gcp machine image restores by RECREATING the instance, and the provider
-re-records the engine's and red01's re-assigned public addresses (only the engine's recreate
-may write the engine field — red01 also carries a public address). The mode refreshes the
-state document after the rollbacks, so the waits, the held red01 and the write-back all use
-the new addresses. `--mode reset`'s ladder is platform-complete: `tz-ready`/`tz-base` recreate
-through the provider and the third rung recreates the box from its GOLDEN IMAGE with the
-deploy's own creator, then runs the same post-`tz-base` convergence and re-takes the points.
-The health probe uses the platform's channel (gcp Windows: the sshd its startup script
-installs; PVE: the guest agent). `--mode prepared` resets the whole range — boxes, red01 and
-the engine — and holds red afterwards; `--mode resync` re-sets passwords over ssh on gcp.
-Taking a point stops the machine for the image and starts it again, so every point is a
-reboot: a multi-NIC guest whose deploy-written netplan did not mark the extra interfaces
-`optional: true` never finishes `systemd-networkd-wait-online` (no timeout, so the boot
-hangs) — the deploy writes them optional on gcp.
+Reset parity: every reset-shaped redeploy mode routes through the provider. A gcp machine image
+restores by RECREATING the instance — `instances.insert` takes `sourceMachineImage` as an
+INSTANCE-level field (inside a disk's `initializeParams` the API silently drops it and then
+refuses the boot disk) — and the provider re-records the engine's and red01's re-assigned
+public addresses (only the engine's recreate may write the engine field; red01 carries a
+public address too). The mode refreshes the state document after the rollbacks, so the waits,
+the held red01 and the write-back all use the new addresses. `--mode reset`'s ladder is
+platform-complete: `tz-ready`/`tz-base` recreate through the provider and the third rung
+recreates the box from its GOLDEN IMAGE with the deploy's own creator, then runs the same
+post-`tz-base` convergence and re-takes the points. The health probe uses the platform's
+channel (gcp Windows: the sshd its startup script installs; PVE: the guest agent).
+`--mode prepared` resets the whole range — boxes, red01 and the engine — and holds red
+afterwards; `--mode resync` re-sets passwords over ssh on gcp.
+
+Every point is a reboot, and two gcp behaviours bite there:
+
+- **The boot gate.** Taking a point stops the machine, and a multi-NIC guest then waits in
+  `systemd-networkd-wait-online` (no timeout). netplan 1.1.2 — the image's — ignores
+  `optional: true`, so the deploy's extra NICs stay required; the guard that works is the
+  image's own: a `[Link] RequiredForOnline=no` drop-in for each deploy-written interface.
+  Their static `/32` routes also need `on-link: true`, or networkd refuses a gateway outside
+  every connected route and the link never reaches "configured".
+- **The address.** A stop/start re-assigns the instance's EPHEMERAL external address on this
+  project, so the engine's and red01's recorded public IPs go stale at every point. The deploy's
+  provider re-reads them after the snapshot, and a resume reconciles them from the live
+  instances before anything dials.
+
+C2 callbacks on gcp: an implant dials the engine's team-side `.2`; the engine DNATs to red01
+and, unlike proxmox, does NOT exempt the flow from SNAT. The reply cannot be steered back
+through the engine — the fabric delivers subnet traffic directly and a custom route may not
+override a subnet range ("hides the address space of the network") — so the engine SNATs the
+callback to its own red address and red01's ingress admits `10.200.0.0/24`. The seed's
+checked-in-channel gate therefore means "the C2 transport works": one box the red agent could
+not escalate (a packet that breaks the box user's sudo is a real one) is reported, and only
+fails the deploy when `red.c2_implant_spread full` asks for every box.
 
 ### gcp: instances.insert refuses the static regional-address attach on this project
 
