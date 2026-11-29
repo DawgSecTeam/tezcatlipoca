@@ -291,6 +291,21 @@ def _callback_octet(platform):
     return "2" if platform == "gcp" else "1"
 
 
+def _matrix_probe(gateway_octet):
+    """The remote python that proves a frozen matrix is complete and dials this run's engine.
+
+    The engine's address per box, not a `.<octet>:` suffix: the dns channel carries it as
+    `?resolvers=192.168.<id>.<octet>`, which no suffix match sees (the arm refused a matrix
+    it had just built, live 2026-11-29).
+    """
+    return ("import json,os; d=json.load(open('manifest.json')); "
+            "assert d.get('boxes'); "
+            "assert all(os.path.isfile(e['file']) for e in d['boxes'].values()); "
+            f"o='{gateway_octet}'; "
+            "assert all(('192.168.' + e['box'].split('-')[-1] + '.' + o) in e['callback'] "
+            "for e in d['boxes'].values())")
+
+
 def payloads_ready(ssh_key, red_ip, *, runner=None, gateway_octet="1"):
     """A resume/scrim reuses the matrix already built on red01; rebuilding 30 implants is hours.
 
@@ -299,13 +314,7 @@ def payloads_ready(ssh_key, red_ip, *, runner=None, gateway_octet="1"):
     gcp matrix dialled the VPC gateway .1 while the engine sits at .2).
     """
     remote = (f"cd {INTEL_DIR}/red/payloads 2>/dev/null && sudo -n python3 -c "
-              "\"import json,os; d=json.load(open('manifest.json')); "
-              "assert d.get('boxes'); "
-              "assert all(os.path.isfile(e['file']) for e in d['boxes'].values()); "
-              f"o='{gateway_octet}'; "
-              "assert all((f'.' + o + ':' in e['callback'] or f'.' + o + '?' in e['callback']) "
-              "for e in d['boxes'].values() "
-              "if e['callback'].split('://')[0] in ('mtls','http','https','wg','dns'))\"")
+              f"\"{_matrix_probe(gateway_octet)}\"")
     proc = _ssh_run(ssh_key, red_ip, remote, runner=runner, timeout=120)
     return getattr(proc, "returncode", 1) == 0
 

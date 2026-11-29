@@ -701,3 +701,31 @@ class CallbackOctetTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MatrixProbeTests(unittest.TestCase):
+    """The arm's reuse check must accept every channel shape a frozen matrix uses."""
+
+    def _run(self, octet):
+        import subprocess
+        import sys
+        manifest = {
+            "boxes": {
+                "web01-101:http": {"file": "web.bin", "box": "web01-101",
+                                   "callback": "http://192.168.101.2:8080"},
+                # the dns channel carries the engine in a query parameter, not as `host:port`
+                "web01-101:dns": {"file": "web.bin", "box": "web01-101",
+                                  "callback": "dns://c2.demo.range?resolvers=192.168.101.2"},
+            }}
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "manifest.json").write_text(json.dumps(manifest))
+            (Path(tmp) / "web.bin").write_bytes(b"x")
+            proc = subprocess.run([sys.executable, "-c", to._matrix_probe(octet)],
+                                  cwd=tmp, capture_output=True)
+        return proc.returncode
+
+    def test_the_dns_channel_still_counts_as_dialling_the_engine(self):
+        self.assertEqual(self._run("2"), 0)
+
+    def test_a_matrix_frozen_against_the_wrong_engine_is_refused(self):
+        self.assertNotEqual(self._run("1"), 0)
