@@ -829,6 +829,15 @@ def destroy_estate(document, *, full=True, nodes=None, log=print):
         image_ops.delete_machine_image(creds, mark)
         log(f"  destroyed machine image {mark}")
 
+    # A machine-image recreate can leave the previous boot disk behind under a suffixed
+    # name (`<instance>-<rand>`), which no instance delete owns (live 2026-11-29: four
+    # READY disks survived a full teardown that verified clean). They are this run's by
+    # name prefix and, with no users, attached to nothing.
+    for disk in compute.disks(creds):
+        if disk["name"].startswith(f"{prefix}-") and not disk.get("users"):
+            compute.delete_op(creds, disk["selfLink"])
+            log(f"  destroyed orphan disk {disk['name']}")
+
     if full:
         for row in document.resources("network"):
             if network_ops.delete_network(creds, row["name"], log=log):
@@ -881,6 +890,10 @@ def standing_owned(comp_name, run_id, full=True):
     for info in list(compute.images(creds)) + list(compute.machine_images(creds)):
         if naming.owned(info, comp_name, run_id) and not _kept(info):
             problems.append(f"image {info['name']} still carries this run's labels")
+    prefix = naming.prefix(comp_name, run_id)
+    for disk in compute.disks(creds):
+        if disk["name"].startswith(f"{prefix}-") and not disk.get("users"):
+            problems.append(f"disk {disk['name']} is an unattached leftover of this run")
     return problems
 
 

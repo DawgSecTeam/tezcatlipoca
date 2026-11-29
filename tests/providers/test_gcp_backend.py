@@ -26,6 +26,7 @@ class FakeGcp:
         self.networks, self.subnets, self.instances = {}, {}, {}
         self.images, self.machine_images = {}, {}
         self.addresses, self.firewalls, self.routers, self.routes = {}, {}, {}, {}
+        self.disks = {}
         self.region_quotas = {"CPUS": 200, "E2_CPUS": 200,
                               "DISKS_TOTAL_GB": 4096, "IN_USE_ADDRESSES": 8}
         self.calls = []
@@ -102,9 +103,11 @@ class FakeGcp:
             return self.routes.get(name) or self._404(p)
         if p == f"regions/{self.region}/routers":
             return {"items": list(self.routers.values())}
-        if p.startswith(f"zones/{self.zone}/instances"):
-            if p == f"zones/{self.zone}/instances":
-                return {"items": self._labeled(list(self.instances.values()), params)}
+        if p == f"zones/{self.zone}/disks":
+            return {"items": list(self.disks.values())}
+        if p == f"zones/{self.zone}/instances":
+            return {"items": self._labeled(list(self.instances.values()), params)}
+        if p.startswith(f"zones/{self.zone}/instances/"):
             name = p.rsplit("/", 1)[-1]
             return self.instances.get(name) or self._404(p)
         if p.startswith("global/machineImages/"):
@@ -199,7 +202,8 @@ class FakeGcp:
                               (self.instances, "/instances/"),
                               (self.images, "/images/"),
                               (self.machine_images, "/machineImages/"),
-                              (self.firewalls, "global/firewalls/")):
+                              (self.firewalls, "global/firewalls/"),
+                              (self.disks, "/disks/")):
             if marker in p:
                 name = p.rsplit("/", 1)[-1]
                 if name in table:
@@ -227,6 +231,11 @@ class FakeGcp:
             "labels": naming.labels(comp, run, role, unit),
             "networkInterfaces": [{"networkIP": "10.0.0.1", "accessConfigs": []}]}
         return self.instances[name]
+
+    def add_disk(self, name, users=()):
+        self.disks[name] = {"name": name, "users": list(users),
+                            "selfLink": f"https://compute.googleapis.com/compute/v1/projects/"
+                                        f"{self.project}/zones/{self.zone}/disks/{name}"}
 
     def add_image(self, name, comp, run="", role=None, hash_label=None):
         self.images[name] = {"name": name, "status": "READY",
@@ -510,6 +519,27 @@ class DestroyEstateTest(GcpBase):
         self.assertNotIn("tz-c1-0e6474eb-golden-web01-img", self.fake.images)
         self.assertIn("tz-other-run-golden-web01-img", self.fake.images)
         self.assertTrue(any("swept golden image" in ln for ln in lines))
+
+    def test_an_orphan_boot_disk_is_swept_and_an_attached_one_is_left(self):
+        # A machine-image recreate leaves the previous boot disk behind under a suffixed
+        # name; no instance delete owns it, so the estate verified clean with four READY
+        # disks standing (live 2026-11-29, scrim-one-gcp full teardown).
+        comp, run = "c1", "run-0e6474eb"
+        self.fake.add_disk("tz-c1-0e6474eb-quotient-engine-phzf")
+        self.fake.add_disk("tz-c1-0e6474eb-team1-web01", users=["some-instance"])
+        self.fake.add_disk("tz-other-quotient-engine")
+        doc = self._document_with_range(comp, run)
+        lines = []
+        pipeline.destroy_estate(doc.document, full=True, log=lines.append)
+        self.assertNotIn("tz-c1-0e6474eb-quotient-engine-phzf", self.fake.disks)
+        self.assertIn("tz-c1-0e6474eb-team1-web01", self.fake.disks)
+        self.assertIn("tz-other-quotient-engine", self.fake.disks)
+        self.assertTrue(any("destroyed orphan disk" in ln for ln in lines))
+
+    def test_standing_owned_flags_an_unattached_leftover_disk(self):
+        self.fake.add_disk("tz-c1-0e6474eb-quotient-engine")
+        problems = pipeline.standing_owned("c1", "run-0e6474eb")
+        self.assertTrue(any("unattached leftover" in p for p in problems))
 
     def test_a_network_delete_sweeps_this_runs_firewalls_first(self):
         # GCP refuses to delete a network a firewall still references (live, gcp-acc's

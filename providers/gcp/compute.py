@@ -85,6 +85,11 @@ def instance(creds, name, zone_name=None):
         raise
 
 
+def disks(creds):
+    """Every zonal PD in this project (unattached leftovers included)."""
+    return gapi_all(creds, f"zones/{zone()}/disks")
+
+
 def images(creds, label_filter=None):
     params = {}
     if label_filter:
