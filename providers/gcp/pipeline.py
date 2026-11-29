@@ -300,6 +300,13 @@ def build_golden_sets(ctx, stored, coverage_recorder):
         instance_ops.delete(creds, machine)
         golden_ids[box] = target["vmid"]
         print(f"  Golden {box}: image {image} ready")
+    # The inventory is what a full teardown walks: an unrecorded golden still carries this
+    # run's labels and leaks past `--full` (the label sweep in destroy_estate covers it too).
+    document = ctx.document()
+    for box, unit in golden_ids.items():
+        document.record("golden", compute.zone(), naming.image_name(prefix, "golden", box),
+                        vmid=unit)
+    document.save()
     return golden_ids, {0: golden_ids}
 
 
@@ -807,6 +814,15 @@ def destroy_estate(document, *, full=True, nodes=None, log=print):
             continue
         instance_ops.delete(creds, info["name"])
         log(f"  swept instance {info['name']} (label net)")
+
+    if full:
+        # The same label sweep for the golden tier: a build that never recorded its images
+        # in the document still labeled them, and the verification rightly refuses to call
+        # the estate clean while they stand (live 2026-11-29, scrim-one-gcp full teardown).
+        for info in [i for i in compute.images(creds)
+                     if naming.owned(i, comp, run_id, GOLDEN_TAG)]:
+            image_ops.delete_image(creds, info["name"])
+            log(f"  swept golden image {info['name']} (label net)")
 
     # restore points first-refusal-free: machine images can only be this run's names
     for mark in [m for m in image_ops.list_marks(creds, ownership_labels(comp, run_id))]:
