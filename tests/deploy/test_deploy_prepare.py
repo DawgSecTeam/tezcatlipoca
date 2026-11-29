@@ -1,6 +1,7 @@
 """Offline unit tests for prepare()'s extracted steps (each step fills the DeployContext it is given)."""
 
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -516,6 +517,41 @@ class PrepareSequencer(unittest.TestCase):
         self.assertEqual(result.boxes_by_name, {"web01": {"name": "web01"}})
         self.assertEqual(result.reclaim_run_id, "")
 
+
+
+class GcpBaseIdentity(unittest.TestCase):
+# A gcp profile has no template vmids: the golden hash must key on the resolved image,
+# or every gcp deploy dials a Proxmox endpoint that does not exist in its profile.
+
+    def test_gcp_hashes_the_resolved_image_and_never_reads_template_vmids(self):
+        with tempfile.TemporaryDirectory() as d:
+            comp_dir = Path(d)
+            golden = comp_dir / "golden.json"
+            golden.write_text(json.dumps({"machines": [{"name": "web01-golden"}]}))
+            seen = {}
+            base = ("projects/ubuntu-os-cloud/global/images/"
+                    "ubuntu-2404-noble-amd64-v20261105")
+
+            def entries(boxes, base_ids, *args, **kwargs):
+                seen.update(base_ids)
+                return ({"web01": {}}, {"web01": "H"})
+
+            ctx = _ctx(platform="gcp")
+            with dpatch("generate_nakon_config", return_value=golden), \
+                    dpatch("unbooted_golden_boxes", return_value=set()), \
+                    dpatch("generate_stage_configs",
+                           return_value=(golden, comp_dir / "r.json", comp_dir / "f.json",
+                                         None, None)), \
+                    dpatch("build_nakon_bundle", return_value=None), \
+                    dpatch("_template_vmid_map",
+                           side_effect=AssertionError("proxmox dialed on gcp")), \
+                    dpatch("golden_hash_entries", side_effect=entries), \
+                    patch("providers.gcp.compute.session", return_value={}), \
+                    patch("providers.gcp.image_ops.resolve_base", return_value=base), \
+                    dpatch("frozen_state", return_value=None):
+                dl_configs.generate_stage_configs_and_hashes(ctx, comp_dir)
+        expected = int.from_bytes(hashlib.sha256(base.encode()).digest()[:8], "big")
+        self.assertEqual(seen, {"ubuntu-fix": expected})
 
 
 class FrozenGateDoesNotClobberTheEventName(unittest.TestCase):

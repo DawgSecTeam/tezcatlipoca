@@ -126,8 +126,17 @@ def _quota_gate(creds, ctx):
     machine_images = (2 * len(ctx.all_targets)          # tz-base + tz-ready per box
                       + goldens                          # golden build pre-plant marks
                       + 2)                               # seed slack
+    # Every instance here is e2-custom (instance_ops.machine_type), so E2_CPUS — the FAMILY
+    # quota — is what create actually bills against; the regional CPUS gate alone let a
+    # range pass preflight and then die at the first create. Peak concurrency: the team set
+    # beside the 4-vCPU engine and 4-vCPU red01; goldens bake one at a time beside the
+    # engine, and a resumed engine-template bake adds one 4-vCPU build VM.
+    peak_cpus = 4 + sum(box["cpu"] for box in ctx.boxes) * teams \
+        + (4 if stages_red(ctx.comp_dir) else 0)
+    peak_cpus = max(peak_cpus, 4 + max([4, *(box["cpu"] for box in ctx.boxes)]))
     checks = (
         (region_quota, "CPUS", cpus),
+        (region_quota, "E2_CPUS", peak_cpus),
         (region_quota, "DISKS_TOTAL_GB", disk_gb),
         (region_quota, "IN_USE_ADDRESSES", 3),          # engine + red01 + the build VM
         (global_quota, "NETWORKS", 1),                   # the per-run VPC

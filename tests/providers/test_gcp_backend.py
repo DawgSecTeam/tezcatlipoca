@@ -26,6 +26,8 @@ class FakeGcp:
         self.networks, self.subnets, self.instances = {}, {}, {}
         self.images, self.machine_images = {}, {}
         self.addresses, self.firewalls, self.routers, self.routes = {}, {}, {}, {}
+        self.region_quotas = {"CPUS": 200, "E2_CPUS": 200,
+                              "DISKS_TOTAL_GB": 4096, "IN_USE_ADDRESSES": 8}
         self.calls = []
 
     # --- fake plumbing ---
@@ -57,9 +59,8 @@ class FakeGcp:
                                {"metric": "MACHINE_IMAGES", "limit": 100, "usage": 0}],
                     "defaultServiceAccount": "sa@t-proj.iam.gserviceaccount.com"}
         if p == f"regions/{self.region}":
-            return {"quotas": [{"metric": "CPUS", "limit": 200, "usage": 0},
-                               {"metric": "DISKS_TOTAL_GB", "limit": 4096, "usage": 0},
-                               {"metric": "IN_USE_ADDRESSES", "limit": 8, "usage": 0}]}
+            return {"quotas": [{"metric": metric, "limit": limit, "usage": 0}
+                               for metric, limit in self.region_quotas.items()]}
         if p == f"regions/{self.region}/addresses":
             return {"items": list(self.addresses.values())}
         if p == "global/images":
@@ -620,6 +621,41 @@ class PreflightTest(GcpBase):
             preflight.run_capacity_preflight(self._ctx(boxes, teams),
                                              Path(self.tmp.name), from_phase=1)
         self.assertIn("gcp.max_engine_nics", str(caught.exception))
+
+    def _mixed_lineup(self):
+        # scrim-one-gcp's box sizes: 13 vCPUs across six boxes.
+        return [{"name": "dc01", "template": "base-ubuntu24.04-fix", "cpu": 4,
+                 "memory_mb": 6144},
+                {"name": "win02", "template": "base-ubuntu24.04-fix", "cpu": 4,
+                 "memory_mb": 6144},
+                {"name": "web01", "template": "base-ubuntu24.04-fix", "cpu": 1,
+                 "memory_mb": 2048},
+                {"name": "mail01", "template": "base-ubuntu24.04-fix", "cpu": 1,
+                 "memory_mb": 2048},
+                {"name": "db01", "template": "base-ubuntu24.04-fix", "cpu": 1,
+                 "memory_mb": 2048},
+                {"name": "splunk01", "template": "base-ubuntu24.04-fix", "cpu": 2,
+                 "memory_mb": 4096}]
+
+    def test_e2_family_quota_is_checked_at_the_peak_not_the_conservative_sum(self):
+        # The regional CPUS count (33 here) over-counts transient builds; the e2 family
+        # quota that creation actually bills against only hits 21 (13 boxes + engine 4 +
+        # red01 4). A 24-vCPU project must pass, or a real lineup is refused for nothing.
+        self.fake.region_quotas["E2_CPUS"] = 24
+        (Path(self.tmp.name) / "Compfile").write_text("name c1\nremote_access 0\n")
+        preflight.run_capacity_preflight(
+            self._ctx(self._mixed_lineup(), {"team1": {"identifier": 101}}),
+            Path(self.tmp.name), from_phase=1)
+
+    def test_e2_family_quota_refuses_when_the_peak_exceeds_it(self):
+        self.fake.region_quotas["E2_CPUS"] = 20
+        (Path(self.tmp.name) / "Compfile").write_text("name c1\nremote_access 0\n")
+        with self.assertRaises(SystemExit) as caught:
+            preflight.run_capacity_preflight(
+                self._ctx(self._mixed_lineup(), {"team1": {"identifier": 101}}),
+                Path(self.tmp.name), from_phase=1)
+        self.assertIn("E2_CPUS", str(caught.exception))
+        self.assertIn("21", str(caught.exception))
 
 
 if __name__ == "__main__":

@@ -1,5 +1,6 @@
 """Generated nakon/stage configs and the golden hashes + frozen gate computed from them."""
 
+import hashlib
 import json
 
 from golden.golden_target_ops import _template_vmid_map, template_vmid, unbooted_golden_boxes
@@ -28,26 +29,37 @@ def generate_stage_configs_and_hashes(ctx, comp_dir):
 
     # The golden bundle is built now (content addressed; the phase-4 plant reuses the cache)
     # because each box's hash consumes its plan's payload shas.
-    node = config.active().proxmox.node
     golden_bundle = build_nakon_bundle(ctx.golden_config_path)
     golden_machines_by_box = {
         m["name"].rsplit("-golden", 1)[0]: m
         for m in json.loads(ctx.golden_config_path.read_text())["machines"]
     }
-    # A multi-node range's box templates may exist only on the hosting satellite; resolve the
-    # id from whichever node in the placement actually has it (the value feeds the golden
-    # hash, and its host-specific vmid is what makes a template swap rebuild).
-    template_nodes = {node}
-    if ctx.placement:
-        template_nodes |= {rec["node"] for rec in ctx.placement["nodes"].values()}
-    maps = {name: _template_vmid_map(name) for name in sorted(template_nodes)}
     base_template_ids = {}
-    for box in ctx.boxes:
-        for host in sorted(maps):
-            if box["template"] in maps[host]:
-                # accessor: an ambiguous name must not hash whichever vmid ordering chose
-                base_template_ids[box["template"]] = template_vmid(maps[host], box["template"])
-                break
+    if getattr(ctx, "platform", "") == "gcp":
+        # gcp has no template vmids: the base identity is the resolved image URL, normalized
+        # to an int the same way providers/gcp/pipeline.engine_template keys its own hash.
+        from providers.gcp import compute, image_ops
+        creds = compute.session()
+        for template in {box["template"] for box in ctx.boxes}:
+            base = image_ops.resolve_base(creds, template)
+            base_template_ids[template] = int.from_bytes(
+                hashlib.sha256(base.encode()).digest()[:8], "big")
+    else:
+        node = config.active().proxmox.node
+        # A multi-node range's box templates may exist only on the hosting satellite; resolve
+        # the id from whichever node in the placement actually has it (the value feeds the
+        # golden hash, and its host-specific vmid is what makes a template swap rebuild).
+        template_nodes = {node}
+        if ctx.placement:
+            template_nodes |= {rec["node"] for rec in ctx.placement["nodes"].values()}
+        maps = {name: _template_vmid_map(name) for name in sorted(template_nodes)}
+        for box in ctx.boxes:
+            for host in sorted(maps):
+                if box["template"] in maps[host]:
+                    # accessor: an ambiguous name must not hash whichever vmid ordering chose
+                    base_template_ids[box["template"]] = template_vmid(maps[host],
+                                                                      box["template"])
+                    break
     ctx.golden_inputs, ctx.golden_hashes = golden_hash_entries(
         ctx.boxes, base_template_ids, golden_machines_by_box, golden_bundle,
         ctx.box_password, ctx.box_username, config.active().ssh.public_key,
