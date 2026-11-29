@@ -24,38 +24,36 @@ breaks the field node. Fix at the root: resolve each box's template per node (th
 resolves `proxmox.template_vm_id` by vmid), or give both nodes the same template names. Do
 not blanket-revert or blanket-commit the drift.
 
-### gcp provider: the v1 matrix gaps (the Linux range is the cut)
+### gcp provider: what remains open
 
-The gcp backend deploys the Linux stack end to end (engine, goldens, boxes, red01, teardown).
-Refused at preflight by NAME until each lands — never a silent half-deploy:
+The gcp backend runs the full eight-phase deploy for a mixed Linux + Windows range (engine
+template, six golden images, team boxes, AD promotion and plants, Sliver C2, the day-0 seed,
+prepared machine-image points, injects) and the teardown verifies its own estate clean.
+
+Refused at preflight by NAME, never a silent half-deploy:
 
 - **In-path firewalls** — pfSense cannot run on GCP at all; VyOS needs an imported appliance
   image tier, not the PVE clone path. Refusal names the box.
 - **unmanaged appliance boxes** — same tier, no gcp path.
 
-Windows boxes ride the implemented boot-time channel (`windows-startup-script-ps1` metadata
-carrying the full proxmox bootstrap contract; unbooted DC goldens cut straight from the base
-image so each team's clone specializes its own SID). It is unit-covered against the in-memory
-API but has NOT survived a live bake yet — the first Windows gcp deploy is the proof.
+Still open on gcp:
 
-Known-open beyond the matrix (these greet you with a clear refusal at use time):
-
-- **redeploy's rollback modes** — a machine image restores by RECREATING the instance; the redeploy
-  engine still assumes in-place rollback. `--mode reconfigure` is the only mode wired for gcp.
-- **portal consoles on gcp** — there is no VNC on GCP, so the portal's vncproxy tier has no gcp
-  path. A browser-SSH console gateway is the pending design; `portal 1` ranges deploy on proxmox
-  only for now.
+- **portal consoles** — there is no VNC on GCP, so the portal's vncproxy tier has no gcp path.
+  A browser-SSH console gateway is the pending design; `portal 1` ranges deploy on proxmox only.
+- **redeploy's reset modes** — every reset-shaped mode now routes through the provider
+  (`redeploy_reset_ops._points`/`_rollback`): PVE moves a disk back in place, a gcp machine
+  image restores by RECREATING the instance (`providers/gcp/pipeline.restore_point_rollback`,
+  which re-reads the spec off the live machine and re-records the engine's re-assigned
+  address). `--mode prepared`, `--mode reset` and the `rollback-ready`/`rollback-base` ladder
+  are wired for both platforms and unit-covered; the first LIVE reset on gcp exercises the
+  recreate. `--mode reconfigure` never resets disks and is unchanged.
 - **restore points reboot** — a machine image requires a stopped instance, so taking `tz-base`/
-  `tz-ready` reboots the box (disk-equivalent restore state, which is what redeploy restores
-  anyway; documented in the architecture map).
-- **the golden-hash path still dials Proxmox** — `deploy_lib/configs.py` resolves base-template
-  vmids through `_template_vmid_map` → `proxmox_api`, whose `config.require("proxmox.endpoint")`
-  refuses a gcp-only profile. A gcp deploy today needs a reachable Proxmox endpoint in the
-  profile purely so the golden hash inputs can carry a base-template id (a meaningless number
-  on gcp). The engine template's sha256-of-image-URL base key is the pattern to extend here.
-
-Also pending: the dashboard's web UI has no platform toggle yet — `platform` rides the MCP tool
-and the HTTP API's `params` dict.
+  `tz-ready` reboots the machine. A multi-NIC guest died there until its deploy-written netplan
+  marked those interfaces `optional: true` (2026-11-29): `systemd-networkd-wait-online` has no
+  timeout and gated the whole boot on NICs the guest does not own.
+- **prepared-range fingerprint** — `prepared/fingerprint.py` probes PVE channels (VM configs,
+  snapshot lists, guest-agent exec), so `record_fingerprint` is skipped on gcp; a prepared reset
+  there restores the disk images but has no behavioural reading to compare against.
 
 ### gcp: instances.insert refuses the static regional-address attach on this project
 

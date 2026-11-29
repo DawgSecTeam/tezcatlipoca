@@ -277,3 +277,51 @@ class EngineRulesSettle(unittest.TestCase):
                 mock.patch.object(fingerprint.time, "sleep"):
             got = fingerprint._settle({"any": "spec"}, self.REF, timeout=0.05)
         self.assertEqual(got["rules"], [])
+
+
+class GcpPreparedReset(unittest.TestCase):
+    """A gcp range resets through the provider: a machine image restores by recreating the
+    instance, and the platform's instance stems are not the role words."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.comp = Path(self.tmp.name)
+
+    def _rctx(self, comp_dir):
+        return SimpleNamespace(state={"platform": "gcp", "run_id": "run-abc",
+                                      "red": {"vmid": 1690}, "scoring_vm_id": 1000},
+                               comp_dir=comp_dir, node="us-central1-a")
+
+    def test_points_and_rollback_come_from_the_provider(self):
+        from redeploy import redeploy_reset_ops as ro
+        points, rolls = [], []
+
+        class Impl:
+            @staticmethod
+            def restore_points_list(ctx, target):
+                points.append(target["vm_name"])
+                return {"tz-ready"}
+
+            @staticmethod
+            def restore_point_rollback(ctx, target, name):
+                rolls.append((target["vm_name"], name))
+
+        with mock.patch.object(ro.providers, "resolve", return_value=Impl):
+            rctx = self._rctx(Path("/tmp/does-not-matter"))
+            self.assertIn("tz-ready", ro._points(rctx, {"vm_name": "team1-web01", "vmid": 1010}))
+            ro._rollback(rctx, {"vm_name": "team1-web01", "vmid": 1010}, "tz-ready")
+        self.assertEqual(points, ["team1-web01"])
+        self.assertEqual(rolls, [("team1-web01", "tz-ready")])
+
+    def test_a_gcp_range_names_the_platform_stems_in_its_missing_list(self):
+        # "red01"/"engine" are roles, not gcp machine names: the listing would never match.
+        state = {"platform": "gcp", "scoring_vm_id": 1000, "node": "us-central1-a",
+                 "red": {"vmid": 1690}}
+        rctx = _rctx(self.comp, state)
+        rctx.node = "us-central1-a"
+        with mock.patch.object(ro, "_points", return_value=set()):
+            with self.assertRaises(SystemExit) as cm:
+                ro.mode_prepared([BOX], rctx)
+        self.assertIn("quotient-engine", str(cm.exception))
+        self.assertIn("tlaloc-red01", str(cm.exception))

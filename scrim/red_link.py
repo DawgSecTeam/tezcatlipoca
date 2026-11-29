@@ -314,6 +314,22 @@ def red_box_power_state(args):
     vmid = getattr(args, "red_vmid", None)
     if not vmid:
         return None
+    # A gcp range has no PVE cluster to ask: the instance's own status is the signal.
+    try:
+        comp = resolve_comp_dir(getattr(args, "competition", None),
+                                getattr(args, "comp_dir", None))
+        state = core.read_state(comp) or {}
+    except Exception:                                        # noqa: BLE001 - best effort
+        state = {}
+    if state.get("platform") == "gcp":
+        try:
+            from providers.gcp import compute, naming
+            name = naming.instance_name(
+                naming.prefix(state.get("comp_name"), state.get("run_id")), "tlaloc-red01")
+            info = compute.instance(compute.session(), name)
+            return f"instance {name} is {(info or {}).get('status') or 'absent'} (gcp)"
+        except Exception as e:                               # noqa: BLE001
+            return f"red01 unreadable from the gcp API ({type(e).__name__})"
     try:
         from infra.client import proxmox_api
         from estate import config
@@ -328,7 +344,7 @@ def red_box_power_state(args):
                         f"on node {res.get('node')} (Proxmox)")
         return f"vmid {vmid} is not in the cluster (Proxmox)"
     except Exception as e:                                   # noqa: BLE001
-        return f"vmid {vmid} unreadable from Proxmox ({type(e).__name__})"
+        return f"vmid {vmid} unreadable from the hypervisor API ({type(e).__name__})"
 
 
 def red_liveness(args):

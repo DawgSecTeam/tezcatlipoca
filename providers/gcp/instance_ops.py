@@ -49,15 +49,18 @@ def metadata(ssh_user=None, ssh_public_key="", cloud_config="", windows_startup_
     return {"items": items} if items else {}
 
 
-def create(creds, name, *, image, machine, nics, labels, disk_gb=0,
-           network_tags=(), meta=None, can_ip_forward=False, log=print):
+def create(creds, name, *, image="", machine, nics, labels, disk_gb=0,
+           network_tags=(), meta=None, can_ip_forward=False, machine_image="", log=print):
     log(f"  instance  : creating {name} ({machine}, {len(nics)} NIC(s))")
+    # A machine image carries the whole disk; an image carries a fresh one.
+    boot_source = ({"sourceMachineImage": machine_image} if machine_image
+                   else {"sourceImage": image,
+                         **({"diskSizeGb": int(disk_gb)} if disk_gb else {})})
     body = {
         "name": name,
         "machineType": f"zones/{compute.zone()}/machineTypes/{machine}",
         "disks": [{"boot": True, "autoDelete": True, "type": "PERSISTENT",
-                   "initializeParams": {"sourceImage": image,
-                                        **({"diskSizeGb": int(disk_gb)} if disk_gb else {})}}],
+                   "initializeParams": boot_source}],
         "networkInterfaces": nics,
         "labels": labels,
         "metadata": meta or {"items": []},

@@ -46,13 +46,27 @@ def blue_watchdog_loop(args, creds, t0, stop):
                                      in compworld._WATCHDOG_UNITS
                                      for s in box_services.get(b["name"], []))]
     base = core.box_ssh_base(creds, connect_timeout=15)
+    # The box address comes from the deploy's plan: a platform whose band is offset (gcp's
+    # engine owns each subnet's .2) is one host off from boxes.json's last_octet. The ssh
+    # prefix already jumps the engine, so only the address was wrong.
+    try:
+        from common.targets import load_targets
+        plan = {(t["identifier"], t["box_name"]): t["ip"]
+                for t in load_targets(comp, core.read_comp_json(comp, "teams.json") or {},
+                                      boxes)}
+    except Exception:                                      # noqa: BLE001 - fall back to the plan of record
+        plan = {}
+
+    def box_ip(tid, box):
+        return plan.get((str(tid), box["name"])) or f"192.168.{tid}.{box['last_octet']}"
+
     wlog = Path(args.run_dir) / "watchdog.log"
     team_ids = sorted(v for k, v in creds.items() if re.fullmatch(r"TEAM\d+_ID", k))
     log(f"blue watchdog on: {[b['name'] for b in linux]} x {len(team_ids)} team(s)")
     while not stop.is_set() and (time.time() - t0) < args.duration_min * 60:
         for tid in team_ids:
             for b in linux:
-                host = f"{creds['BOX_USER']}@192.168.{tid}.{b['last_octet']}"
+                host = f"{creds['BOX_USER']}@{box_ip(tid, b)}"
                 try:
                     r = procs.run_tree(base + [host, "bash -s"], timeout=60, check=False,
                                        stdin_text=watchdog_script(box_services[b["name"]],
@@ -63,7 +77,7 @@ def blue_watchdog_loop(args, creds, t0, stop):
                 except subprocess.TimeoutExpired:
                     msg = "timeout"
                 if msg:
-                    line = f"T+{int(time.time() - t0) // 60}min 192.168.{tid}.{b['last_octet']} {b['name']}: {msg}"
+                    line = f"T+{int(time.time() - t0) // 60}min {box_ip(tid, b)} {b['name']}: {msg}"
                     with wlog.open("a") as f:
                         f.write(line + "\n")
                     log(f"watchdog {line}")

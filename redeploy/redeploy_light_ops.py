@@ -105,12 +105,15 @@ def mode_resync(targets, rctx):
 
 def mode_rollback(targets, rctx, snapshot, nakon_config_path, nakon_bundle, reconfigure):
     ctx, node = rctx.ctx, rctx.node
+    # The restore-point API is the provider's: PVE rolls a disk back in place, a gcp machine
+    # image restores by RECREATING the instance (redeploy_reset_ops owns both forms).
+    from redeploy.redeploy_reset_ops import _is_gcp, _rollback
     restored = []
     for t in targets:
         print(f"  Rolling back {describe_target(t)} to '{snapshot}'...")
         try:
             tnode = t.get("node") or node
-            if snapshot == SNAP_BASE:
+            if snapshot == SNAP_BASE and not _is_gcp(rctx):
                 # PVE rolls a disk back only to its most recent snapshot, so reaching the
                 # pre-plant disk means dropping tz-ready first; the replant below re-takes it.
                 snaps = list_snapshots(tnode, t["vmid"])
@@ -118,7 +121,10 @@ def mode_rollback(targets, rctx, snapshot, nakon_config_path, nakon_bundle, reco
                     print(f"    dropping newer '{SNAP_READY}' (PVE rolls back only to the "
                           f"most recent snapshot; it is re-taken after the replant)")
                     delete_snapshot(tnode, t["vmid"], SNAP_READY)
-            rollback_snapshot(tnode, t["vmid"], snapshot)
+            if _is_gcp(rctx):
+                _rollback(rctx, t, snapshot)
+            else:
+                rollback_snapshot(tnode, t["vmid"], snapshot)
             restored.append(t)
             print(f"    {t['vm_name']} restored")
         except Exception as e:

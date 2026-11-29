@@ -24,6 +24,14 @@ def warn_co_tenancy(args, comp):
     """Concurrent deploys/teardowns bounce the node's networking (`ifreload -a` node-wide) and
     can drop this range's guests mid-event. Warns only — concurrent runs are deliberate; the
     run has to record what it shares the node with."""
+    # A gcp range shares a project/zone, not a PVE node's bridges: the node-scoped warning
+    # has no meaning there (and the cluster query cannot answer).
+    try:
+        if (core.read_state(comp) or {}).get("platform") == "gcp":
+            log("co-tenancy check skipped (gcp range — no shared PVE node)")
+            return None
+    except Exception:                                        # noqa: BLE001 - best effort
+        pass
     node = config.active().proxmox.node
     if not node:
         return None

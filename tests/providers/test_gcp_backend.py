@@ -1163,3 +1163,41 @@ class Red01DepsTest(GcpBase):
         self.assertEqual(calls[0][0], "104.197.76.67")
         self.assertIn("python3-protobuf", calls[0][1])
         self.assertIn("python3-grpcio", calls[0][1])
+
+
+class RestorePointRollbackTest(RestorePointsTest):
+    def test_a_point_restores_by_recreating_the_instance(self):
+        # A machine image cannot be restored in place: the spec is read off the live
+        # instance, the instance is replaced from the image, and GCE re-assigns the
+        # ephemeral address.
+        inst = self.fake.add_instance("tz-c1-0e6474eb-team1-web01", "c1", "run-0e6474eb",
+                                      role="team_box", unit=1010)
+        inst["machineType"] = ("https://compute.googleapis.com/compute/v1/projects/t-proj/"
+                              "zones/us-central1-a/machineTypes/e2-custom-1-2048")
+        inst["networkInterfaces"] = [{
+            "network": "projects/t-proj/global/networks/tz-c1-0e6474eb",
+            "subnetwork": "projects/t-proj/regions/us-central1/subnetworks/n-t101",
+            "networkIP": "192.168.101.5",
+            "accessConfigs": [{"name": "External NAT", "type": "ONE_TO_ONE_NAT",
+                               "natIP": "1.2.3.4"}]}]
+        inst["tags"] = {"items": ["tz-team-101"]}
+        with self.assertRaises(SystemExit) as caught:
+            pipeline.restore_point_rollback(self._ctx(),
+                                            {"vm_name": "team1-web01", "vmid": 1010},
+                                            "tz-ready")
+        self.assertIn("no machine image", str(caught.exception))
+
+        pipeline.restore_point_create(self._ctx(),
+                                      {"vm_name": "team1-web01", "vmid": 1010}, "tz-ready")
+        created = pipeline.restore_point_rollback(
+            self._ctx(), {"vm_name": "team1-web01", "vmid": 1010}, "tz-ready")
+        self.assertIsNotNone(created)
+        post = [c for c in self.fake.calls if c[0] == "POST"
+                and c[1].endswith("zones/us-central1-a/instances")][-1][2]
+        self.assertTrue(post["disks"][0]["initializeParams"]["sourceMachineImage"]
+                        .endswith("global/machineImages/tz-c1-0e6474eb-team1-web01-tz-ready"))
+        self.assertEqual(post["machineType"].rsplit("/", 1)[-1], "e2-custom-1-2048")
+        self.assertEqual(post["networkInterfaces"][0]["networkIP"], "192.168.101.5")
+        self.assertEqual(post["networkInterfaces"][0]["subnetwork"],
+                         "projects/t-proj/regions/us-central1/subnetworks/n-t101")
+        self.assertEqual(post["labels"]["tz-run"], "0e6474eb")

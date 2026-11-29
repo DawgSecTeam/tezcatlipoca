@@ -630,11 +630,55 @@ def restore_points_list(ctx, target):
 
 
 def restore_point_rollback(ctx, target, name):
-    raise SystemExit(
-        "  ERROR: redeploy's rollback modes are not implemented on gcp yet — a machine "
-        "image restores by RECREATING the instance, which the redeploy engine does not "
-        "do today. Use --mode reconfigure, or redeploy the range. Tracked as the gcp "
-        "provider's redeploy workstream.")
+    """Restore a machine to a point: a gcp machine image restores by RECREATING the instance.
+
+    The spec (machine type, NICs, labels, tags, metadata, forwarding) is read off the live
+    instance first — a deleted instance keeps nothing to copy — and an ephemeral external
+    address is re-assigned by GCE, so the caller re-reads the instance's address afterwards.
+    """
+    creds = _creds()
+    prefix = _prefix(ctx)
+    instance = _instance_name(prefix, target)
+    info = compute.instance(creds, instance)
+    mark = naming.machine_image_name(prefix, target["vm_name"], name)
+    if compute.machine_image(creds, mark) is None:
+        raise SystemExit(f"  ERROR: no machine image {mark} to roll back to — take the point "
+                         f"first (a deploy's phase 8 does), or redeploy the range.")
+    if info is None:
+        raise SystemExit(f"  ERROR: {instance} is gone, so there is nothing to restore onto — "
+                         f"redeploy the range.")
+    nics = [{"network": nic["network"], "subnetwork": nic["subnetwork"],
+             "networkIP": nic.get("networkIP")}
+            for nic in info.get("networkInterfaces") or []]
+    for nic, live in zip(nics, info.get("networkInterfaces") or []):
+        if live.get("accessConfigs"):
+            # An ephemeral address is re-assigned, never pinned: naming one on insert is refused.
+            first = live["accessConfigs"][0]
+            nic["accessConfigs"] = [{"name": first.get("name") or "External NAT",
+                                     "type": first.get("type") or "ONE_TO_ONE_NAT"}]
+    instance_ops.delete(creds, instance)
+    created = instance_ops.create(
+        creds, instance,
+        machine_image=f"projects/{creds['project_id']}/global/machineImages/{mark}",
+        machine=(info.get("machineType") or "").rsplit("/", 1)[-1] or "e2-standard-2",
+        nics=nics, labels=info.get("labels") or {},
+        network_tags=((info.get("tags") or {}).get("items") or ()),
+        meta=info.get("metadata") or {"items": []},
+        can_ip_forward=bool(info.get("canIpForward")))
+    # The engine's ephemeral address is not preserved by a recreate, and everything after a
+    # reset dials it from the state document.
+    public = instance_ops.primary_nic_info(creds, instance).get("public") or ""
+    comp_dir = getattr(ctx, "comp_dir", None)
+    if public and comp_dir:
+        from estate import state as estate_state
+        document = estate_state.EstateState.load(comp_dir)
+        identity = document.data.setdefault("identity", {})
+        if identity.get("engine_mgmt_ip") and identity["engine_mgmt_ip"] != public:
+            identity["engine_mgmt_ip"] = public
+            document.save()
+            print(f"  rollback  : engine address re-recorded as {public}")
+    print(f"  rollback  : {target['vm_name']} re-created from {name}")
+    return created
 
 
 def restore_point_hint(ctx, target):

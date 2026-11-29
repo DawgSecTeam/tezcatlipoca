@@ -163,7 +163,7 @@ class DomainsParallelism(unittest.TestCase):
         def probe(node, vmid_, script, timeout=60):
             raise RuntimeError("agent exec breaker tripped")
 
-        def fake_ssh(ctx, ip, cmd, timeout=60):
+        def fake_ssh(ctx, ip, cmd, timeout=60, **_kw):
             return _proc(0, "JOINED=1\n")
 
         with patch.object(v_context, "ssh_via_gateway", side_effect=fake_ssh):

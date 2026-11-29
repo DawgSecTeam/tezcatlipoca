@@ -31,6 +31,23 @@ SEED_FILE = "c3rberus-seed.json"
 PLATFORM_LISTENER_PORTS = (38888, 38890)
 
 
+def _plan_ips(comp_dir):
+    """(team identifier, box name) -> address, from the deploy's own plan.
+
+    A platform whose box band is offset (gcp's engine owns each subnet's .2) is one host off
+    boxes.json's last_octet, and c3rberus' target list is what the implants are pointed at.
+    """
+    from common.targets import load_targets
+    try:
+        return {(t["identifier"], t["box_name"]): t["ip"]
+                for t in load_targets(comp_dir, _teams(comp_dir), _boxes(comp_dir))}
+    except Exception:                                      # noqa: BLE001 - older comps
+        return {}
+
+
+def _box_ip(plan, tid, box):
+    return plan.get((str(tid), box["name"])) or f"192.168.{tid}.{box['last_octet']}"
+
 def selected(comp_dir):
     return str(compfile_lines(Path(comp_dir)).get("c3rberus", "")).strip() \
         not in ("", "0", "off", "false")
@@ -158,6 +175,7 @@ def render_inventory(comp_dir, box_pw, *, red_ip, fetch_source=None):
                            "sliver_host": red_ip, "c2_ip": red_ip},
            "scoring_account": {"username": "red_scoring", "domain": "", "enabled": True},
            "teams": []}
+    plan = _plan_ips(comp_dir)
     for n, (tname, rec) in enumerate(sorted(_teams(comp_dir).items()), 1):
         tid = rec["identifier"]
         domain = f"{prefix}{tid}{suffix}"
@@ -167,7 +185,7 @@ def render_inventory(comp_dir, box_pw, *, red_ip, fetch_source=None):
             kind = box_os(box.get("template"))
             if box.get("in_path") or kind == "firewall":
                 continue
-            entry = {"name": f"{box['name']}-{tid}", "ip": f"192.168.{tid}.{box['last_octet']}",
+            entry = {"name": f"{box['name']}-{tid}", "ip": _box_ip(plan, tid, box),
                      "os": kind, "username": box_user if kind == "linux" else ".\\Administrator",
                      "password": box_pw, "port": 22 if kind == "linux" else 5985}
             if fetch_source:
@@ -493,11 +511,12 @@ def _probe_fetch_source(ssh_key, red_ip, comp_dir, box_pw, *, runner=None):
                 cands.append(_cv)
     except Exception:                                      # noqa: BLE001 - candidates
         pass
+    plan = _plan_ips(comp_dir)
     for rec in sorted(_teams(comp_dir).values(), key=lambda r: r["identifier"]):
         for box in _boxes(comp_dir):
             kind = box_os(box.get("template"))
             if kind == "linux" and not box.get("in_path") and kind != "firewall":
-                ip = f"192.168.{rec['identifier']}.{box['last_octet']}"
+                ip = _box_ip(plan, rec["identifier"], box)
                 break
         else:
             continue
@@ -674,11 +693,12 @@ def _walk_ips(doc):
 
 def want_boxes(comp_dir):
     want = set()
+    plan = _plan_ips(comp_dir)
     for tname, rec in sorted(_teams(comp_dir).items()):
         for box in _boxes(comp_dir):
             if box.get("in_path") or box_os(box.get("template")) == "firewall":
                 continue
-            want.add(f"192.168.{rec['identifier']}.{box['last_octet']}")
+            want.add(_box_ip(plan, rec["identifier"], box))
     return want
 
 

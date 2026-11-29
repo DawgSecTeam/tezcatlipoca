@@ -8,6 +8,7 @@ import pipeline_api
 from common.constants import SNAP_BASE, SNAP_READY
 from common.pam_bundle import capture_pam_bundle
 from infra.guest_exec import wait_for_guest_agent
+import providers
 from infra.lifecycle import list_snapshots, rollback_snapshot
 from common.ssh_ops import classify_ssh_failure, ssh_on_gateway, wait_for_http
 from estate import state as estate_state
@@ -121,6 +122,37 @@ def probe_box_health(ctx, t, ports, node):
     return "unhealthy", detail
 
 
+
+def _gcp_restore(rctx):
+    """The gcp restore-point API and the context it needs: a machine image restores by
+    RECREATING the instance, so the provider owns both the listing and the rollback."""
+    import types
+    from common.utils import competition_name
+    state = rctx.state or {}
+    ctx = types.SimpleNamespace(comp_name=competition_name(rctx.comp_dir),
+                                run_id=state.get("run_id") or "",
+                                comp_dir=rctx.comp_dir)
+    return providers.resolve(providers.GCP), ctx
+
+
+def _is_gcp(rctx):
+    return ((rctx.state or {}).get("platform") or "proxmox") == "gcp"
+
+
+def _points(rctx, target):
+    if _is_gcp(rctx):
+        impl, ctx = _gcp_restore(rctx)
+        return impl.restore_points_list(ctx, target)
+    return list_snapshots(target.get("node") or rctx.node, target["vmid"])
+
+
+def _rollback(rctx, target, point):
+    if _is_gcp(rctx):
+        impl, ctx = _gcp_restore(rctx)
+        impl.restore_point_rollback(ctx, target, point)
+        return
+    rollback_snapshot(target.get("node") or rctx.node, target["vmid"], point)
+
 def mode_prepared(targets, rctx):
     """Range-atomic reset to the prepared restore points; competition-ops.py start re-arms.
 
@@ -140,15 +172,15 @@ def mode_prepared(targets, rctx):
            for t in targets]
     red = state.get("red") or {}
     if red.get("vmid"):
-        vms.append({"vm_name": "red01", "vmid": int(red["vmid"]),
-                    "node": red.get("node") or node})
+        # A gcp machine is named after its vm_name: the platform's stems, not the role words.
+        vms.append({"vm_name": "tlaloc-red01" if _is_gcp(rctx) else "red01",
+                    "vmid": int(red["vmid"]), "node": red.get("node") or node})
     engine_vmid = state.get("scoring_vm_id")
     if engine_vmid:
-        vms.append({"vm_name": "engine", "vmid": int(engine_vmid),
-                    "node": state.get("node") or node})
+        vms.append({"vm_name": "quotient-engine" if _is_gcp(rctx) else "engine",
+                    "vmid": int(engine_vmid), "node": state.get("node") or node})
 
-    missing = [v["vm_name"] for v in vms
-               if SNAP_READY not in list_snapshots(v["node"], v["vmid"])]
+    missing = [v["vm_name"] for v in vms if SNAP_READY not in _points(rctx, v)]
     if missing:
         raise SystemExit(
             f"  ERROR: no '{SNAP_READY}' restore point on {', '.join(missing)} — this range "
@@ -157,7 +189,7 @@ def mode_prepared(targets, rctx):
     print(f"\n  Prepared reset: rolling {len(vms)} VM(s) back to '{SNAP_READY}'...")
     for v in vms:
         print(f"    {v['vm_name']}: rollback")
-        rollback_snapshot(v["node"], v["vmid"], SNAP_READY)
+        _rollback(rctx, v, SNAP_READY)
 
     # The engine's point holds the teams and a stopped clock; the rollback took the inject
     # windows with it, so start must recreate them anchored at now.
@@ -229,7 +261,7 @@ def mode_reset(targets, rctx):
     def _split_by_snapshot(batch, snap):
         have, missing = [], []
         for t in batch:
-            if snap in list_snapshots(t.get("node") or node, t["vmid"]):
+            if snap in _points(rctx, t):
                 have.append(t)
             else:
                 missing.append(t)

@@ -5,12 +5,13 @@ import json
 from guests.domain_ops import team_domain
 from infra.guest_exec import guest_agent_exec_root, guest_agent_exec_windows
 from common.targets import vm_id_for
-from common.utils import MAX_CONCURRENCY, run_concurrent
-from common.windows_ops import is_windows_template
+from common.utils import BOX_USERNAME_DEFAULT, MAX_CONCURRENCY, run_concurrent
+from common.windows_ops import is_windows_template, ssh_windows
 
 from verifier import context
 from verifier.model import CheckError, gate_fail, gate_pass, gate_skip
 from estate import config
+from estate import state as estate_state
 
 
 _WIN_DOMAIN_PS = (
@@ -93,8 +94,14 @@ def check_domains(comp_dir, teams, boxes, ctx=None):
         print("  FAIL  no teams loaded — nothing to check domain roles against")
         return gate_fail("domains", "no teams loaded")
     dc_name = next((n for n, r in roles.items() if r == "dc"), None)
-    from common.targets import target_nodes
+    from common.targets import load_targets, target_nodes
     box_nodes = target_nodes(comp_dir)
+    # The deploy's persisted plan, not last_octet: a platform whose box band is offset (gcp's
+    # engine owns each subnet's .2) has boxes one host later than boxes.json says.
+    platform = (estate_state.read_flat(comp_dir) or {}).get("platform") or "proxmox"
+    box_ips = ({(t["team_key"], t["box_name"]): t["ip"]
+                for t in load_targets(comp_dir, teams, boxes)}
+               if all("last_octet" in b for b in boxes) else {})
     ok = True
     domain_sids, machine_sids = {}, {}
 
@@ -120,7 +127,28 @@ def check_domains(comp_dir, teams, boxes, ctx=None):
     # Returns an outcome instead of printing; the main thread aggregates in serial order.
         team_key, name = job["team_key"], job["name"]
         ident, domain = job["ident"], job["domain"]
+        # real comps always carry last_octet; the older verify fixtures do not
+        ip = (box_ips.get((team_key, name))
+              or f"192.168.{ident}.{boxes[idx[name]].get('last_octet', 0)}")
+        box_user = (ctx or {}).get("box_username") or BOX_USERNAME_DEFAULT
+        gcp = platform == "gcp"
+
+        def _ssh(cmd, timeout=120):
+            return context.ssh_via_gateway(
+                ctx or {"ssh_key_path": str(context.resolve_ssh_key())}, ip, cmd,
+                timeout=timeout, user=box_user)
+
         if job["windows"]:
+            # gcp has no PVE guest agent: the deploy key over sshd is the box's channel.
+            if gcp:
+                try:
+                    r = ssh_windows(ctx, ip, _WIN_DOMAIN_PS, user=box_user, timeout=120)
+                    return {"kv": _kv(r.stdout), "err": r.stderr or "", "info": [],
+                            "fail": ""}
+                except Exception as e:
+                    return {"kv": None, "err": "", "info": [],
+                            "fail": f"  FAIL  {team_key}/{name}: ssh probe failed "
+                                    f"({str(e)[:80]})"}
             try:
                 _rc, out, err = guest_agent_exec_windows(job["node"], job["vmid"],
                                                          _WIN_DOMAIN_PS,
@@ -133,6 +161,16 @@ def check_domains(comp_dir, teams, boxes, ctx=None):
         realm_cmd = (f"echo HOST=$(hostname -s); "
                      f"realm list 2>/dev/null | grep -qi 'domain-name: *{domain}' "
                      f"&& echo JOINED=1 || echo JOINED=0")
+        if gcp:
+            try:
+                kv = _kv(_ssh(realm_cmd, timeout=60).stdout)
+                if kv.get("JOINED") is None:
+                    raise CheckError("unparseable realm probe")
+                return {"kv": kv, "err": "", "info": [], "fail": ""}
+            except Exception as e:
+                return {"kv": None, "err": "", "info": [],
+                        "fail": f"  FAIL  {team_key}/{name}: ssh probe failed "
+                                f"({str(e)[:80]})"}
         try:
             _rc, out, err = guest_agent_exec_root(job["node"], job["vmid"], realm_cmd,
                                                   timeout=60)
@@ -141,12 +179,9 @@ def check_domains(comp_dir, teams, boxes, ctx=None):
             # The PVE agent channel has a per-instance exec breaker that can stay tripped; Linux
             # boxes are still reachable over gateway SSH — fall back before failing the gate.
             try:
-                box_ip = f"192.168.{ident}.{boxes[idx[name]]['last_octet']}"
-                proc = context.ssh_via_gateway(ctx or {"ssh_key_path": str(context.resolve_ssh_key())},
-                                       box_ip, realm_cmd, timeout=60)
-                kv = _kv(proc.stdout)
+                kv = _kv(_ssh(realm_cmd, timeout=60).stdout)
                 if kv.get("JOINED") is None:
-                    raise CheckError(f"unparseable realm probe: {proc.stdout[:80]}")
+                    raise CheckError(f"unparseable realm probe: {kv}")
                 return {"kv": kv, "err": "",
                         "info": [f"  INFO  {team_key}/{name}: agent channel unavailable, "
                                  f"probed over gateway SSH"],
