@@ -302,8 +302,12 @@ def _matrix_probe(gateway_octet):
             "assert d.get('boxes'); "
             "assert all(os.path.isfile(e['file']) for e in d['boxes'].values()); "
             f"o='{gateway_octet}'; "
+            # Only the channels that dial the engine: named-pipe/pivot entries have no engine
+            # address by design. The dns channel carries it as `?resolvers=192.168.<id>.<o>`,
+            # which a `.<o>:` suffix check misses (live 2026-11-29).
             "assert all(('192.168.' + e['box'].split('-')[-1] + '.' + o) in e['callback'] "
-            "for e in d['boxes'].values())")
+            "for e in d['boxes'].values() "
+            "if e['callback'].split('://')[0] in ('mtls','http','https','wg','dns'))")
 
 
 def payloads_ready(ssh_key, red_ip, *, runner=None, gateway_octet="1"):

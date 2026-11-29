@@ -716,6 +716,11 @@ class MatrixProbeTests(unittest.TestCase):
                 # the dns channel carries the engine in a query parameter, not as `host:port`
                 "web01-101:dns": {"file": "web.bin", "box": "web01-101",
                                   "callback": "dns://c2.demo.range?resolvers=192.168.101.2"},
+                # non-network channels have no engine address by design and are not checked
+                "web01-101:named-pipe": {"file": "web.bin", "box": "web01-101",
+                                         "callback": "namedpipe:///pipe/sliver-web01-101"},
+                "web01-101:tcp-pivot": {"file": "web.bin", "box": "web01-101",
+                                        "callback": "tcppivot://192.168.101.5:9898"},
             }}
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "manifest.json").write_text(json.dumps(manifest))
