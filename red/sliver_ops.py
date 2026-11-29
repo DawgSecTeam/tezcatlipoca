@@ -125,11 +125,17 @@ WantedBy=multi-user.target
 
 
 def sliver_c2_block(comp_dir, *, server, operation, domain, ports,
-                    spread=None, callback_wait=None, build_servers=None):
+                    spread=None, callback_wait=None, build_servers=None,
+                    gateway_octet=None):
     block = {"engine": "sliver", "enabled": True, "operation": operation,
              "base_url": f"https://{server}:{DAEMON_PORT}",
              "operator_config": OPERATOR_CONFIG, "dns_domain": domain,
              "transports": ports}
+    if gateway_octet:
+        # Implants dial the engine's team-side address; it is .1 on proxmox and .2 where the
+        # fabric owns .1 (gcp), where a .1 callback went to the VPC gateway and every
+        # implant's check-in was lost (live 2026-11-29, scrim-one-gcp).
+        block["gateway_octet"] = str(gateway_octet)
     if build_servers:
         block["build_servers"] = list(build_servers)
     if spread:
@@ -148,7 +154,7 @@ def _run(ssh_key, box_ip, script, *, runner=None, timeout=SHORT_TIMEOUT):
     return runner(argv, timeout=timeout)
 
 
-def install_script(box_ip, specs=()):
+def install_script(box_ip, specs=(), bind_ip=None):
     url = f"{SLIVER_REPO}/releases/download/{SLIVER_VERSION}/{SERVER_NAME}"
     units, ports = ["sliver.service"], [DAEMON_PORT]
     extras = ""
@@ -159,7 +165,7 @@ def install_script(box_ip, specs=()):
                    f"chmod 700 {spec['home']}\n"
                    f"HOME={spec['home']} {SERVER_BIN} unpack --force >/dev/null\n"
                    f"cat > /etc/systemd/system/{spec['unit']} <<'EOF'\n"
-                   f"{_build_unit(box_ip, spec)}EOF\n")
+                   f"{_build_unit(bind_ip or box_ip, spec)}EOF\n")
     wait = "".join(
         f"for _ in $(seq 1 300); do ss -ltn | grep -q ':{port} ' && break; sleep 2; done\n"
         f"ss -ltn | grep -q ':{port} ' || {{ journalctl -u {unit} -n 30 --no-pager >&2 || true; exit 1; }}\n"
@@ -187,7 +193,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 WorkingDirectory=/opt/sliver
-ExecStart=/opt/sliver/sliver-server daemon --lhost {box_ip} --lport {DAEMON_PORT}
+ExecStart=/opt/sliver/sliver-server daemon --lhost {bind_ip or box_ip} --lport {DAEMON_PORT}
 Restart=always
 RestartSec=5
 LimitNOFILE=65535
@@ -210,7 +216,7 @@ def _boot_off(units):
     return ("systemctl disable " + " ".join(units) + " >/dev/null 2>&1 || true\n")
 
 
-def build_servers_script(box_ip, specs):
+def build_servers_script(box_ip, specs, bind_ip=None):
     """Start build-only servers beside an already-running main daemon."""
     if not specs:
         return "true"
@@ -220,7 +226,7 @@ def build_servers_script(box_ip, specs):
         f"mkdir -p {spec['home']}\nchmod 700 {spec['home']}\n"
         f"HOME={spec['home']} {SERVER_BIN} unpack --force >/dev/null\n"
         f"cat > /etc/systemd/system/{spec['unit']} <<'EOF'\n"
-        f"{_build_unit(box_ip, spec)}EOF\n" for spec in specs)
+        f"{_build_unit(bind_ip or box_ip, spec)}EOF\n" for spec in specs)
     wait = "".join(
         f"for _ in $(seq 1 300); do ss -ltn | grep -q ':{port} ' && break; sleep 2; done\n"
         f"ss -ltn | grep -q ':{port} ' || {{ journalctl -u {unit} -n 30 --no-pager >&2 || true; exit 1; }}\n"
@@ -230,30 +236,34 @@ def build_servers_script(box_ip, specs):
             f"{wait}exit 0\n")
 
 
-def operator_script(box_ip, specs=()):
+def operator_script(box_ip, specs=(), dial_ip=None):
+    # The operator profile is created ON the box, so its --lhost must be reachable from
+    # there (loopback behind NAT), not the public address an external operator would use.
+    dial_ip = dial_ip or box_ip
     extra = ""
     for spec in specs:
         extra += (f"rm -f {spec['operator_config']}\n"
                   f"HOME={spec['home']} {SERVER_BIN} operator "
-                  f"--name tlaloc-build-{spec['index'] + 1} --lhost {box_ip} "
+                  f"--name tlaloc-build-{spec['index'] + 1} --lhost {dial_ip} "
                   f"--lport {spec['port']} --permissions all "
                   f"--save {spec['operator_config']} >/dev/null\n"
                   f"chmod 600 {spec['operator_config']}\n"
                   f"test -s {spec['operator_config']}\n")
     return f"""set -e
 rm -f {OPERATOR_CONFIG}
-{SERVER_BIN} operator --name tlaloc --lhost {box_ip} --lport {DAEMON_PORT} \
+{SERVER_BIN} operator --name tlaloc --lhost {dial_ip} --lport {DAEMON_PORT} \
   --permissions all --save {OPERATOR_CONFIG} >/dev/null
 chmod 600 {OPERATOR_CONFIG}
 test -s {OPERATOR_CONFIG}
 {extra}"""
 
 
-def build_operator_script(box_ip, spec):
+def build_operator_script(box_ip, spec, dial_ip=None):
+    dial_ip = dial_ip or box_ip
     return f"""set -e
 rm -f {spec['operator_config']}
 HOME={spec['home']} {SERVER_BIN} operator --name tlaloc-build-{spec['index'] + 1} \
-  --lhost {box_ip} --lport {spec['port']} --permissions all \
+  --lhost {dial_ip} --lport {spec['port']} --permissions all \
   --save {spec['operator_config']} >/dev/null
 chmod 600 {spec['operator_config']}
 test -s {spec['operator_config']}
@@ -261,7 +271,10 @@ test -s {spec['operator_config']}
 
 
 def prepare_sliver(comp_dir, *, box_ip, ssh_user, ssh_key, runner=None,
-                   plan=None, log=print):
+                   plan=None, log=print, bind_ip=None):
+    # `bind_ip` set means the address is NAT'd (gcp): daemons bind wildcard and everything
+    # that dials FROM THE BOX uses loopback instead of the public address.
+    dial = "127.0.0.1" if bind_ip else None
     comp_dir = Path(comp_dir)
     runner = runner or _default_runner
     plan = plan or c2_plan(comp_dir, red_ip=box_ip)
@@ -285,7 +298,7 @@ def prepare_sliver(comp_dir, *, box_ip, ssh_user, ssh_key, runner=None,
             result["reached"].append("install (already running)")
             result["install_output"] = "skipped: daemon answers on 31337"
             if specs:
-                proc = _run(ssh_key, box_ip, build_servers_script(box_ip, specs),
+                proc = _run(ssh_key, box_ip, build_servers_script(box_ip, specs, bind_ip),
                             runner=runner, timeout=INSTALL_TIMEOUT)
                 result["reached"].append("build servers")
                 result["build_servers_output"] = _tail(proc, 800)
@@ -294,7 +307,7 @@ def prepare_sliver(comp_dir, *, box_ip, ssh_user, ssh_key, runner=None,
                         f"sliver build servers: {_tail(proc)}")
                     return result
         else:
-            proc = _run(ssh_key, box_ip, install_script(box_ip, specs), runner=runner,
+            proc = _run(ssh_key, box_ip, install_script(box_ip, specs, bind_ip), runner=runner,
                         timeout=INSTALL_TIMEOUT)
             result["reached"].append("install")
             result["install_output"] = _tail(proc, 1200)
@@ -302,8 +315,12 @@ def prepare_sliver(comp_dir, *, box_ip, ssh_user, ssh_key, runner=None,
                 result["degradations"].append(f"sliver server install: {_tail(proc)}")
                 return result
 
-        main_present = _remote_ok(ssh_key, box_ip, f"test -s {OPERATOR_CONFIG}",
-                                  runner=runner)
+        # A NAT'd box's profile may exist from an earlier attempt that baked the public
+        # address into it; that address is undialable from the box, so regenerate instead of
+        # trusting presence (live 2026-11-29, scrim-one-gcp: "operator (present)" then
+        # "tcp handshaker shutdown" on 104.197.76.67:31337).
+        main_present = dial is None and _remote_ok(ssh_key, box_ip,
+                                                   f"test -s {OPERATOR_CONFIG}", runner=runner)
         if running and main_present:
             result["reached"].append("operator (present)")
             result["operator_output"] = "skipped: operator profile exists"
@@ -311,7 +328,7 @@ def prepare_sliver(comp_dir, *, box_ip, ssh_user, ssh_key, runner=None,
                 if _remote_ok(ssh_key, box_ip,
                               f"test -s {spec['operator_config']}", runner=runner):
                     continue
-                proc = _run(ssh_key, box_ip, build_operator_script(box_ip, spec),
+                proc = _run(ssh_key, box_ip, build_operator_script(box_ip, spec, dial),
                             runner=runner, timeout=SHORT_TIMEOUT)
                 result["reached"].append(f"build operator {spec['index'] + 1}")
                 if getattr(proc, "returncode", 1) != 0:
@@ -319,7 +336,7 @@ def prepare_sliver(comp_dir, *, box_ip, ssh_user, ssh_key, runner=None,
                         f"sliver build operator {spec['index'] + 1}: {_tail(proc)}")
                     return result
         else:
-            proc = _run(ssh_key, box_ip, operator_script(box_ip, specs), runner=runner,
+            proc = _run(ssh_key, box_ip, operator_script(box_ip, specs, dial), runner=runner,
                         timeout=SHORT_TIMEOUT)
             result["reached"].append("operator")
             result["operator_output"] = _tail(proc, 600)
@@ -329,12 +346,16 @@ def prepare_sliver(comp_dir, *, box_ip, ssh_user, ssh_key, runner=None,
 
     spread = compfile_value(comp_dir / "Compfile", "red.c2_implant_spread", "") or ""
     wait = compfile_value(comp_dir / "Compfile", "red.c2_callback_wait_sec", "") or ""
-    result["c2"] = sliver_c2_block(comp_dir, server=box_ip,
+    # The config's base_url is DIALED by tlaloc ON the box: a NAT'd public address is not
+    # reachable from the box itself (gcp has no hairpin), so a wildcard-bind deployment
+    # dials loopback there while external operators keep the public address.
+    result["c2"] = sliver_c2_block(comp_dir, server=dial or box_ip,
                                    operation=plan["operation"],
                                    domain=plan["domain"], ports=plan["ports"],
                                    spread=str(spread).strip() or None,
                                    callback_wait=str(wait).strip() or None,
-                                   build_servers=result["build_servers"])
+                                   build_servers=result["build_servers"],
+                                   gateway_octet="2" if bind_ip else None)
     result["environment"] = {"sshd": True, "sliver": True}
     result["ok"] = not result["degradations"]
     if log:

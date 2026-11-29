@@ -154,11 +154,12 @@ def _default_runner(cmd, **kwargs):
     return subprocess.run(cmd, **kwargs)
 
 
-def _wait_ssh(ssh_key, ip, timeout):
+def _wait_ssh(ssh_key, ip, timeout, user=RED_USER):
     import time
     deadline = time.time() + timeout
     while time.time() < deadline:
-        if _run(ssh_argv(ssh_key, ip, "true", timeout=10), timeout=25).returncode == 0:
+        if _run(ssh_argv(ssh_key, ip, "true", timeout=10, user=user),
+                timeout=25).returncode == 0:
             return True
         time.sleep(5)
     return False
@@ -499,6 +500,11 @@ def install_engine_rules(engine_ip, ssh_key, *, engine_user, team_identifiers,
     script = firewall_script(team_identifiers=team_identifiers,
                              callback_port=callback_port, callback_host=callback_host,
                              callback_ports=callback_ports, platform=platform)
+    # A restore point stops and restarts the machine, so the engine can be mid-reboot when
+    # the red rules are installed right after its prepared snapshot — a dial into that window
+    # is not a rule failure (live 2026-11-29, scrim-one-gcp phase 8).
+    if not _wait_ssh(ssh_key, engine_ip, timeout=300, user=engine_user):
+        raise RuntimeError(f"the engine at {engine_ip} never answered ssh for the red rules")
     units = {
         "/usr/local/sbin/range-red-firewall.sh": (script, "755"),
         "/etc/systemd/system/range-red-firewall.service": (_RED_SERVICE, "644"),

@@ -302,3 +302,24 @@ def test_nakon_facts_are_ground_truth():
     assert "nginx" in services and "ssh" in services
     ports = intel.port_checks_for("192.168.1.10")
     assert ports and ports[0]["port"] == 3306
+
+
+def test_the_deploy_address_plan_beats_boxes_json_last_octet(tmp_path):
+    # A platform whose box band is offset (gcp's engine owns each subnet's .2) does not follow
+    # boxes.json's raw plan: the seed dialled the neighbouring box on every host (live
+    # 2026-11-29, scrim-one-gcp).
+    import json
+    import shutil
+    from pathlib import Path
+    fixture = Path(FIXTURE)
+    for name in ("teams.json", "boxes.json", "users.json"):
+        src = fixture / name
+        if src.exists():
+            shutil.copy(src, tmp_path / name)
+    teams = json.loads((tmp_path / "teams.json").read_text())
+    boxes = json.loads((tmp_path / "boxes.json").read_text())
+    (tmp_path / "nakon-config.json").write_text(json.dumps({"machines": [
+        {"name": f"{box['name']}-team{data['identifier']}", "ip": f"10.9.9.{i + 3}"}
+        for data in teams.values() for i, box in enumerate(boxes)]}))
+    ips = [b["ip"] for b in make_intel(str(tmp_path)).boxes()]
+    assert all(ip.startswith("10.9.9.") for ip in ips), ips

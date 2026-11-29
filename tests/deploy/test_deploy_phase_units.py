@@ -464,3 +464,37 @@ class Phase2EngineTemplate(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PinnedFtpChannelTest(unittest.TestCase):
+    """The FTPSVC pin is a Windows exec: the PVE guest agent cannot reach a gcp box, and the
+    zone is not a PVE node (this call 500'd every gcp deploy at phase 8)."""
+
+    def test_gcp_runs_the_pin_over_the_ssh_channel(self):
+        from deploy_lib.phases import final as dl_final
+        with tempfile.TemporaryDirectory() as td:
+            comp = Path(td)
+            (comp / "box_services.json").write_text(json.dumps({"win02": ["IIS FTP"]}))
+            ctx = types.SimpleNamespace(
+                platform="gcp", comp_dir=comp,
+                managed_targets=[{"box": {"name": "win02"}, "ip": "192.168.101.4",
+                                  "vmid": 1211}],
+                tf_ctx={"box_username": "medic"})
+            seen = []
+
+            class _R:
+                returncode = 0
+                stderr = ""
+                stdout = ""
+
+            def fake_ssh(engine_ctx, ip, script, *, user, timeout):
+                seen.append((ip, script, user))
+                return _R()
+
+            with patch("common.windows_ops.ssh_windows", side_effect=fake_ssh), \
+                    patch("infra.guest_exec.guest_agent_exec_windows",
+                          side_effect=AssertionError("the PVE agent is not a gcp channel")):
+                dl_final._ensure_pinned_ftp(ctx)
+        self.assertEqual(seen[0][0], "192.168.101.4")
+        self.assertEqual(seen[0][2], "medic")
+        self.assertIn("FTPSVC", seen[0][1])

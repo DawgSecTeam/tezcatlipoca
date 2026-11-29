@@ -8,7 +8,6 @@ import providers
 from common.constants import SNAP_BASE, SNAP_READY
 from common.timing import timed
 from common.utils import run_concurrent
-from infra.lifecycle import list_snapshots
 from prepared.fingerprint import REFERENCE, record as record_fingerprint
 
 
@@ -34,9 +33,11 @@ def snap_red(ctx, red_summary):
 #     A round resets here, so the re-arm reuses the matrix instead of freezing it again.
     if not red_summary:
         return
+    from red import red01_ops
+    # the platform's instance stem: a gcp machine is named after vm_name, and "red01" is not one
     with timed(ctx.comp_dir, 8, "snapshot", "red01"):
         providers.of_ctx(ctx).restore_point_create(
-            ctx, {"vm_name": "red01", "vmid": red_summary["vmid"],
+            ctx, {"vm_name": red01_ops.NAME, "vmid": red_summary["vmid"],
                   "node": red_summary["node"]},
             SNAP_READY,
             description="tezcatlipoca: C2 + payload matrix built, implants not deployed")
@@ -47,7 +48,7 @@ def snap_engine(ctx):
 #     and no inject yet, so a reset re-anchors the event without re-cloning the VM.
     with timed(ctx.comp_dir, 8, "snapshot", "engine"):
         providers.of_ctx(ctx).restore_point_create(
-            ctx, {"vm_name": "engine", "vmid": ctx.engine_vmid,
+            ctx, {"vm_name": "quotient-engine", "vmid": ctx.engine_vmid,
                   "node": ctx.node},
             SNAP_READY,
             description="tezcatlipoca: engine prepared, teams seeded, clock stopped")
@@ -58,18 +59,33 @@ def snap_prepared(ctx):
 #     Taken once — a resume must never capture a disk an earlier attempt already armed.
 #     The point is only half of it: what the range LOOKS like at that moment (rules, listeners,
 #     bound ports, VM definitions) is recorded beside it, so a reset can show its work.
-    node = ctx.node
-    fresh = [t for t in ctx.all_targets
-             if SNAP_READY not in list_snapshots(t.get("node") or node, t["vmid"])]
+    # The provider answers "does this target already carry the point": the PVE snapshot
+    # listing is a PVE call, and passing the zone as a node 500'd every gcp deploy at the
+    # prepared snapshot (live 2026-11-29, scrim-one-gcp).
+    impl = providers.of_ctx(ctx)
+
+    def _points(target):
+        return impl.restore_points_list(ctx, target)
+
+    fresh = [t for t in ctx.all_targets if SNAP_READY not in _points(t)]
     if fresh:
         print(f"  Snapshotting {len(fresh)} box(es) as '{SNAP_READY}' (prepared)...")
         run_concurrent(fresh, partial(snap_ready, ctx), max_workers=4)
     red = ctx.state.get("red") or {}
-    if red.get("vmid") and SNAP_READY not in list_snapshots(
-            red.get("node") or node, int(red["vmid"])):
+    # The vm_name is the platform's instance stem (gcp names the machine after it), so it is
+    # the engine's and red01's real stems, not the role words.
+    from red import red01_ops
+    if red.get("vmid") and SNAP_READY not in _points(
+            {"vm_name": red01_ops.NAME, "vmid": int(red["vmid"]),
+             "node": red.get("node") or ctx.node}):
         snap_red(ctx, red)
-    if SNAP_READY not in list_snapshots(node, ctx.engine_vmid):
+    if SNAP_READY not in _points(
+            {"vm_name": "quotient-engine", "vmid": ctx.engine_vmid, "node": ctx.node}):
         snap_engine(ctx)
-    if not (Path(ctx.comp_dir) / REFERENCE).exists():
+    # The reading feeds a RESET, and a gcp reset restores by recreating instances (not
+    # implemented), besides probing PVE channels — recording it there would only 500 on the
+    # zone-as-node (live 2026-11-29).
+    if (providers.platform_of_ctx(ctx) == providers.PROXMOX
+            and not (Path(ctx.comp_dir) / REFERENCE).exists()):
         record_fingerprint(ctx.comp_dir)
         print("  prepared      : restore point fingerprinted (boxes, engine, red01)")

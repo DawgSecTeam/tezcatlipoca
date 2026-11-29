@@ -775,6 +775,8 @@ class Red01UserDataTest(GcpBase):
         self.assertIn("to: 172.31.0.0/16", data)
         self.assertEqual(data.count(f"via: {RED_SEGMENT_GW}"), 2)
         self.assertIn("netplan, apply", data)
+        # a real sudoers rule — `ALL:(ALL)` is a parse error cloud-init copies verbatim
+        self.assertIn("sudo: ALL=(ALL) NOPASSWD:ALL", data)
         # the stock image bakes none of tlaloc's deps (the seed died on paramiko)
         self.assertIn("python3-paramiko", data)
         self.assertIn("python3-requests", data)
@@ -1107,3 +1109,55 @@ class TeardownOwnershipProofTest(GcpBase):
         problems = pipeline.standing_owned("c1", "run-abc123", full=False)
         self.assertTrue(any("team1-web01" in p for p in problems), problems)
         self.assertFalse(any("golden" in p for p in problems), problems)
+
+
+class TeamBoxInventoryTest(GcpBase):
+    """Every team box must reach the state document: ctx.document() loads afresh on each
+    call, so records written to throwaway handles vanished and a `--from-phase 6` resume
+    refused with "no team boxes at all are recorded" (live 2026-11-29, scrim-one-gcp)."""
+
+    def test_created_and_adopted_boxes_are_both_recorded(self):
+        import types
+        from estate import state as estate_state
+        comp = Path(self.tmp.name)
+        existing = "tz-c1-0e6474eb-team1-web01"
+        self.fake.add_instance(existing, "c1", "run-0e6474eb", unit=1012)
+        boxes = [
+            ({"name": "web01", "template": "base-ubuntu24.04-fix", "cpu": 1,
+              "memory_mb": 2048, "disk_gb": 15}, "192.168.101.5", 1012),
+            ({"name": "db01", "template": "base-ubuntu24.04-fix", "cpu": 1,
+              "memory_mb": 2048, "disk_gb": 15}, "192.168.101.7", 1014),
+        ]
+        ctx = types.SimpleNamespace(
+            comp_name="c1", run_id="run-0e6474eb", comp_dir=comp,
+            box_username="medic", box_password="pw",
+            all_targets=[{"box": b, "identifier": "101", "ip": ip, "vmid": vmid,
+                          "vm_name": f"team1-{b['name']}"}
+                         for b, ip, vmid in boxes])
+        ctx.document = lambda: estate_state.EstateState.load(comp)
+        pipeline.apply_team_boxes(ctx, {})
+        rows = estate_state.EstateState.load(comp).resources("team_box")
+        self.assertEqual(sorted(r["name"] for r in rows),
+                         ["tz-c1-0e6474eb-team1-db01", existing])
+
+
+class Red01DepsTest(GcpBase):
+    def test_gcp_red01_installs_the_c2_dependencies_over_ssh(self):
+        # The proxmox path uses the guest agent; gcp has none, so red01 shipped without
+        # python3-protobuf/grpcio and c2-prep died on "No module named 'google'" (live
+        # 2026-11-29, scrim-one-gcp).
+        calls = []
+
+        class _P:
+            returncode = 0
+            stderr = ""
+
+        def fake_ssh(key, ip, cmd, **kw):
+            calls.append((ip, cmd))
+            return _P()
+
+        with patch("red.tlaloc_ops._ssh_run", side_effect=fake_ssh):
+            pipeline._install_red01_deps("k", "104.197.76.67")
+        self.assertEqual(calls[0][0], "104.197.76.67")
+        self.assertIn("python3-protobuf", calls[0][1])
+        self.assertIn("python3-grpcio", calls[0][1])

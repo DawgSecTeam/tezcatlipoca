@@ -326,7 +326,11 @@ def _prep_sliver(ctx, client, out_dir, manifest, transports, *, write=True):
     for box in ctx.intel.boxes():
         box_id = f"{box['box']}-{box['identifier']}"
         os_name = "windows" if box["windows"] else "linux"
-        gateway = f"192.168.{box['identifier']}.1"
+        # The implant's callback host is the ENGINE's address in the team subnet: .1 on
+        # proxmox, .2 on a platform whose fabric owns .1 (gcp) — the deploy declares which.
+        octet = str(((getattr(ctx, "cfg", None) or {}).get("c2") or {})
+                    .get("gateway_octet") or "1")
+        gateway = f"192.168.{box['identifier']}.{octet}"
         for transport in transports:
             if transport == "named-pipe" and os_name != "windows":
                 continue

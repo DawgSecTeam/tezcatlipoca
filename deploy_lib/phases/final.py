@@ -28,6 +28,8 @@ def _ensure_pinned_ftp(ctx):
     """The IIS FTP helper starts FTPSVC before setting it Automatic; if the feature
     install leaves it running, the start type stays Disabled and the next boot loses
     the scored port."""
+    import providers
+    from common.windows_ops import ssh_windows
     from infra.guest_exec import guest_agent_exec_windows
     path = ctx.comp_dir / "box_services.json"
     if not path.exists():
@@ -39,10 +41,16 @@ def _ensure_pinned_ftp(ctx):
         names = [(pin.get("name") if isinstance(pin, dict) else pin) for pin in pins]
         if "IIS FTP" not in names:
             continue
-        rc, _out, err = guest_agent_exec_windows(
-            target.get("node") or ctx.node, target["vmid"],
-            "Set-Service FTPSVC -StartupType Automatic; Start-Service FTPSVC",
-            timeout=180)
+        script = "Set-Service FTPSVC -StartupType Automatic; Start-Service FTPSVC"
+        if ctx.platform == providers.GCP:
+            # No PVE guest agent exists on a gcp windows box, and the zone is not a PVE node
+            # (this call with ctx.node = the zone was a 500 on every gcp deploy).
+            r = ssh_windows(ctx.tf_ctx, target["ip"], script,
+                            user=ctx.tf_ctx.get("box_username", "ubuntu"), timeout=180)
+            rc, err = r.returncode, (r.stderr or "")
+        else:
+            rc, _out, err = guest_agent_exec_windows(
+                target.get("node") or ctx.node, target["vmid"], script, timeout=180)
         if rc != 0:
             raise RuntimeError(f"could not enable FTPSVC on {box.get('name')}: {err[-300:]}")
 
@@ -55,7 +63,8 @@ def phase7_domains_and_final(ctx):
           "disruption/boot-hostile pass and beacons...")
     with timed(ctx.comp_dir, 7, "domains"):
         deploy_domain_configs(ctx.teams, ctx.boxes, ctx.comp_dir, ctx.nakon_config_path,
-                              ctx.ssh_key, ctx.scoring_user, ctx.scoring_ip, ctx.box_password)
+                              ctx.ssh_key, ctx.scoring_user, ctx.scoring_ip, ctx.box_password,
+                              engine_ctx=ctx.tf_ctx)
 
     # AFTER domain promotion on purpose: these configs break the DNS/apt realmd joins need and
     # would brick a member box's domain-join reboot; nothing downstream reboots or needs apt.

@@ -94,7 +94,7 @@ class NestedWaitIsBounded(unittest.TestCase):
             ok = windows_ops.wait_for_windows_sshd("pve", 221, timeout=180)
 
         self.assertFalse(ok)
-        self.assertTrue(any("agent probe(s) failed" in l for l in lines),
+        self.assertTrue(any("probe(s) failed" in l for l in lines),
                         f"a wedged agent must be diagnosable, got: {lines}")
 
 

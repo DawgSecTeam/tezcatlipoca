@@ -11,6 +11,7 @@ from common.targets import box_index, vm_id_for
 from common.windows_ops import (
     dns_repoint_windows_box,
     is_windows_template,
+    ssh_windows,
     wait_for_adws,
     wait_for_dc_dns,
     wait_for_windows_sshd,
@@ -32,12 +33,16 @@ def team_domain(comp_dir, identifier):
     return f"{prefix}{identifier}{suffix}"
 
 
-def _dc_promoted(node, dc_vmid, domain, marker_present):
+def _dc_promoted(node, dc_vmid, domain, marker_present, *, engine_ctx=None, box_ip=None,
+                 box_user=None):
+    script = "$cs = Get-WmiObject Win32_ComputerSystem; \"$($cs.DomainRole)|$($cs.Domain)\""
     try:
-        rc, out, _ = guest_agent_exec_windows(
-            node, dc_vmid,
-            "$cs = Get-WmiObject Win32_ComputerSystem; \"$($cs.DomainRole)|$($cs.Domain)\"",
-            timeout=60)
+        # gcp has no PVE guest agent — the deploy key over sshd is the box's channel there.
+        if engine_ctx is not None:
+            r = ssh_windows(engine_ctx, box_ip, script, user=box_user, timeout=60)
+            rc, out = r.returncode, r.stdout
+        else:
+            rc, out, _ = guest_agent_exec_windows(node, dc_vmid, script, timeout=60)
         role, _, dom = (out or "").strip().partition("|")
         promoted = rc == 0 and role.isdigit() and int(role) >= 4 and dom.lower() == domain.lower()
         if marker_present and not promoted:
@@ -52,11 +57,14 @@ def _probe_joined(node, member_box, member_vmid, domain, *, member_ip=None, engi
                   box_user=None):
 # Live membership probe via the guest agent; joins are not idempotent, so resumes skip joined members.
     if is_windows_template(member_box["template"]):
+        script = ("(Get-WmiObject Win32_ComputerSystem).PartOfDomain; "
+                  "(Get-WmiObject Win32_ComputerSystem).Domain")
         try:
-            rc, out, _ = guest_agent_exec_windows(
-                node, member_vmid,
-                "(Get-WmiObject Win32_ComputerSystem).PartOfDomain; "
-                "(Get-WmiObject Win32_ComputerSystem).Domain", timeout=60)
+            if engine_ctx is not None:
+                r = ssh_windows(engine_ctx, member_ip, script, user=box_user, timeout=60)
+                rc, out = r.returncode, r.stdout
+            else:
+                rc, out, _ = guest_agent_exec_windows(node, member_vmid, script, timeout=60)
             lines = [l.strip() for l in (out or "").splitlines() if l.strip()]
             return len(lines) >= 1 and lines[0].lower() == "true" \
                 and len(lines) >= 2 and lines[1].lower() == domain.lower()
@@ -95,15 +103,34 @@ def password_trips_ad_complexity(username, password, full_name=""):
 
 
 def deploy_domain_configs(teams, boxes, comp_dir, nakon_config_path, key, scoring_user,
-                          scoring_ip, box_password, promote_dc=True, force_member_join=False):
+                          scoring_ip, box_password, promote_dc=True, force_member_join=False,
+                          engine_ctx=None):
 # force_member_join bypasses the members' "already joined" self-report: a reset DC re-promoted a
 # fresh AD database, so a member's trust is unknown to the new DC.
+# engine_ctx is the running engine's connection dict: on gcp it is the ONLY channel to a box
+# (there is no PVE guest agent), so every guest-agent call below has an ssh form.
     roles_path = comp_dir / "domain_roles.json"
     if not roles_path.exists():
         return
     roles = json.loads(roles_path.read_text())
     if not roles:
         return
+    gcp = (engine_ctx or {}).get("platform") == "gcp"
+    box_user = (engine_ctx or {}).get("box_username") or "ubuntu"
+
+    def _box_ready(ip, timeout):
+        # sshd answering through the engine is the gcp readiness proof (post-promotion and
+        # post-join reboots both leave a box that accepts the hop long before ADWS answers).
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            try:
+                if ssh_windows(engine_ctx, ip, "exit 0", user=box_user,
+                               timeout=30).returncode == 0:
+                    return True
+            except Exception:
+                pass
+            time.sleep(15)
+        return False
 
     # Each team may live on its own host: the guest-agent channel is node-scoped, so every
     # per-box call resolves the box's own node (the frozen roster knows it).
@@ -146,7 +173,9 @@ def deploy_domain_configs(teams, boxes, comp_dir, nakon_config_path, key, scorin
                       f"box(es) to existing {domain}...")
         else:
             if _dc_promoted(node, dc_vmid, domain,
-                            (comp_dir / f".nakon-domain-{team_key}-adds.json").exists()):
+                            (comp_dir / f".nakon-domain-{team_key}-adds.json").exists(),
+                            engine_ctx=engine_ctx if gcp else None, box_ip=dc_ip,
+                            box_user=box_user):
                 with PRINT_LOCK:
                     print(f"  [{team_key}] DC {dc_box['name']} already serves {domain} — "
                           f"skipping promotion (resume)")
@@ -163,13 +192,25 @@ def deploy_domain_configs(teams, boxes, comp_dir, nakon_config_path, key, scorin
                 with PRINT_LOCK:
                     print(f"    Waiting for {dc_box['name']} to reboot and come back (AD DS "
                           f"promotion is slow — budgeting up to 20 min)...")
-                if not wait_for_guest_agent(node, dc_vmid, timeout=1200):
-                    with PRINT_LOCK:
-                        print(f"  WARNING: {dc_box['name']} guest agent never came back after "
-                              f"ADDS — skipping the rest of {team_key}'s domain setup")
-                    return
-                wait_for_windows_sshd(node, dc_vmid, timeout=180)
-                domain_sid = wait_for_adws(node, dc_vmid)
+                if gcp:
+                    # No PVE guest agent on gcp: the deploy key over sshd is the channel, and
+                    # asking the PVE API with the zone as a node burned the full 20 min and
+                    # then skipped the whole domain chain (live 2026-11-29, scrim-one-gcp).
+                    if not _box_ready(dc_ip, 1200):
+                        with PRINT_LOCK:
+                            print(f"  WARNING: {dc_box['name']} never answered SSH after ADDS — "
+                                  f"skipping the rest of {team_key}'s domain setup")
+                        return
+                    domain_sid = wait_for_adws(node, dc_vmid, engine_ctx=engine_ctx,
+                                               box_ip=dc_ip, box_user=box_user)
+                else:
+                    if not wait_for_guest_agent(node, dc_vmid, timeout=1200):
+                        with PRINT_LOCK:
+                            print(f"  WARNING: {dc_box['name']} guest agent never came back after "
+                                  f"ADDS — skipping the rest of {team_key}'s domain setup")
+                        return
+                    wait_for_windows_sshd(node, dc_vmid, timeout=180)
+                    domain_sid = wait_for_adws(node, dc_vmid)
                 with PRINT_LOCK:
                     if domain_sid:
                         print(f"  [{team_key}] {domain} is up (DomainSID {domain_sid})")
@@ -211,10 +252,12 @@ def deploy_domain_configs(teams, boxes, comp_dir, nakon_config_path, key, scorin
                         with PRINT_LOCK:
                             print(f"  [{team_key}] packet passwords break AD complexity — "
                                   f"disabling ComplexityEnabled on {domain}")
-                        guest_agent_exec_windows(
-                            node, dc_vmid,
-                            f"Set-ADDefaultDomainPasswordPolicy -Identity {domain} "
-                            "-ComplexityEnabled $false", timeout=120)
+                        script = (f"Set-ADDefaultDomainPasswordPolicy -Identity {domain} "
+                                  "-ComplexityEnabled $false")
+                        if gcp:
+                            ssh_windows(engine_ctx, dc_ip, script, user=box_user, timeout=120)
+                        else:
+                            guest_agent_exec_windows(node, dc_vmid, script, timeout=120)
                     pins = []
                     for acct in packet_accounts:
                         pins.append({"name": "Add User Account", "vars": {
@@ -236,7 +279,9 @@ def deploy_domain_configs(teams, boxes, comp_dir, nakon_config_path, key, scorin
         if member_boxes:
             with PRINT_LOCK:
                 print(f"  [{team_key}] Waiting for {dc_box['name']}'s DNS to serve {domain}...")
-            if not wait_for_dc_dns(node, dc_vmid, domain, dc_ip):
+            if not wait_for_dc_dns(node, dc_vmid, domain, dc_ip,
+                                   engine_ctx=engine_ctx if gcp else None,
+                                   box_ip=dc_ip, box_user=box_user):
                 with PRINT_LOCK:
                     print(f"  WARNING: {dc_box['name']} DNS never served SRV records for {domain} "
                           f"— member joins may fail")
@@ -254,7 +299,10 @@ def deploy_domain_configs(teams, boxes, comp_dir, nakon_config_path, key, scorin
             member_node = box_nodes.get((team_key, member_box["name"])) or default_node
 
             if is_windows_template(member_box["template"]):
-                if _probe_joined(member_node, member_box, member_vmid, domain) and not force_member_join:
+                if _probe_joined(member_node, member_box, member_vmid, domain,
+                                 member_ip=member_ip,
+                                 engine_ctx=engine_ctx if gcp else None,
+                                 box_user=box_user) and not force_member_join:
                     with PRINT_LOCK:
                         print(f"  [{team_key}] {member_box['name']} already joined to {domain} — "
                               f"skipping join (resume)")
@@ -262,7 +310,9 @@ def deploy_domain_configs(teams, boxes, comp_dir, nakon_config_path, key, scorin
                 with PRINT_LOCK:
                     print(f"  [{team_key}] Repointing {member_box['name']}'s DNS at "
                           f"{dc_box['name']} ({dc_ip}) so it can find the domain...")
-                dns_repoint_windows_box(member_node, member_vmid, dc_ip)
+                dns_repoint_windows_box(member_node, member_vmid, dc_ip,
+                                        engine_ctx=engine_ctx if gcp else None,
+                                        box_ip=member_ip, box_user=box_user)
 
                 with PRINT_LOCK:
                     print(f"  [{team_key}] Joining {member_box['name']} to {domain}...")
@@ -288,12 +338,17 @@ def deploy_domain_configs(teams, boxes, comp_dir, nakon_config_path, key, scorin
                         print(f"    Waiting for {member_box['name']} to reboot and come back "
                               f"(domain join)...")
                     time.sleep(30)  # Add-Computer -Restart: let the reboot begin first
-                    if not wait_for_guest_agent(member_node, member_vmid, timeout=900):
+                    if gcp:
+                        came_back = _box_ready(member_ip, 900)
+                    else:
+                        came_back = wait_for_guest_agent(member_node, member_vmid, timeout=900)
+                    if not came_back:
                         with PRINT_LOCK:
-                            print(f"  WARNING: {member_box['name']} guest agent never came back after "
+                            print(f"  WARNING: {member_box['name']} never came back after "
                                   f"Domain Join")
                         break
-                    wait_for_windows_sshd(member_node, member_vmid, timeout=180)
+                    if not gcp:
+                        wait_for_windows_sshd(member_node, member_vmid, timeout=180)
                     if _probe_joined(member_node, member_box, member_vmid, domain):
                         break
                     if attempt < JOIN_ATTEMPTS:
@@ -306,9 +361,12 @@ def deploy_domain_configs(teams, boxes, comp_dir, nakon_config_path, key, scorin
                         print(f"  WARNING: [{team_key}] {member_box['name']} NOT joined to "
                               f"{domain} after {JOIN_ATTEMPTS} attempts")
             else:
-                engine_ctx = {"ssh_key_path": str(config.ssh_key_path()),
-                              "vm_username": scoring_user, "scoring_engine_ip": scoring_ip}
-                box_user = member_machine.get("user") or "ubuntu"
+                # The deploy's own engine dict when it has one (the gcp key/user live there),
+                # else the proxmox shape this branch grew up with.
+                linux_ctx = engine_ctx or {"ssh_key_path": str(config.ssh_key_path()),
+                                           "vm_username": scoring_user,
+                                           "scoring_engine_ip": scoring_ip}
+                linux_user = member_machine.get("user") or "ubuntu"
                 # cloud-init images ship `dns = none` in NetworkManager, so the catalog join's
                 # `nmcli connection up` succeeds without ever changing libc's resolver and
                 # realm discover reports "No such realm" while kerberos itself already works
@@ -316,7 +374,7 @@ def deploy_domain_configs(teams, boxes, comp_dir, nakon_config_path, key, scorin
                 pin = (f"sudo sh -c 'grep -qx \"nameserver {dc_ip}\" /etc/resolv.conf || "
                        f"sed -i \"1i nameserver {dc_ip}\" /etc/resolv.conf'")
                 try:
-                    r = ssh_via_gateway(engine_ctx, member_ip, pin, timeout=60, user=box_user)
+                    r = ssh_via_gateway(linux_ctx, member_ip, pin, timeout=60, user=linux_user)
                     if r.returncode != 0:
                         with PRINT_LOCK:
                             print(f"  WARNING: [{team_key}] could not pin {member_box['name']}'s "
@@ -327,8 +385,8 @@ def deploy_domain_configs(teams, boxes, comp_dir, nakon_config_path, key, scorin
                         print(f"  WARNING: [{team_key}] could not pin {member_box['name']}'s "
                               f"resolver at {dc_ip}: {str(e)[:160]}")
                 if _probe_joined(member_node, member_box, member_vmid, domain, member_ip=member_ip,
-                                 engine_ctx=engine_ctx,
-                                 box_user=box_user) and not force_member_join:
+                                 engine_ctx=linux_ctx,
+                                 box_user=linux_user) and not force_member_join:
                     with PRINT_LOCK:
                         print(f"  [{team_key}] Linux member {member_box['name']} already joined to "
                               f"{domain} — skipping join (resume)")
@@ -357,7 +415,7 @@ def deploy_domain_configs(teams, boxes, comp_dir, nakon_config_path, key, scorin
                             print(f"  WARNING: [{team_key}] {member_box['name']} domain-join failed "
                                   f"— continuing ({str(e)[:160]})")
                     if _probe_joined(member_node, member_box, member_vmid, domain, member_ip=member_ip,
-                                     engine_ctx=engine_ctx, box_user=box_user):
+                                     engine_ctx=linux_ctx, box_user=linux_user):
                         break
                     if attempt < JOIN_ATTEMPTS:
                         with PRINT_LOCK:

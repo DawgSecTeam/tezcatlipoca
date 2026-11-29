@@ -1,9 +1,20 @@
 """Windows provisioning via QEMU guest agent."""
 
+import base64
 import time
 
 from common.constants import WINDOWS_ADMIN_USER
 from infra.guest_exec import guest_agent_exec_windows, wait_for_guest_agent
+
+
+def ssh_windows(engine_ctx, ip, script, *, user, timeout):
+    """The gcp channel for a Windows box: no PVE guest agent exists there, and the deploy key
+    reaches `user` over sshd through the engine. The script rides -EncodedCommand so quoting
+    survives (the guest-agent API takes PowerShell source directly)."""
+    from common.ssh_ops import ssh_via_gateway  # ssh_ops imports this module's template rule
+    encoded = base64.b64encode(script.encode("utf-16-le")).decode()
+    return ssh_via_gateway(engine_ctx, ip, f"powershell -NoProfile -EncodedCommand {encoded}",
+                           timeout=timeout, user=user)
 
 
 def is_windows_template(template_name):
@@ -211,27 +222,40 @@ def _windows_boot_time(node, vmid):
     return (out or "").strip() or None
 
 
-def dns_repoint_windows_box(node, vmid, dns_server, timeout=60):
+def dns_repoint_windows_box(node, vmid, dns_server, timeout=60, *, engine_ctx=None, box_ip=None,
+                            box_user=WINDOWS_ADMIN_USER):
     ps_script = f"""
 $ErrorActionPreference = 'Stop'
 $adapter = Get-NetAdapter | Where-Object {{ $_.Status -eq 'Up' }} | Select-Object -First 1
 if (-not $adapter) {{ throw "no up NetAdapter found" }}
 Set-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ServerAddresses '{dns_server}'
 """
-    rc, out, err = guest_agent_exec_windows(node, vmid, ps_script, timeout=timeout)
+    if engine_ctx is not None:
+        r = ssh_windows(engine_ctx, box_ip, ps_script, user=box_user, timeout=timeout)
+        rc, out, err = r.returncode, r.stdout, r.stderr
+    else:
+        rc, out, err = guest_agent_exec_windows(node, vmid, ps_script, timeout=timeout)
     if rc != 0:
         raise RuntimeError(f"vmid {vmid}: DNS repoint failed (rc={rc}): {err or out}")
 
 
-def wait_for_adws(node, vmid, timeout=900):
+def wait_for_adws(node, vmid, timeout=900, *, engine_ctx=None, box_ip=None,
+                  box_user=WINDOWS_ADMIN_USER):
 # ADWS lags sshd after the promotion reboot — AD plants in that window die ADServerDownException.
     deadline = time.time() + timeout
     errors = 0
+    script = "(Get-ADDomain -ErrorAction Stop).DomainSID.Value"
     while time.time() < deadline:
         try:
-            rc, out, _ = guest_agent_exec_windows(
-                node, vmid, "(Get-ADDomain -ErrorAction Stop).DomainSID.Value",
-                timeout=_bounded(AGENT_PROBE_CAP, deadline - time.time()))
+            # gcp has no guest agent: the box is asked over the same ssh channel it bootstrapped on.
+            if engine_ctx is not None:
+                r = ssh_windows(engine_ctx, box_ip, script, user=box_user,
+                                timeout=_bounded(AGENT_PROBE_CAP, deadline - time.time()))
+                rc, out = r.returncode, r.stdout
+            else:
+                rc, out, _ = guest_agent_exec_windows(
+                    node, vmid, script,
+                    timeout=_bounded(AGENT_PROBE_CAP, deadline - time.time()))
             sid = (out or "").strip()
             if rc == 0 and sid.startswith("S-1-5-21-"):
                 return sid
@@ -239,20 +263,26 @@ def wait_for_adws(node, vmid, timeout=900):
             errors += 1
         time.sleep(15)
     if errors:
-        print(f"    WARNING: ADWS never came up in {timeout}s and {errors} agent probe(s) "
-              f"failed — the DC may be agent-unreachable rather than slow")
+        print(f"    WARNING: ADWS never came up in {timeout}s and {errors} probe(s) "
+              f"failed — the DC may be unreachable rather than slow")
     return None
 
 
-def wait_for_windows_sshd(node, vmid, timeout=180):
+def wait_for_windows_sshd(node, vmid, timeout=180, *, engine_ctx=None, box_ip=None,
+                          box_user=WINDOWS_ADMIN_USER):
 # Agent up does not guarantee sshd up after an ADDS reboot.
     deadline = time.time() + timeout
     errors = 0
+    script = "(Get-Service sshd -ErrorAction SilentlyContinue).Status"
     while time.time() < deadline:
         try:
-            rc, out, _ = guest_agent_exec_windows(
-                node, vmid, "(Get-Service sshd -ErrorAction SilentlyContinue).Status",
-                timeout=_bounded(20, deadline - time.time()))
+            if engine_ctx is not None:
+                r = ssh_windows(engine_ctx, box_ip, script, user=box_user,
+                                timeout=_bounded(20, deadline - time.time()))
+                rc, out = r.returncode, (r.stdout or "")
+            else:
+                rc, out, _ = guest_agent_exec_windows(
+                    node, vmid, script, timeout=_bounded(20, deadline - time.time()))
             if rc == 0 and out.strip() == "Running":
                 return True
         except Exception:
@@ -260,32 +290,38 @@ def wait_for_windows_sshd(node, vmid, timeout=180):
         time.sleep(10)
     if errors:
         print(f"    WARNING: sshd was not confirmed Running within {timeout}s and {errors} "
-              f"agent probe(s) failed — the box may be agent-unreachable")
+              f"probe(s) failed — the box may be unreachable")
     return False
 
 
-def wait_for_dc_dns(node, dc_vmid, domain, dc_ip, timeout=300):
+def wait_for_dc_dns(node, dc_vmid, domain, dc_ip, timeout=300, *, engine_ctx=None,
+                    box_ip=None, box_user=WINDOWS_ADMIN_USER):
     record = f"_ldap._tcp.dc._msdcs.{domain}"
     deadline = time.time() + timeout
     probes = 0
     agent_errors = 0
+    script = (f"@(Resolve-DnsName -Name {record} -Server {dc_ip} -Type SRV -ErrorAction "
+              f"SilentlyContinue).Count -gt 0")
     while time.time() < deadline:
         try:
-            rc, out, _ = guest_agent_exec_windows(
-                node, dc_vmid,
-                f"@(Resolve-DnsName -Name {record} -Server {dc_ip} -Type SRV -ErrorAction "
-                f"SilentlyContinue).Count -gt 0",
-                timeout=_bounded(20, deadline - time.time()),
-            )
+            if engine_ctx is not None:
+                r = ssh_windows(engine_ctx, box_ip, script, user=box_user,
+                                timeout=_bounded(20, deadline - time.time()))
+                rc, out = r.returncode, (r.stdout or "")
+            else:
+                rc, out, _ = guest_agent_exec_windows(
+                    node, dc_vmid, script,
+                    timeout=_bounded(20, deadline - time.time()),
+                )
             probes += 1
             if rc == 0 and out.strip().lower() == "true":
                 if agent_errors:
-                    print(f"    (DC DNS probe succeeded after {agent_errors} agent error(s))")
+                    print(f"    (DC DNS probe succeeded after {agent_errors} probe error(s))")
                 return True
         except Exception:
             agent_errors += 1
         time.sleep(10)
     if probes == 0:
-        print(f"    WARNING: the DC's guest agent never answered a single DNS probe in "
-              f"{timeout}s — the DC is agent-unreachable, not merely DNS-slow")
+        print(f"    WARNING: the DC never answered a single DNS probe in "
+              f"{timeout}s — the DC is unreachable, not merely DNS-slow")
     return False

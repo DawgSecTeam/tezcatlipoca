@@ -276,3 +276,35 @@ def test_a_build_server_that_cannot_be_read_is_reported_not_logged(monkeypatch):
     result = client.ensure_listeners()
     assert result["released"] == []
     assert result["build_servers_silent"] == ["https://10.0.0.50:31338: OSError"], result
+
+
+def test_the_callback_host_follows_the_platforms_engine_octet(tmp_path):
+    # gcp's fabric owns each subnet's .1; the engine — which DNATs callbacks to red01 — sits at
+    # .2. A matrix frozen against .1 dialled the VPC gateway and every check-in was lost.
+    import types
+    from tlaloc import cli
+    from tlaloc.c2 import sliver as sliver_client
+    built = []
+
+    class _Client:
+        def __init__(self, *_a, **_k):
+            self.ports = {"mtls": {"server": 8888}}
+
+        def ensure_listeners(self):
+            return None
+
+        def build_payload(self, box_id, os_name, *, transport, gateway=None,
+                          pivot_host=None, beacon=False):
+            built.append(gateway)
+            return {"name": f"{box_id}-{transport}", "callback": f"mtls://{gateway}:8888",
+                    "file": f"{box_id}-{transport}.bin", "data": b"", "box": box_id,
+                    "os": os_name, "transport": transport, "kind": "session"}
+
+    intel = types.SimpleNamespace(boxes=lambda: [
+        {"box": "web01", "identifier": "101", "windows": False, "ip": "192.168.101.5"}])
+    out = tmp_path / "payloads"
+    out.mkdir()
+    cli._prep_sliver(types.SimpleNamespace(
+        cfg={"c2": {"gateway_octet": "2"}}, intel=intel), _Client(), out,
+        {"boxes": {}}, ["mtls"], write=False)
+    assert set(built) == {"192.168.101.2"}, built

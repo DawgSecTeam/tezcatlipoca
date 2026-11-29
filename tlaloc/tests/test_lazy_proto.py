@@ -25,3 +25,16 @@ def test_a_proxy_resolves_its_module_only_when_used():
     resolved = proxy._load()
     assert resolved is proxy._real, "the resolved object is reused, not re-imported"
     assert isinstance(resolved, tuple)
+
+
+def test_a_proxy_resolves_a_generated_SUBMODULE_too():
+    # commonpb/common_pb2.py is a submodule whose package __init__ is empty: reading the
+    # attribute off the package raised, so every Sliver stub was unusable (live 2026-11-29,
+    # scrim-one-gcp: c2-prep died with "module ... has no attribute 'common_pb2'").
+    proxy = sliver._LazyProto(".sliver_proto.commonpb", "common_pb2")
+    try:
+        resolved = proxy._load()
+    except ModuleNotFoundError as e:  # google.protobuf absent on a bare host
+        assert "google" in str(e)
+        return
+    assert resolved.__name__.endswith("commonpb.common_pb2")

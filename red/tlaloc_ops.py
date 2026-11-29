@@ -285,12 +285,21 @@ def bring_up_listeners(ssh_key, red_ip, *, runner=None):
     return proc
 
 
-def payloads_ready(ssh_key, red_ip, *, runner=None):
-    """A resume/scrim reuses the matrix already built on red01; rebuilding 30 implants is hours."""
+def payloads_ready(ssh_key, red_ip, *, runner=None, gateway_octet="1"):
+    """A resume/scrim reuses the matrix already built on red01; rebuilding 30 implants is hours.
+
+    The callbacks are part of "ready": a matrix frozen against another callback host cannot
+    check in, and reusing it only replays the failure (live 2026-11-29, scrim-one-gcp — the
+    gcp matrix dialled the VPC gateway .1 while the engine sits at .2).
+    """
     remote = (f"cd {INTEL_DIR}/red/payloads 2>/dev/null && sudo -n python3 -c "
               "\"import json,os; d=json.load(open('manifest.json')); "
               "assert d.get('boxes'); "
-              "assert all(os.path.isfile(e['file']) for e in d['boxes'].values())\"")
+              "assert all(os.path.isfile(e['file']) for e in d['boxes'].values()); "
+              f"o='{gateway_octet}'; "
+              "assert all((f'.' + o + ':' in e['callback'] or f'.' + o + '?' in e['callback']) "
+              "for e in d['boxes'].values() "
+              "if e['callback'].split('://')[0] in ('mtls','http','https','wg','dns'))\"")
     proc = _ssh_run(ssh_key, red_ip, remote, runner=runner, timeout=120)
     return getattr(proc, "returncode", 1) == 0
 
@@ -706,9 +715,14 @@ def plant_assume_breach(ctx, *, runner=None, ssh_key=None, mythic=None,
                       "callback_host": callback_host}
     elif use_sliver:
         plan = sliver_ops.c2_plan(comp_dir, red_ip=red_ip, comp_id=comp_id)
+        # A gcp box's public address is 1:1 NAT, not an address on any interface, so daemons
+        # must BIND 0.0.0.0 while operators/generates still DIAL the public IP (bind failed
+        # with "cannot assign requested address" live 2026-11-29, scrim-one-gcp red01).
+        expose = getattr(ctx, "platform", "") == "gcp"
         sliver_result = sliver_ops.prepare_sliver(
             comp_dir, box_ip=plan["box"], ssh_user=RED_USER, ssh_key=ssh_key,
-            runner=runner, plan=plan)
+            runner=runner, plan=plan,
+            bind_ip="0.0.0.0" if expose else None)
         if not sliver_result.get("ok"):
             detail = "; ".join(sliver_result.get("degradations") or [])[:500]
             raise RuntimeError(f"the Sliver step failed — no C2 on red01 ({detail})")

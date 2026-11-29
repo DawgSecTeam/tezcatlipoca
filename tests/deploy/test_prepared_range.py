@@ -229,7 +229,9 @@ class RestorePointIsFingerprinted(unittest.TestCase):
         from deploy_lib.phases import _snapshots
         ctx = SimpleNamespace(comp_dir=comp, node="pve", all_targets=[], state={},
                               engine_vmid=1000)
-        with mock.patch.object(_snapshots, "list_snapshots", return_value={"tz-ready"}), \
+        # the listing is the PROVIDER's (a pve snapshot listing was the gcp 500)
+        from providers.proxmox import pipeline as pve
+        with mock.patch.object(pve, "restore_points_list", return_value={"tz-ready"}), \
                 mock.patch.object(_snapshots, "record_fingerprint") as rec:
             _snapshots.snap_prepared(ctx)
         return rec

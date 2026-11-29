@@ -26,8 +26,13 @@ class _LazyProto:
     def _load(self):
         if self._real is None:
             import importlib
-            module = importlib.import_module(self._module_name, __package__)
-            self._real = getattr(module, self._attr)
+            package = importlib.import_module(self._module_name, __package__)
+            # An ATTRIBUTE (mythic's DEFAULT_TRANSPORTS) or a SUBMODULE (the generated
+            # commonpb/common_pb2.py, whose package has an empty __init__.py). Only the former
+            # was handled, so every Sliver stub resolved to an AttributeError and c2-prep died
+            # on red01 (live 2026-11-29, scrim-one-gcp).
+            self._real = getattr(package, self._attr, None) or importlib.import_module(
+                f"{self._module_name}.{self._attr}", __package__)
         return self._real
 
     def __getattr__(self, attr):

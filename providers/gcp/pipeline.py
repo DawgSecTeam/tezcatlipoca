@@ -406,6 +406,11 @@ def apply_team_boxes(ctx, sources):
     from common.utils import is_unmanaged
     from common.windows_ops import is_windows_template
     from golden.golden_ops import windows_plan_features
+    # ONE handle: ctx.document() loads afresh on every call, so recording onto a throwaway
+    # handle lost every team box — a later `--from-phase 6` refused with "no team boxes at all
+    # are recorded", and a teardown could only find them through the label sweep (live
+    # 2026-11-29, scrim-one-gcp).
+    document = ctx.document()
     for target in ctx.all_targets:
         box = target["box"]
         if is_unmanaged(box):
@@ -415,6 +420,9 @@ def apply_team_boxes(ctx, sources):
                              f"platform matrix refuses this lineup")
         name = _instance_name(prefix, target)
         if compute.instance(creds, name) is not None:
+            # Adopted (a resume after a crash): record it, or the inventory stays blind to a
+            # box that exists and every later phase keys on the missing record.
+            document.record("team_box", compute.zone(), name, vmid=target["vmid"])
             continue
         golden_image = naming.image_name(prefix, "golden", box["name"])
         if is_windows_template(box["template"]):
@@ -436,8 +444,8 @@ def apply_team_boxes(ctx, sources):
             network_tags=(naming.team_tag(target["identifier"]),),
             disk_gb=box.get("disk_gb") or 10,
             meta=meta)
-        ctx.document().record("team_box", compute.zone(), name, vmid=target["vmid"])
-    ctx.document().save()
+        document.record("team_box", compute.zone(), name, vmid=target["vmid"])
+    document.save()
 
 
 def windows_startup_script(features, admin_password):
@@ -820,8 +828,29 @@ def red01_deploy(comp_dir, **kwargs):
         raise RuntimeError("red01's external IP is missing — its mgmt NIC create failed")
     red01_ops.record_identity(comp_dir, kwargs.get("placement"), vmid=unit,
                               ip=primary["public"], node=compute.zone())
+    # The proxmox path installs red01's dependencies over the guest agent; gcp has no agent,
+    # and without python3-protobuf/grpcio the C2 payload matrix cannot compile ON the box
+    # (live 2026-11-29: c2-prep died with "No module named 'google'").
+    _install_red01_deps(kwargs.get("ssh_key"), primary["public"])
     return {"ok": True, "vmid": unit, "ip": primary["public"], "node": compute.zone(),
             "segment_ip": RED_SEGMENT_IP, "segment_subnet": RED_SEGMENT_SUBNET}
+
+
+def _install_red01_deps(ssh_key, ip, attempts=20, timeout=1800):
+    import shlex
+    import time
+    from red import red01_ops
+    from red.tlaloc_ops import _ssh_run
+    cmd = f"sudo -n bash -c {shlex.quote(red01_ops._apt_prelude())}"
+    proc = None
+    for _ in range(attempts):
+        proc = _ssh_run(ssh_key, ip, cmd, timeout=timeout)
+        if getattr(proc, "returncode", 1) == 0:
+            print(f"  red01      : dependencies installed from the box")
+            return
+        time.sleep(15)  # sshd lands with cloud-init on a fresh instance
+    raise RuntimeError(f"red01 at {ip} never installed its dependencies: "
+                       f"{(getattr(proc, 'stderr', '') or '')[-300:]}")
 
 
 def _pub_of(key):
@@ -842,7 +871,10 @@ def _red01_user_data(pub):
         "#cloud-config\n"
         "users:\n"
         "  - name: sysadmin\n"
-        "    sudo: ALL:(ALL) NOPASSWD:ALL\n"
+        # A real sudoers rule: `ALL:(ALL)` is a syntax error cloud-init copied verbatim into
+        # /etc/sudoers.d, so every sudo call printed a parse error and only the image's own
+        # google-sudoers grant kept sysadmin working (live 2026-11-29, scrim-one-gcp red01).
+        "    sudo: ALL=(ALL) NOPASSWD:ALL\n"
         "    shell: /bin/bash\n"
         "    ssh_authorized_keys:\n"
         f"      - {pub}\n"
