@@ -17,6 +17,7 @@ Mapping (docs/architecture.md keeps the full table):
 
 import hashlib
 import json
+import subprocess
 from pathlib import Path
 
 from common import utils
@@ -304,7 +305,7 @@ def build_golden_sets(ctx, stored, coverage_recorder):
 
 def _build_one_golden(ctx, creds, prefix, target, machine, by_box, coverage_recorder):
     from common.constants import SNAP_BASE
-    from common.ssh_ops import wait_for_boxes_ssh, wait_for_cloud_init
+    from common.ssh_ops import ssh_via_gateway, wait_for_boxes_ssh, wait_for_cloud_init
     from common.windows_ops import is_windows_template
     from guests.apt_dns_ops import fix_dns_on_boxes, prep_apt_on_boxes
     from guests.ubuntu_auth_ops import setup_ubuntu_auth
@@ -353,6 +354,16 @@ def _build_one_golden(ctx, creds, prefix, target, machine, by_box, coverage_reco
         setup_ubuntu_auth([target], ctx.tf_ctx)
         fix_dns_on_boxes([target], ctx.tf_ctx)
         prep_apt_on_boxes([target], ctx.tf_ctx)
+        # cloud-init's plain_text_passwd only applies to a user cloud-init creates; the base
+        # images already carry box_username, so its shadow entry stayed '*' and nakon's
+        # password-auth plant died with "Authentication failed" (live 2026-11-29, web01).
+        box_user = ctx.tf_ctx.get("box_username", "ubuntu")
+        pw = ssh_via_gateway(ctx.tf_ctx, target["ip"],
+                             f"echo '{box_user}:{ctx.box_password}' | sudo chpasswd",
+                             timeout=120, user=box_user)
+        if pw.returncode != 0:
+            raise RuntimeError(f"password reset failed on golden {target['ip']}: "
+                               f"{(pw.stderr or '').strip()[:120]}")
     image_ops.machine_image_mark(
         creds, naming.machine_image_name(prefix, target["vm_name"], SNAP_BASE),
         machine, ownership_labels(ctx.comp_name, ctx.run_id))
@@ -374,11 +385,17 @@ def _build_one_golden(ctx, creds, prefix, target, machine, by_box, coverage_reco
         # Clones must re-run cloud-init as themselves; a failed clean ships the golden's
         # machine-id (and first-boot state) to every clone. The proxmox golden flow
         # checks the same rc before converting.
-        clean = ssh_via_gateway(ctx.tf_ctx, target["ip"],
-                                "sudo cloud-init clean --logs --machine-id", timeout=120)
-        if clean.returncode != 0:
-            raise RuntimeError(f"golden {box}: cloud-init clean failed rc={clean.returncode} "
-                               f"{(clean.stderr or '').strip()[:120]}")
+        # `command -v` first: the debian13-lite base carries no cloud-init package, and the
+        # bare clean was a 127 for every web01/db01 golden. The hop also names the comp's
+        # box user — the default 'ubuntu' does not exist on such a base (live 2026-11-29).
+        from common.ssh_ops import box_ssh_retry
+        ok, err = box_ssh_retry(
+            ctx.tf_ctx, target["ip"], ctx.tf_ctx.get("box_username", "ubuntu"),
+            "command -v cloud-init >/dev/null 2>&1 || exit 0; "
+            "sudo cloud-init clean --logs --machine-id",
+            timeout=120, attempts=3, what="cloud-init clean")
+        if not ok:
+            raise RuntimeError(f"golden {box}: cloud-init clean failed: {err.strip()[:120]}")
     instance_ops.stop(creds, machine)
     return compute.instance(creds, machine)
 
@@ -547,8 +564,14 @@ def windows_bootstrap(ctx, target, features=(), timeout=1800):
                   "'C:\\ProgramData\\tezcatlipoca\\bootstrap.done'))\"")
     stable_since = None
     while True:
-        ok = ssh_via_gateway(ctx.tf_ctx, ip, marker_cmd, timeout=30,
-                             user=ctx.tf_ctx.get("box_username", "ubuntu")).returncode == 0
+        try:
+            ok = ssh_via_gateway(ctx.tf_ctx, ip, marker_cmd, timeout=30,
+                                 user=ctx.tf_ctx.get("box_username", "ubuntu")).returncode == 0
+        except subprocess.TimeoutExpired:
+            # A box still in sysprep accepts the TCP hop and then says nothing; that is the
+            # wait's own subject, not a failure — a fresh clone of a Windows golden hit it
+            # (live 2026-11-29, scrim-one-gcp team1-win02).
+            ok = False
         if ok:
             now = time.time()
             if stable_since and now - stable_since >= BOOTSTRAP_STABLE_S:

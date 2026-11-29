@@ -22,8 +22,8 @@ def enumerate_deploy_targets(ctx, comp_dir):
         ctx.node = config.active().gcp.zone
     else:
         ctx.node = config.active().proxmox.node
-    ctx.all_targets = enumerate_targets(ctx.teams, ctx.boxes,
-                                           placement=ctx.placement, default_node=ctx.node)
+    ctx.all_targets = enumerate_targets(ctx.teams, ctx.boxes, placement=ctx.placement,
+                                        default_node=ctx.node, platform=ctx.platform)
     persist_targets(comp_dir, ctx.all_targets, ctx.boxes)
     # Unmanaged boxes (pfSense/appliances) get no plant/pre-domain/fix_services/cloud-init —
     # they are cloned from their own template and self-configure. Keep them in all_targets

@@ -879,6 +879,33 @@ class WindowsBootChannelTest(unittest.TestCase):
         self.assertIn("bootstrap.done", calls[0][1])
         self.assertEqual(calls[0][2], "boxuser")
 
+    def test_a_silent_sysprep_hop_is_not_a_failure(self):
+        # A fresh clone's sshd accepts the TCP hop and then says nothing while specialize
+        # runs, so ssh raises TimeoutExpired — the wait's own subject, not a deploy failure
+        # (live 2026-11-29, scrim-one-gcp team1-win02).
+        import subprocess
+        import types
+        hops = []
+
+        def fake_probe(ctx, ip, cmd, timeout=60, user="ubuntu"):
+            hops.append(ip)
+            if len(hops) == 1:
+                raise subprocess.TimeoutExpired(cmd, timeout)
+            r = subprocess.CompletedProcess([], 0)
+            r.returncode = 0
+            return r
+
+        ctx = types.SimpleNamespace(tf_ctx={"scoring_engine_ip": "34.1.1.1",
+                                            "ssh_key_path": "k", "vm_username": "op",
+                                            "box_username": "boxuser"})
+        with patch("time.sleep", lambda *_: None), \
+             patch("common.ssh_ops.ssh_via_gateway", fake_probe), \
+             patch.object(pipeline, "BOOTSTRAP_STABLE_S", 0):
+            result = pipeline.windows_bootstrap(ctx, {"ip": "192.168.101.50", "vmid": 1010},
+                                                timeout=60)
+        self.assertTrue(result["ok"])
+        self.assertEqual(len(hops), 3, "one silent hop, then the two marker sightings")
+
     def test_bootstrap_raises_when_the_marker_never_lands(self):
         import subprocess
         import types
@@ -973,3 +1000,75 @@ class UnbootedGoldenTest(GcpBase):
         self.assertTrue(post[2]["sourceImage"].startswith("projects/ubuntu-os-cloud/"))
         self.assertEqual(self.fake.images[image]["labels"][image_ops.HASH_LABEL],
                          image_ops.hash_value(digest))
+
+
+class LinuxGoldenPasswordTest(GcpBase):
+    """The golden's box user needs a PASSWORD before the plant.
+
+    nakon authenticates by password, and cloud-init's `plain_text_passwd` only applies to a
+    user cloud-init CREATES — the base images already carry box_username, so its shadow entry
+    stayed `*` and the plant died with "Authentication failed" (live 2026-11-29, scrim-one-gcp
+    web01). The proxmox golden flow sets it with chpasswd; gcp's did not.
+    """
+
+    def test_the_golden_resets_the_box_password_before_the_plant(self):
+        import hashlib
+        import types
+        comp = Path(self.tmp.name)
+        (comp / "golden-config.json").write_text(json.dumps({"machines": []}))
+        digest = hashlib.sha256(b"web").hexdigest()
+        ctx = types.SimpleNamespace(
+            comp_name="c1", run_id="run-0e6474eb", comp_dir=comp,
+            teams={"team1": {"identifier": 101}}, engine_vmid=1000,
+            boxes=[{"name": "web01", "template": "base-ubuntu24.04-fix", "cpu": 1,
+                    "memory_mb": 2048}],
+            placement=None, unbooted=set(), box_username="medic", box_password="S3cretPW",
+            golden_config_path=comp / "golden-config.json", golden_hashes={"web01": digest},
+            golden_inputs={}, tf_ctx={"box_username": "medic"},
+            ssh_key="k", scoring_user="sysadmin", scoring_ip="35.0.0.1", nakon_jobs=4)
+        target = {"box": ctx.boxes[0], "ip": "192.168.101.242", "vmid": 1050,
+                  "vm_name": "web01"}
+        ssh_commands = []
+
+        class _Ok:
+            returncode = 0
+            stderr = ""
+            stdout = ""
+
+        def fake_ssh(_tf, _ip, cmd, **kw):
+            ssh_commands.append((cmd, kw.get("user")))
+            return _Ok()
+
+        with patch("common.ssh_ops.wait_for_boxes_ssh"), \
+                patch("common.ssh_ops.wait_for_cloud_init"), \
+                patch("guests.ubuntu_auth_ops.setup_ubuntu_auth"), \
+                patch("guests.apt_dns_ops.fix_dns_on_boxes"), \
+                patch("guests.apt_dns_ops.prep_apt_on_boxes"), \
+                patch("common.ssh_ops.ssh_via_gateway", side_effect=fake_ssh):
+            pipeline._build_one_golden(ctx, compute.session(), "tz-c1-0e6474eb", target,
+                                       "tz-c1-0e6474eb-golden-web01", {"web01": {}},
+                                       lambda *_: None)
+        self.assertIn(("echo 'medic:S3cretPW' | sudo chpasswd", "medic"), ssh_commands)
+        # the clean hop must name the comp's box user too, and tolerate a base without
+        # cloud-init (the default 'ubuntu' does not exist on debian13-lite)
+        clean = [c for c in ssh_commands if "cloud-init clean" in c[0]]
+        self.assertEqual(clean[0][1], "medic")
+        self.assertIn("command -v cloud-init", clean[0][0])
+
+
+class MachineImageMarkTest(GcpBase):
+    def test_a_replant_refreshes_the_mark_rather_than_409ing(self):
+        # GCE refuses a duplicate machine image name; the second win02 re-plant died there
+        # (live 2026-11-29) with the adopted instance's first tz-base mark still present.
+        self.fake.machine_images["tz-c1-0e6474eb-golden-win02-tz-base"] = {
+            "name": "tz-c1-0e6474eb-golden-win02-tz-base"}
+        image_ops.machine_image_mark(compute.session(),
+                                     "tz-c1-0e6474eb-golden-win02-tz-base",
+                                     "tz-c1-0e6474eb-golden-win02", {},
+                                     log=lambda *_: None)
+        verbs = [(m, p) for m, p, _d in self.fake.calls if "machineImages" in p]
+        self.assertEqual(verbs, [
+            ("GET", "global/machineImages/tz-c1-0e6474eb-golden-win02-tz-base"),
+            ("DELETE", "global/machineImages/tz-c1-0e6474eb-golden-win02-tz-base"),
+            ("POST", "global/machineImages"),
+        ])

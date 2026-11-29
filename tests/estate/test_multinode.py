@@ -410,6 +410,15 @@ COMMIT
 
 
 class EnumerateTargetsTest(unittest.TestCase):
+    def test_the_gcp_box_band_starts_one_host_past_the_engine(self):
+        # gcp's fabric owns .1 and the engine takes .2, so the first box cannot keep the
+        # proxmox plan's .2 — GCE refused it as IP_IN_USE_BY_ANOTHER_RESOURCE (scrim-one-gcp
+        # dc01, live 2026-11-29).
+        targets = enumerate_targets(TEAMS, BOXES, default_node="z1", platform="gcp")
+        self.assertEqual(targets[0]["ip"], f"192.168.{targets[0]['identifier']}.3")
+        proxmox = enumerate_targets(TEAMS, BOXES, default_node="n1")
+        self.assertEqual(proxmox[0]["ip"], f"192.168.{proxmox[0]['identifier']}.2")
+
     def test_legacy_stamp_and_multinode_split(self):
         targets = enumerate_targets(TEAMS, BOXES, default_node="engNode")
         self.assertTrue(all(t["node"] == "engNode" for t in targets))
