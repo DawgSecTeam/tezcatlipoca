@@ -52,19 +52,24 @@ def metadata(ssh_user=None, ssh_public_key="", cloud_config="", windows_startup_
 def create(creds, name, *, image="", machine, nics, labels, disk_gb=0,
            network_tags=(), meta=None, can_ip_forward=False, machine_image="", log=print):
     log(f"  instance  : creating {name} ({machine}, {len(nics)} NIC(s))")
-    # A machine image carries the whole disk; an image carries a fresh one.
-    boot_source = ({"sourceMachineImage": machine_image} if machine_image
-                   else {"sourceImage": image,
-                         **({"diskSizeGb": int(disk_gb)} if disk_gb else {})})
     body = {
         "name": name,
         "machineType": f"zones/{compute.zone()}/machineTypes/{machine}",
-        "disks": [{"boot": True, "autoDelete": True, "type": "PERSISTENT",
-                   "initializeParams": boot_source}],
         "networkInterfaces": nics,
         "labels": labels,
         "metadata": meta or {"items": []},
     }
+    if machine_image:
+        # A machine image is an INSTANCE-level source (discovery: Instance.sourceMachineImage),
+        # never a disk's initializeParams: there the API drops the unknown field and then
+        # refuses the boot disk ("Boot disk must have a source specified", live 2026-11-29).
+        # With it set, GCE creates the boot disk from the image — no `disks` entry.
+        body["sourceMachineImage"] = machine_image
+    else:
+        boot_source = {"sourceImage": image,
+                       **({"diskSizeGb": int(disk_gb)} if disk_gb else {})}
+        body["disks"] = [{"boot": True, "autoDelete": True, "type": "PERSISTENT",
+                          "initializeParams": boot_source}]
     # The project's default compute SA on EVERY instance: without it the guest
     # environment boots auth-dead (serial console: GCE metadata
     # "instance/service-accounts/default/token" not defined) and never runs

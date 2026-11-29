@@ -1216,8 +1216,11 @@ class RestorePointRollbackTest(RestorePointsTest):
         self.assertIsNotNone(created)
         post = [c for c in self.fake.calls if c[0] == "POST"
                 and c[1].endswith("zones/us-central1-a/instances")][-1][2]
-        self.assertTrue(post["disks"][0]["initializeParams"]["sourceMachineImage"]
+        # An instance-level source: inside disks[].initializeParams the API drops the field
+        # and then refuses the boot disk ("Boot disk must have a source specified").
+        self.assertTrue(post["sourceMachineImage"]
                         .endswith("global/machineImages/tz-c1-0e6474eb-team1-web01-tz-ready"))
+        self.assertNotIn("disks", post)
         self.assertEqual(post["machineType"].rsplit("/", 1)[-1], "e2-custom-1-2048")
         self.assertEqual(post["networkInterfaces"][0]["networkIP"], "192.168.101.5")
         self.assertEqual(post["networkInterfaces"][0]["subnetwork"],
