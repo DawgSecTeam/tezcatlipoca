@@ -34,13 +34,32 @@ def _select_engine_mgmt_ip(ctx):
         collisions.scan_vms_for(nodes), claimed, skip, ctx.comp_tags)
 
 
+def _gcp_engine_public_ip(ctx):
+    """The live engine instance's public IP (the run's gcp address), or "" when absent."""
+    from providers.gcp import compute, instance_ops, naming
+    run_id = getattr(ctx, "run_id", "") or (ctx.previous_state or {}).get("run_id") or ""
+    if not run_id:
+        return ""
+    name = naming.instance_name(naming.prefix(ctx.comp_name, run_id), "quotient-engine")
+    creds = compute.session()
+    if compute.instance(creds, name) is None:
+        return ""
+    return instance_ops.primary_nic_info(creds, name).get("public") or ""
+
+
 def _resolve_engine_mgmt_ip(ctx, override):
     from common.constants import DEFAULT_ENGINE_MGMT_GW
     from estate import config
     if ctx.platform == providers.GCP:
-        # No shared L2 to hold one: the engine's address is the PUBLIC IP phase 2 reserves
-        # and records in the document. Nothing to scan, nothing to pin.
-        return engine_mgmt_ip_from_env("")
+        # The engine's gcp address is the EPHEMERAL public IP phase 2 reserves and records;
+        # TEZ_ENGINE_MGMT_IP is the Proxmox flat-L2 knob and must never supply it. A
+        # from-phase-4 resume read the Proxmox value here, clobbered the recorded public IP
+        # with 10.0.0.252, and every box wait then proxied to an unreachable host
+        # (live 2026-11-28). The live engine instance is the authority on a resume.
+        recorded = (ctx.previous_state or {}).get("engine_mgmt_ip") or ""
+        if recorded and not recorded.startswith("10.0.0."):
+            return recorded
+        return _gcp_engine_public_ip(ctx) or recorded
     from multinode.placement_record import engine_record
     record = engine_record(ctx.placement) if ctx.placement else None
     # The state document is the record for a single-node range: placement has no engine

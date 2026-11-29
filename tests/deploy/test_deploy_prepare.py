@@ -519,6 +519,37 @@ class PrepareSequencer(unittest.TestCase):
 
 
 
+class GcpEngineMgmtIp(unittest.TestCase):
+# The gcp engine's address is the ephemeral public IP phase 2 records; the Proxmox
+# TEZ_ENGINE_MGMT_IP must never supply it (a resume clobbered it and every box wait
+# proxied to 10.0.0.252, live 2026-11-28).
+
+    def test_a_gcp_resume_uses_the_recorded_public_ip_not_the_proxmox_env(self):
+        from deploy_lib import prepare as dl_prepare
+        ctx = _ctx(platform="gcp", previous_state={"engine_mgmt_ip": "35.224.158.143"})
+        with patch.dict(os.environ, {"TEZ_ENGINE_MGMT_IP": "10.0.0.252"}):
+            self.assertEqual(dl_prepare._resolve_engine_mgmt_ip(ctx, None),
+                             "35.224.158.143")
+
+    def test_a_gcp_resume_repairs_a_proxmox_address_from_the_live_engine(self):
+        from deploy_lib import prepare as dl_prepare
+        ctx = _ctx(platform="gcp", comp_name="c", run_id="run-abc",
+                   previous_state={"engine_mgmt_ip": "10.0.0.252", "run_id": "run-abc"})
+        with patch("providers.gcp.compute.session", return_value={}), \
+                patch("providers.gcp.compute.instance", return_value={"name": "e"}), \
+                patch("providers.gcp.instance_ops.primary_nic_info",
+                      return_value={"public": "35.1.2.3"}):
+            self.assertEqual(dl_prepare._resolve_engine_mgmt_ip(ctx, None), "35.1.2.3")
+
+    def test_a_fresh_gcp_deploy_has_no_engine_address_yet(self):
+        from deploy_lib import prepare as dl_prepare
+        ctx = _ctx(platform="gcp", comp_name="c", run_id="run-new", previous_state={})
+        with patch.dict(os.environ, {"TEZ_ENGINE_MGMT_IP": "10.0.0.252"}), \
+                patch("providers.gcp.compute.session", return_value={}), \
+                patch("providers.gcp.compute.instance", return_value=None):
+            self.assertEqual(dl_prepare._resolve_engine_mgmt_ip(ctx, None), "")
+
+
 class GcpBaseIdentity(unittest.TestCase):
 # A gcp profile has no template vmids: the golden hash must key on the resolved image,
 # or every gcp deploy dials a Proxmox endpoint that does not exist in its profile.
