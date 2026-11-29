@@ -96,9 +96,17 @@ class Rules(unittest.TestCase):
         self.assertIn("RANGE-RED-DNAT -p tcp", s)
         self.assertIn("RANGE-RED-DNAT -p udp", s)
 
-    def test_the_c2_flow_is_exempted_from_the_team_snat(self):
+    def test_the_c2_flow_is_exempted_from_the_team_snat_on_proxmox(self):
         s = self._script()
         self.assertIn("-t nat -A RANGE-RED-SNAT -s 192.168.0.0/16 -d 10.200.0.10", s)
+
+    def test_gcp_does_not_exempt_the_callback_from_snat(self):
+        # The reply cannot return through the engine on gcp (the fabric delivers subnet
+        # traffic directly and a custom route may not override a subnet range), so the
+        # callback is SNAT'd to the engine's red address and red01's peer is 10.200.0.2.
+        s = self._script(platform="gcp")
+        self.assertNotIn("-A RANGE-RED-SNAT", s)
+        self.assertIn("RANGE-RED-DNAT", s)
 
     def test_our_chains_are_hooked_first_so_docker_cannot_shadow_the_dnat(self):
         # An appended DNAT sits after `--dst-type LOCAL -j DOCKER`: the engine's own

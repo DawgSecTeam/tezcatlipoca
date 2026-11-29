@@ -23,6 +23,7 @@ MGMT_ENGINE_IP = "10.224.0.10"
 
 ENGINE_TAG = "tz-engine"
 RED01_TAG = "tz-red01"
+RED_SEGMENT_CIDR = "10.200.0.0/24"
 
 MGMT_PORTS = ("22", "80")  # driver SSH + the scoreboard's listener
 
@@ -93,19 +94,18 @@ def ensure_network(document, *, comp_name, run_id, team_identifiers,
         # SOURCES onto every team's boxes (and the engine).
         for identifier in team_identifiers:
             _ensure_rule(creds, prefix, f"red-to-t{identifier}", net_link,
-                         source="10.200.0.0/24",
+                         source=RED_SEGMENT_CIDR,
                          target=naming.team_tag(identifier),
                          record=record)
-            # The C2 callback path runs box -> engine -> DNAT -> red01, and the engine's
-            # SNAT chain deliberately ACCEPTs that flow so red01 sees the BOX's source.
-            # Nothing else admits a team subnet toward red01, so the fabric default-deny
-            # dropped every implant callback at red01 and the seed's checked-in-channel
-            # proof failed 6/6 (live 2026-11-29, scrim-one-gcp).
-            _ensure_rule(creds, prefix, f"t{identifier}-to-red", net_link,
-                         source=f"192.168.{identifier}.0/24",
-                         target=RED01_TAG, record=record)
+        # The C2 callback path runs box -> engine (DNAT) -> red01, and on gcp the engine
+        # SNATs it to its own red address (the reply cannot return through the engine: the
+        # fabric delivers subnet traffic directly and no custom route may override a subnet
+        # range). So the engine's red address — not the box's — is red01's peer, and that
+        # is what red01's ingress must admit (live 2026-11-29: 6/6 boxes, no callback).
+        _ensure_rule(creds, prefix, "red-to-red01", net_link,
+                     source=RED_SEGMENT_CIDR, target=RED01_TAG, record=record)
         _ensure_rule(creds, prefix, "red-to-engine", net_link,
-                     source="10.200.0.0/24", target=ENGINE_TAG,
+                     source=RED_SEGMENT_CIDR, target=ENGINE_TAG,
                      record=record)
         # tlaloc is staged over red01's EPHEMERAL public IP (resize's in-guest grow,
         # sensor/director pushes): the same operator sources as the engine's mgmt
@@ -227,6 +227,11 @@ def ensure_engine_route(creds, prefix, engine_name, team_identifiers=(), record=
     own next hop), so a higher-priority TAGGED route (800, network tag tz-engine)
     sends the engine's own egress to the default internet gateway, where Cloud NAT
     picks it up.
+
+    red01's inbound C2 callbacks do NOT get their own route: a custom route may not
+    override a subnet range ("hides the address space of the network"), and the fabric
+    delivers subnet traffic directly, so the reply cannot be steered back through the
+    engine. The callback is SNAT'd to the engine instead (red01.go's firewall script).
     """
     wan = naming.route_wan_name(prefix)
     via = naming.route_name(prefix)

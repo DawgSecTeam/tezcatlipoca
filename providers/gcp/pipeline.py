@@ -976,21 +976,18 @@ def _red01_user_data(pub):
         # GCE NIC order: ens4 = mgmt, ens5 = red. `dhcp4: true` is load-bearing — this file
         # takes the interface over from the image's id0 wildcard, and the red-segment address
         # (10.200.0.10, pinned on the fabric NIC) arrives via DHCP; without it ens5 has no
-        # IPv4, the routes below cannot install, and red01's team-facing dials leave with the
-        # mgmt source address. `on-link` is load-bearing too: a /32 address leaves the
-        # gateway outside every connected route, and networkd refuses such a nexthop — the
-        # link then never reaches "configured" and every boot hung in
-        # systemd-networkd-wait-online (live 2026-11-29, scrim-one-gcp red01).
+        # IPv4 and red01's team-facing dials leave with the mgmt source address. The routes
+        # point at the SUBNET gateway, not the engine: a guest cannot use a peer as an
+        # on-link next hop (the fabric answers ARP only for the gateway), so the engine
+        # detour for red01's team traffic is a VPC route nextHopInstance, not this file.
         "          ens5:\n"
         "            optional: true\n"
         "            dhcp4: true\n"
         "            routes:\n"
         "              - to: 192.168.0.0/16\n"
         f"                via: {RED_SEGMENT_GW}\n"
-        "                on-link: true\n"
         "              - to: 172.31.0.0/16\n"
         f"                via: {RED_SEGMENT_GW}\n"
-        "                on-link: true\n"
         # netplan 1.1.2 does not map `optional:` to a networkd setting, so ens5 would stay
         # REQUIRED for wait-online; the image guards its own wildcard interface with this
         # exact drop-in, and the deploy's interfaces need the same.

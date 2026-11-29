@@ -481,10 +481,16 @@ def firewall_script(*, team_identifiers, callback_port=None, callback_host="",
                 lines.append(f"iptables -t nat -A {DNAT_CHAIN} -p {proto} -d {dst} "
                              f"--dport {spec['gateway']} -j DNAT "
                              f"--to-destination {red_ip}:{spec['server']}")
-                # Exempt the callback from the range's team SNAT, so blue sees red's address
-                # (and not the check-in sourced from its own gateway).
-                lines.append(f"iptables -t nat -A {SNAT_CHAIN} -s 192.168.0.0/16 -d {red_ip} "
-                             f"-p {proto} --dport {spec['server']} -j ACCEPT")
+                # Exempt the callback from the range's team SNAT (proxmox): red01's next-hop
+                # for the team nets is the engine, so the reply returns through its conntrack
+                # and blue sees red's address. On gcp the reply CANNOT return through the
+                # engine — the fabric delivers subnet traffic directly and a custom route may
+                # not override a subnet range — so the callback is SNAT'd to the engine's red
+                # address and red01's peer is 10.200.0.2 (live 2026-11-29: 6/6 boxes had no
+                # checked-in channel until this exemption was dropped there).
+                if platform != "gcp":
+                    lines.append(f"iptables -t nat -A {SNAT_CHAIN} -s 192.168.0.0/16 "
+                                 f"-d {red_ip} -p {proto} --dport {spec['server']} -j ACCEPT")
     return "\n".join(lines) + "\n"
 
 

@@ -347,18 +347,18 @@ class EnsureNetworkTest(GcpBase):
         self.assertEqual({c[1] for c in creations}, {c[1] for c in after},
                          "the second pass must not create anything new")
 
-    def test_each_team_subnet_may_reach_red01_for_its_c2_callbacks(self):
-        # The callback path is box -> engine -> DNAT(red01) and the engine's SNAT chain
-        # keeps the BOX's source, so the fabric must admit the team subnet at red01 or
-        # every implant check-in is dropped (live 2026-11-29: 6/6 boxes, no channel).
+    def test_the_engines_red_address_may_reach_red01_for_c2_callbacks(self):
+        # The callback path is box -> engine (DNAT) -> red01, and on gcp the engine SNATs
+        # it to its own red address; the reply cannot return through the engine because
+        # the fabric delivers subnet traffic directly. Without this allow, red01's
+        # default-deny dropped every check-in (live 2026-11-29: 6/6 boxes, no channel).
         document = _Document()
         network_ops.ensure_network(document, comp_name="c1", run_id="run-0e6474eb",
                                    team_identifiers=["101", "102"], red=True,
                                    record=lambda *_: None)
-        for ident in ("101", "102"):
-            rule = self.fake.firewalls[f"tz-c1-0e6474eb-fw-t{ident}-to-red"]
-            self.assertEqual(rule["sourceRanges"], [f"192.168.{ident}.0/24"])
-            self.assertEqual(rule["targetTags"], ["tz-red01"])
+        rule = self.fake.firewalls["tz-c1-0e6474eb-fw-red-to-red01"]
+        self.assertEqual(rule["sourceRanges"], ["10.200.0.0/24"])
+        self.assertEqual(rule["targetTags"], ["tz-red01"])
 
     def test_no_ingress_sources_refuses(self):
         previous = self.config.activate({"gcp.ingress_sources": ""})
@@ -793,10 +793,11 @@ class Red01UserDataTest(GcpBase):
         # the fabric's second NIC must not gate the guest's boot (a stop/start hung it)
         self.assertIn("optional: true", data)
         # the red-segment address arrives via DHCP (this file takes the NIC over from the
-        # image's wildcard), and a /32 address leaves the gateway off-link — without either
-        # the route cannot install and the link never comes online.
+        # image's wildcard); the routes point at the SUBNET gateway — the engine detour for
+        # red01's team traffic is a VPC nextHopInstance route, because a guest cannot use a
+        # peer as an on-link next hop
         self.assertIn("dhcp4: true", data)
-        self.assertEqual(data.count("on-link: true"), 2)
+        self.assertNotIn("on-link: true", data)
         # netplan 1.1.2 ignores `optional:`; the drop-in is what keeps wait-online off ens5
         self.assertIn("10-netplan-ens5.network.d/override.conf", data)
         self.assertIn("RequiredForOnline=no", data)
