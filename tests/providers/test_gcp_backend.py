@@ -777,6 +777,8 @@ class Red01UserDataTest(GcpBase):
         self.assertIn("netplan, apply", data)
         # a real sudoers rule — `ALL:(ALL)` is a parse error cloud-init copies verbatim
         self.assertIn("sudo: ALL=(ALL) NOPASSWD:ALL", data)
+        # the fabric's second NIC must not gate the guest's boot (a stop/start hung it)
+        self.assertIn("optional: true", data)
         # the stock image bakes none of tlaloc's deps (the seed died on paramiko)
         self.assertIn("python3-paramiko", data)
         self.assertIn("python3-requests", data)

@@ -885,8 +885,11 @@ def _red01_user_data(pub):
         "      network:\n"
         "        version: 2\n"
         "        ethernets:\n"
-        # GCE NIC order: ens4 = mgmt, ens5 = red
+        # GCE NIC order: ens4 = mgmt, ens5 = red. optional: the guest must not gate its boot
+        # on the fabric's second NIC (a stop/start then never reached multi-user — live
+        # 2026-11-29, scrim-one-gcp red01).
         "          ens5:\n"
+        "            optional: true\n"
         "            routes:\n"
         "              - to: 192.168.0.0/16\n"
         f"                via: {RED_SEGMENT_GW}\n"

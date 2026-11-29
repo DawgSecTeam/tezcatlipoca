@@ -109,19 +109,28 @@ def netplan_yaml(team_identifiers, transit_identifiers=(), red_segment=None, mac
     def mac(index):
         return macs[index] if index < len(macs) else ""
 
+    # A gcp guest must not gate its own boot on the deploy's extra NICs: systemd-networkd
+    # waits for every non-optional interface, and a stop/start (a prepared restore point)
+    # never completed that wait — the engine sat in multi-user limbo with no ssh
+    # (live 2026-11-29, scrim-one-gcp). optional:true still applies the config.
+    optional = ["      optional: true"] if platform == "gcp" else []
+
+    def _iface_opt(index):
+        return _iface(_iface_name(index, platform), mac(index), platform) + optional
+
     index = 0
     for identifier in team_identifiers:
-        lines += _iface(_iface_name(index, platform), mac(index), platform)
+        lines += _iface_opt(index)
         lines.append(f'      addresses: ["{engine_team_gateway(identifier, platform)}'
                      f'{"/24" if platform == "proxmox" else "/32"}"]')
         lines += _team_route(identifier, platform)
         index += 1
     for identifier in transit_identifiers:
-        lines += _iface(_iface_name(index, platform), mac(index), platform)
+        lines += _iface_opt(index)
         lines.append(f'      addresses: ["172.31.{identifier}.1/30"]')
         index += 1
     if red_segment:
-        lines += _iface(_iface_name(index, platform), mac(index), platform)
+        lines += _iface_opt(index)
         lines.append(f'      addresses: ["{red_segment["gw"]}'
                      f'{"/24" if platform == "proxmox" else "/32"}"]')
         if platform != "proxmox":
