@@ -208,14 +208,19 @@ def wait_for_boxes_ssh(ctx, targets, timeout=300):
         # box that is up and plantable (live 2026-11-12, sliver-practice-4box: both Windows
         # boxes "not reachable" while their agent, RDP/FTP pins and red channels were fine).
         node = t.get("node") or default_node
-        windows = (is_windows_template(t["box"]["template"])
-                   and (ctx or {}).get("platform") != "gcp")
+        win_box = is_windows_template(t["box"]["template"])
+        windows = win_box and (ctx or {}).get("platform") != "gcp"
+        # A gcp Windows box IS probed over ssh (its startup script installs the deploy key),
+        # but `true` is a POSIX command: cmd.exe answers "'true' is not recognized" with rc 1,
+        # so every healthy Windows box read as unreachable and phase 4 aborted (live
+        # 2026-11-28, scrim-one-gcp win02 golden: the same box answered `cmd /c echo ok`).
+        probe = "cmd /c echo ok" if win_box else "true"
         while time.time() < deadline:
             try:
                 if windows:
                     ok = wait_for_guest_agent(node, t["vmid"], timeout=20)
                 else:
-                    ok = ssh_via_gateway(ctx, ip, "true", timeout=20, user=ctx.get("box_username", "ubuntu")).returncode == 0
+                    ok = ssh_via_gateway(ctx, ip, probe, timeout=20, user=ctx.get("box_username", "ubuntu")).returncode == 0
                 if ok:
                     with PRINT_LOCK:
                         print(f"    {ip} reachable")
