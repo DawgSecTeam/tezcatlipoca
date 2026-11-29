@@ -455,7 +455,19 @@ if (-not $featureOk) {{ throw 'Install-WindowsFeature failed after 3 attempts' }
 $ErrorActionPreference = 'Stop'
 $marker = 'C:\\ProgramData\\tezcatlipoca\\bootstrap.done'
 try {{
-  $sshKeys = Invoke-RestMethod -Headers @{{ MetadataFlavor = 'Google' }} -Uri 'http://metadata.google.internal/computeMetadata/v1/instance/attributes/ssh-keys'
+  # The header is literally `Metadata-Flavor`; a hashtable key goes out verbatim, and the
+  # metadata server answers 403 without the hyphen. The old spelling silently produced a
+  # box with sshd and a marker but NO deploy key, so every key auth was refused (live gcp
+  # golden, 2026-11-28).
+  $sshKeys = $null
+  for ($i = 0; $i -lt 3 -and -not $sshKeys; $i++) {{
+    try {{
+      $sshKeys = Invoke-RestMethod -Headers @{{ 'Metadata-Flavor' = 'Google' }} -Uri 'http://metadata.google.internal/computeMetadata/v1/instance/attributes/ssh-keys'
+    }} catch {{
+      Start-Sleep -Seconds 5
+    }}
+  }}
+  if (-not $sshKeys) {{ throw 'ssh-keys metadata unavailable — the box would have no deploy key' }}
   $sshDir = 'C:\\\\ProgramData\\\\ssh'
   New-Item -ItemType Directory -Force -Path $sshDir | Out-Null
   $authorized = Join-Path $sshDir 'administrators_authorized_keys'
@@ -473,10 +485,13 @@ try {{
     $key = ($line -split ':', 2)[1].Trim()
     If (($have | Where-Object {{ $_  -eq $key }}).Count -eq 0) {{ Add-Content -Path $authorized -Value $key }}
   }}
-  icacls $authorized /inheritance:r /grant 'SYSTEM:F' /grant 'BUILTIN\\\\Administrators:F' | Out-Null
+  icacls $authorized /inheritance:r /grant 'SYSTEM:F' /grant 'BUILTIN\\Administrators:F' | Out-Null
   Get-Service sshd -ErrorAction SilentlyContinue | Restart-Service -Force
 }} catch {{
+  # A key sync failure leaves a box nobody can log into; the marker must NOT be written,
+  # or every later boot's guard suppresses the retry.
   Write-Output "ssh-key sync failed: $($_.Exception.Message)"
+  throw
 }}
 if (Test-Path $marker) {{ exit 0 }}
 net user {WINDOWS_ADMIN_USER} "{admin_password}" /y /active:yes

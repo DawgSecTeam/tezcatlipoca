@@ -832,6 +832,16 @@ class WindowsBootChannelTest(unittest.TestCase):
         # the feature block retries the transient sharing violation and reads RestartNeeded
         self.assertIn("0x80070020", script)
         self.assertIn("RestartNeeded", script)
+        # The metadata header is `Metadata-Flavor` (hyphen). The old `MetadataFlavor`
+        # spelling got 403, so no user/key was created while sshd still came up and the
+        # marker was written — a box that answered the banner and refused every key.
+        self.assertIn("'Metadata-Flavor' = 'Google'", script)
+        self.assertNotIn("MetadataFlavor", script)
+        self.assertIn("ssh-keys metadata unavailable", script)
+        # A failed key sync must abort before the marker, or the next boot's guard
+        # suppresses the retry.
+        self.assertIn("ssh-key sync failed", script)
+        self.assertIn("BUILTIN\\Administrators", script)
 
     def test_startup_script_without_features_never_installs_or_reboots(self):
         script = pipeline.windows_startup_script((), "pw")
