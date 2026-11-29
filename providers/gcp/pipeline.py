@@ -638,6 +638,13 @@ def restore_point_create(ctx, target, name, description=""):
     return True
 
 
+def public_ip(ctx, target):
+    """The live instance's external address. A stop/start re-assigns it on this project, so
+    every caller that stopped a machine must re-read this instead of trusting its copy."""
+    creds = _creds()
+    return instance_ops.primary_nic_info(creds, _instance_name(_prefix(ctx), target))["public"]
+
+
 def restore_points_list(ctx, target):
     creds = _creds()
     prefix = _prefix(ctx)
@@ -966,16 +973,32 @@ def _red01_user_data(pub):
         "      network:\n"
         "        version: 2\n"
         "        ethernets:\n"
-        # GCE NIC order: ens4 = mgmt, ens5 = red. optional: the guest must not gate its boot
-        # on the fabric's second NIC (a stop/start then never reached multi-user — live
-        # 2026-11-29, scrim-one-gcp red01).
+        # GCE NIC order: ens4 = mgmt, ens5 = red. `dhcp4: true` is load-bearing — this file
+        # takes the interface over from the image's id0 wildcard, and the red-segment address
+        # (10.200.0.10, pinned on the fabric NIC) arrives via DHCP; without it ens5 has no
+        # IPv4, the routes below cannot install, and red01's team-facing dials leave with the
+        # mgmt source address. `on-link` is load-bearing too: a /32 address leaves the
+        # gateway outside every connected route, and networkd refuses such a nexthop — the
+        # link then never reaches "configured" and every boot hung in
+        # systemd-networkd-wait-online (live 2026-11-29, scrim-one-gcp red01).
         "          ens5:\n"
         "            optional: true\n"
+        "            dhcp4: true\n"
         "            routes:\n"
         "              - to: 192.168.0.0/16\n"
         f"                via: {RED_SEGMENT_GW}\n"
+        "                on-link: true\n"
         "              - to: 172.31.0.0/16\n"
         f"                via: {RED_SEGMENT_GW}\n"
+        "                on-link: true\n"
+        # netplan 1.1.2 does not map `optional:` to a networkd setting, so ens5 would stay
+        # REQUIRED for wait-online; the image guards its own wildcard interface with this
+        # exact drop-in, and the deploy's interfaces need the same.
+        "  - path: /etc/systemd/network/10-netplan-ens5.network.d/override.conf\n"
+        "    permissions: '0644'\n"
+        "    content: |\n"
+        "      [Link]\n"
+        "      RequiredForOnline=no\n"
         # tlaloc is staged, never pip-installed — proxmox's red01 template bakes its
         # deps; a stock GCE image bakes nothing, and the seed died importing paramiko
         # (live gcp-acc20: 'ssh admin@192.168.101.10: No module named paramiko').

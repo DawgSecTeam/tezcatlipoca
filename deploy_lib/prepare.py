@@ -47,6 +47,40 @@ def _gcp_engine_public_ip(ctx):
     return instance_ops.primary_nic_info(creds, name).get("public") or ""
 
 
+def _reconcile_gcp_addresses(ctx):
+    """Record the live engine and red01 public addresses into the run document on a resume.
+
+    This project re-assigns an instance's EPHEMERAL external address on stop/start, and every
+    prepared machine image stops its machine: after a snapshot, the document's addresses are
+    stale and everything downstream (HTTP waits, the red rules, the arm) dials them
+    (live 2026-11-29: the engine's tz-ready moved it and phase 8 timed out).
+    """
+    from providers.gcp import compute, instance_ops, naming
+    run_id = getattr(ctx, "run_id", "") or (ctx.previous_state or {}).get("run_id") or ""
+    if not run_id:
+        return
+    creds = compute.session()
+    prefix = naming.prefix(ctx.comp_name, run_id)
+
+    def live_ip(vm_name):
+        name = naming.instance_name(prefix, vm_name)
+        if compute.instance(creds, name) is None:
+            return ""
+        return instance_ops.primary_nic_info(creds, name).get("public") or ""
+
+    if ctx.engine_mgmt_ip and ctx.state.get("engine_mgmt_ip") != ctx.engine_mgmt_ip:
+        ctx.state["engine_mgmt_ip"] = ctx.engine_mgmt_ip
+        print(f"  engine      : address reconciled with the live instance "
+              f"({ctx.engine_mgmt_ip})")
+    red = ctx.state.get("red") or {}
+    ip = live_ip("tlaloc-red01") if red.get("vmid") else ""
+    if ip and (red.get("ip") != ip or red.get("red_ip") != ip):
+        red.update(ip=ip, red_ip=ip)
+        if isinstance(red.get("c2"), dict):
+            red["c2"]["box"] = ip
+        print(f"  red01       : address reconciled with the live instance ({ip})")
+
+
 def _resolve_engine_mgmt_ip(ctx, override):
     from common.constants import DEFAULT_ENGINE_MGMT_GW
     from estate import config
@@ -55,10 +89,12 @@ def _resolve_engine_mgmt_ip(ctx, override):
         # TEZ_ENGINE_MGMT_IP is the Proxmox flat-L2 knob and must never supply it. A
         # from-phase-4 resume read the Proxmox value here, clobbered the recorded public IP
         # with 10.0.0.252, and every box wait then proxied to an unreachable host
-        # (live 2026-11-28). The live engine instance is the authority on a resume.
+        # (live 2026-11-28). The live engine instance is the authority on a resume: a
+        # stop/start re-assigns the EPHEMERAL external address on this project (every prepared
+        # machine image stops its machine), so the recorded value goes stale the moment a
+        # snapshot is taken (live 2026-11-29: the engine's tz-ready moved it and phase 8 timed
+        # out dialling the recorded IP).
         recorded = (ctx.previous_state or {}).get("engine_mgmt_ip") or ""
-        if recorded and not recorded.startswith("10.0.0."):
-            return recorded
         return _gcp_engine_public_ip(ctx) or recorded
     from multinode.placement_record import engine_record
     record = engine_record(ctx.placement) if ctx.placement else None
@@ -131,6 +167,8 @@ def prepare(comp_dir, num_teams=None, assume_yes=False, from_phase=1, scoring_vm
     apply_engine_placement(ctx, comp_dir, team_node, engine_node, nodes_path)
 
     ctx.engine_mgmt_ip = _resolve_engine_mgmt_ip(ctx, engine_mgmt_ip)
+    if ctx.platform == providers.GCP and ctx.resuming:
+        _reconcile_gcp_addresses(ctx)
     if ctx.placement:
         _record_placement_identities(ctx)
     # The banner above printed the pre-placement, pre-flag target; restate it now that it

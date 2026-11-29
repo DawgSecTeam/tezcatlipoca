@@ -32,6 +32,15 @@ class Netplan(unittest.TestCase):
         self.assertIn("ens21:", yaml)
         self.assertIn('addresses: ["10.200.0.1/24"]', yaml)
 
+    def test_gcp_routes_are_on_link(self):
+        # A /32 address leaves the gateway outside every connected route; networkd refuses
+        # such a nexthop, the route never installs, and the boot waits forever.
+        yaml = engine_setup.netplan_yaml(["120"], ("120",),
+                                         {"subnet": "10.200.0.0/24", "gw": "10.200.0.2"},
+                                         platform="gcp")
+        self.assertEqual(yaml.count("on-link: true"), 2)
+        self.assertIn('addresses: ["192.168.120.2/32"]', yaml)
+
 
 
 class Base(unittest.TestCase):
@@ -69,6 +78,22 @@ class Network(Base):
         self.assertIn("netplan apply", joined)
         self.assertIn("net.ipv4.ip_forward=1", joined)
         self.assertIn("sudo sysctl -p", joined)
+
+    def test_gcp_extra_interfaces_never_gate_wait_online(self):
+        # netplan 1.1.2 does not emit a networkd setting for `optional:`, so the deploy's
+        # extra NICs stay required and a stop/start waits on them forever; the image's own
+        # guard is a [Link] RequiredForOnline=no drop-in, and the deploy writes the same.
+        engine_setup.configure_engine_network(
+            CTX, ["120"], red_segment={"subnet": "10.200.0.0/24", "gw": "10.200.0.2"},
+            platform="gcp")
+        joined = "\n".join(self.commands)
+        self.assertIn("10-netplan-ens5.network.d/override.conf", joined)
+        self.assertIn("10-netplan-ens6.network.d/override.conf", joined)
+        self.assertIn("RequiredForOnline=no", joined)
+        # the proxmox flow owns every NIC (ens19+) and needs no drop-in
+        self.commands.clear()
+        engine_setup.configure_engine_network(CTX, ["120"])
+        self.assertNotIn("RequiredForOnline", "\n".join(self.commands))
 
 
     def test_satellite_routes_are_applied_and_persisted(self):

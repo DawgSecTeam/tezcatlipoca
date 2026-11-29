@@ -779,6 +779,14 @@ class Red01UserDataTest(GcpBase):
         self.assertIn("sudo: ALL=(ALL) NOPASSWD:ALL", data)
         # the fabric's second NIC must not gate the guest's boot (a stop/start hung it)
         self.assertIn("optional: true", data)
+        # the red-segment address arrives via DHCP (this file takes the NIC over from the
+        # image's wildcard), and a /32 address leaves the gateway off-link — without either
+        # the route cannot install and the link never comes online.
+        self.assertIn("dhcp4: true", data)
+        self.assertEqual(data.count("on-link: true"), 2)
+        # netplan 1.1.2 ignores `optional:`; the drop-in is what keeps wait-online off ens5
+        self.assertIn("10-netplan-ens5.network.d/override.conf", data)
+        self.assertIn("RequiredForOnline=no", data)
         # the stock image bakes none of tlaloc's deps (the seed died on paramiko)
         self.assertIn("python3-paramiko", data)
         self.assertIn("python3-requests", data)

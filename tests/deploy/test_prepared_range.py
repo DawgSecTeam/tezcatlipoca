@@ -325,3 +325,42 @@ class GcpPreparedReset(unittest.TestCase):
                 ro.mode_prepared([BOX], rctx)
         self.assertIn("quotient-engine", str(cm.exception))
         self.assertIn("tlaloc-red01", str(cm.exception))
+
+
+class SnapshotAddressRefresh(unittest.TestCase):
+    """A gcp prepared point stops the machine; this project re-assigns its ephemeral address,
+    and the rest of the deploy dials what it recorded (live 2026-11-29: phase 8 timed out)."""
+
+    def _snap(self, phase, ctx, ip, target_check=None):
+        from deploy_lib.phases import _snapshots
+        impl = SimpleNamespace(restore_point_create=lambda *a, **k: True,
+                               public_ip=lambda _ctx, _t: ip)
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(_snapshots.providers, "of_ctx", return_value=impl), \
+                mock.patch.object(_snapshots.providers, "platform_of_ctx", return_value="gcp"), \
+                mock.patch.object(_snapshots, "timed",
+                                  side_effect=lambda *a, **k: contextlib.nullcontext()):
+            ctx.comp_dir = Path(tmp)
+            phase(ctx)
+        return ctx
+
+    def test_the_engines_snapshot_re_records_the_address_it_moved(self):
+        from deploy_lib.phases import _snapshots
+        ctx = SimpleNamespace(engine_vmid=1000, node="us-central1-a",
+                              scoring_ip="136.1.1.1", engine_mgmt_ip="136.1.1.1",
+                              state={"engine_mgmt_ip": "136.1.1.1"},
+                              tf_ctx={"scoring_engine_ip": "136.1.1.1"},
+                              save_state=lambda: None)
+        self._snap(_snapshots.snap_engine, ctx, "34.9.9.9")
+        self.assertEqual(ctx.scoring_ip, "34.9.9.9")
+        self.assertEqual(ctx.state["engine_mgmt_ip"], "34.9.9.9")
+        self.assertEqual(ctx.tf_ctx["scoring_engine_ip"], "34.9.9.9")
+
+    def test_red01s_snapshot_re_records_its_own_address(self):
+        from deploy_lib.phases import _snapshots
+        red = {"vmid": 1660, "node": "us-central1-a", "ip": "35.1.1.1",
+               "red_ip": "35.1.1.1", "c2": {"box": "35.1.1.1"}}
+        ctx = SimpleNamespace(state={"red": red}, save_state=lambda: None)
+        self._snap(lambda c: _snapshots.snap_red(c, red), ctx, "34.8.8.8")
+        self.assertEqual(red["red_ip"], "34.8.8.8")
+        self.assertEqual(red["c2"]["box"], "34.8.8.8")

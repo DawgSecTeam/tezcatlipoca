@@ -79,11 +79,18 @@ def _iface_name(index, platform="proxmox"):
 def _team_route(identifier, platform="proxmox"):
     """GCE subnets have no L2: peers' ARP goes unanswered and a connected /24 never
     delivers. The GCP stanza leases its .2 as a /32 and routes the team subnet via the
-    gateway, so engine->box rides the fabric like every other GCE flow."""
+    gateway, so engine->box rides the fabric like every other GCE flow.
+
+    `on-link: true` is load-bearing: with a /32 address the gateway is not in any connected
+    route, and networkd refuses a gateway it cannot reach — the route never installs, the
+    link never reaches "configured", and every boot hung in systemd-networkd-wait-online
+    (live 2026-11-29, scrim-one-gcp engine and red01).
+    """
     return [] if platform == "proxmox" else [
         f"      routes:",
         f"        - to: 192.168.{identifier}.0/24",
         f"          via: 192.168.{identifier}.1",
+        f"          on-link: true",
     ]
 
 
@@ -112,10 +119,10 @@ def netplan_yaml(team_identifiers, transit_identifiers=(), red_segment=None, mac
     def mac(index):
         return macs[index] if index < len(macs) else ""
 
-    # A gcp guest must not gate its own boot on the deploy's extra NICs: systemd-networkd
-    # waits for every non-optional interface, and a stop/start (a prepared restore point)
-    # never completed that wait — the engine sat in multi-user limbo with no ssh
-    # (live 2026-11-29, scrim-one-gcp). optional:true still applies the config.
+    # The image's netplan (1.1.2) ignores this key when generating networkd configs, so the
+    # real guard against the extra NICs gating the boot is the RequiredForOnline drop-in
+    # configure_engine_network writes; it stays because it is the documented intent and newer
+    # netplan versions honour it.
     optional = ["      optional: true"] if platform == "gcp" else []
 
     def _iface_opt(index):
@@ -140,6 +147,7 @@ def netplan_yaml(team_identifiers, transit_identifiers=(), red_segment=None, mac
             lines.append(f'      routes:')
             lines.append(f'        - to: {red_segment["subnet"]}')
             lines.append(f'          via: 10.200.0.1')
+            lines.append(f'          on-link: true')
     return "\n".join(lines)
 
 
@@ -154,6 +162,19 @@ def configure_engine_network(ctx, team_identifiers, transit_identifiers=(), sate
         # netplan refuses a world-readable file.
         _run(ctx, "sudo chmod 600 /etc/netplan/60-team-ifaces.yaml")
         _run(ctx, "sudo netplan apply")
+        if platform != "proxmox":
+            # netplan 1.1.2 (the Ubuntu GCE image) does not map `optional: true` to a networkd
+            # setting, so every interface this file configures stays REQUIRED for
+            # systemd-networkd-wait-online. The image guards its own wildcard interface with a
+            # [Link] RequiredForOnline=no drop-in; the deploy's extra NICs need the same, or a
+            # stop/start (every prepared restore point) waits on them forever.
+            count = (len(team_identifiers) + len(transit_identifiers)
+                     + (1 if red_segment else 0))
+            for index in range(count):
+                iface = _iface_name(index, platform)
+                unit = f"/etc/systemd/network/10-netplan-{iface}.network.d/override.conf"
+                _run(ctx, f"sudo mkdir -p $(dirname {unit}) && "
+                          f"printf '[Link]\\nRequiredForOnline=no\\n' | sudo tee {unit} >/dev/null")
     _run(ctx, "printf 'net.ipv4.ip_forward=1\\nnet.ipv4.conf.all.rp_filter=2\\n"
               "net.ipv4.conf.default.rp_filter=2\\n' | sudo tee /etc/sysctl.d/99-range-forward.conf")
     _run(ctx, "sudo sysctl -p /etc/sysctl.d/99-range-forward.conf")
