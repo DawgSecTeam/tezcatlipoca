@@ -682,7 +682,7 @@ class CallbackOctetTests(unittest.TestCase):
                  mock.patch.object(sliver_ops, "c2_plan",
                                    return_value={"box": "1.2.3.4", "ports": {},
                                                  "domain": "c2.demo."}), \
-                 mock.patch.object(to, "install_red_rules"), \
+                 mock.patch.object(to, "install_red_rules") as rules, \
                  mock.patch.object(to, "payloads_ready", return_value=True) as ready, \
                  mock.patch.object(to, "bring_up_listeners"), \
                  mock.patch.object(to, "seed_via_red01", return_value={"ok": True}), \
@@ -694,6 +694,9 @@ class CallbackOctetTests(unittest.TestCase):
                                           "teams": {"team1": {"identifier": "101"}}},
                                    ssh_key="/k")
         self.assertEqual(ready.call_args.kwargs.get("gateway_octet"), "2")
+        # The rules must be installed with the same platform the deploy used: a proxmox-shaped
+        # rule set DNATs from 192.168.<id>.1 and every gcp callback is lost.
+        self.assertEqual(rules.call_args.kwargs.get("platform"), "gcp")
 
 
 if __name__ == "__main__":

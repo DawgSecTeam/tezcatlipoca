@@ -888,11 +888,15 @@ def deploy_implants(comp_dir, state, *, ssh_key, runner=None):
     # before any callback is expected (round 2 of a kept range failed exactly here).
     ids = [int(t["identifier"]) for t in (state.get("teams") or {}).values()
            if str(t.get("identifier", "")).isdigit()]
+    # The engine's team-side gateway is .1 on proxmox and .2 on gcp (the VPC owns .1), so the
+    # arm installs the same rules the deploy did — a proxmox-shaped rewrite drops every DNAT.
+    platform = state.get("platform") or "proxmox"
     if use_sliver:
         plan = sliver_ops.c2_plan(comp_dir, red_ip=red_ip,
                                   comp_id=competition_name(comp_dir))
         install_red_rules(comp_dir, state.get("engine_mgmt_ip", ""), ssh_key,
-                          team_identifiers=ids, callback_ports=plan["ports"], runner=runner)
+                          team_identifiers=ids, callback_ports=plan["ports"],
+                          platform=platform, runner=runner)
         # The arm plants what the rollback rolled back with the disk, so it must also check
         # the daemon that answers it: a rebooted red01 restores its listeners on whichever
         # of its Sliver servers gets there first, and a matrix is not a callback path.
@@ -907,7 +911,8 @@ def deploy_implants(comp_dir, state, *, ssh_key, runner=None):
                                 comp_id=competition_name(comp_dir))
         install_red_rules(comp_dir, state.get("engine_mgmt_ip", ""), ssh_key,
                           team_identifiers=ids, callback_port=plan["callback_port"],
-                          callback_host=plan["callback_host"], runner=runner)
+                          callback_host=plan["callback_host"], platform=platform,
+                          runner=runner)
     manifest = _seed_and_prove(comp_dir, ssh_key, red_ip, block,
                                (use_mythic or use_sliver), runner)
     # The seed rotates the box credentials it escalates through (chpasswd rewrites
