@@ -669,7 +669,10 @@ def destroy_estate(document, *, full=True, nodes=None, log=print):
         for row in document.resources(kind):
             name = row["name"]
             if kind in ("golden", "engine_template") and not full:
-                kept.append(dict(row))
+                # The teardown report reads `reason` off every kept entry (the proxmox path
+                # always supplies one); a bare row row failed the whole estate step with
+                # KeyError: 'reason' (live 2026-11-29, scrim-one-gcp --teams-only).
+                kept.append({**row, "reason": "--teams-only: templates stay"})
                 log(f"  kept {kind} {name} (--teams-only: templates stay)")
                 continue
             if kind in ("golden", "engine_template"):
@@ -735,11 +738,38 @@ def sweep_tagged_leftovers(nodes, ownership, keep_templates=False):
         return []
     print(f"  Leftover sweep: {len(ours)} instance(s) carrying this run's labels")
     for info in ours:
-        if keep_templates and (info.get("labels") or {}).get(naming.LABEL_ROLE):
+        # Only a TEMPLATE role survives --teams-only. The old test asked merely "does it
+        # carry a role", which every team box does, so a --teams-only teardown swept
+        # nothing and still reported the estate clean with six boxes standing (live
+        # 2026-11-29, scrim-one-gcp).
+        if keep_templates and (info.get("labels") or {}).get(
+                naming.LABEL_ROLE) in (GOLDEN_TAG, "engine-template"):
             continue
         instance_ops.delete(creds, info["name"])
         print(f"    swept {info['name']}")
     return []
+
+
+def standing_owned(comp_name, run_id, full=True):
+    """Post-teardown proof for a gcp run: what still carries its ownership labels.
+
+    The PVE inventory cannot answer this — it lists PVE guests — so a gcp teardown that
+    only asked it declared a range clean with every instance still running.
+    """
+    creds = compute.session()
+    problems = []
+
+    def _kept(info):
+        return not full and (info.get("labels") or {}).get(
+            naming.LABEL_ROLE) in (GOLDEN_TAG, "engine-template")
+
+    for info in compute.instances(creds):
+        if naming.owned(info, comp_name, run_id) and not _kept(info):
+            problems.append(f"instance {info['name']} still carries this run's labels")
+    for info in list(compute.images(creds)) + list(compute.machine_images(creds)):
+        if naming.owned(info, comp_name, run_id) and not _kept(info):
+            problems.append(f"image {info['name']} still carries this run's labels")
+    return problems
 
 
 def pre_stop_boxes(teams, boxes, default_node, team_nodes=None, ownership=None):

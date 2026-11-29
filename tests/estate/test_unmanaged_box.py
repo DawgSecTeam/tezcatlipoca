@@ -47,6 +47,20 @@ class UnmanagedBox(unittest.TestCase):
         self.assertEqual(by["dc01"]["vmid"], golden_vmid_for(1080, 1))
         self.assertEqual(by["app01"]["box_idx"], 3)
 
+    def test_nakon_config_carries_the_platform_box_band(self):
+        # The plant dials the addresses in this file: a bare plan sent mail01's configs to
+        # web01 (and dc01's to the ENGINE's .2) on gcp — live 2026-11-29, scrim-one-gcp phase 6.
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            (d / "box_services.json").write_text(json.dumps({"dc01": [], "web01": [], "app01": []}))
+            (d / "box_vulns.json").write_text(json.dumps({"dc01": [], "web01": [], "app01": []}))
+            path = nakon_config_ops.generate_nakon_config(TEAMS, BOXES, 1, d, "pw",
+                                                          box_username="medic", platform="gcp")
+            cfg = json.loads(Path(path).read_text())
+            by = {m["name"]: m["ip"] for m in cfg["machines"]}
+        self.assertEqual(by["dc01-team120"], "192.168.120.3")
+        self.assertEqual(by["web01-team120"], "192.168.120.5")  # last_octet 4, shifted
+
     def test_nakon_config_omits_unmanaged_machine(self):
         with tempfile.TemporaryDirectory() as d:
             d = Path(d)

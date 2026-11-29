@@ -84,14 +84,17 @@ def load_targets(comp_dir, teams, boxes):
     return result
 
 
-def enumerate_targets(teams, boxes, placement=None, default_node=None, platform=""):
-    team_node = placement.get("team_nodes") if placement else None
-    team_slot = placement.get("team_slots") if placement else None
+def box_ip(identifier, box, platform=""):
     # gcp's fabric owns every subnet's .1 and the engine sits at .2, so the box band starts a
     # host later than the proxmox plan's (engine .1, first box .2). Without the shift the first
     # box asked for the engine's own address and GCE refused with IP_IN_USE_BY_ANOTHER_RESOURCE
     # (live 2026-11-29, scrim-one-gcp dc01).
-    octet_shift = 1 if platform == "gcp" else 0
+    return f"192.168.{identifier}.{box['last_octet'] + (1 if platform == 'gcp' else 0)}"
+
+
+def enumerate_targets(teams, boxes, placement=None, default_node=None, platform=""):
+    team_node = placement.get("team_nodes") if placement else None
+    team_slot = placement.get("team_slots") if placement else None
 
     def _pve_node(name):
         # Placement keys are nodes.json NAMES; the API path needs the PVE hostname inside that record.
@@ -105,7 +108,7 @@ def enumerate_targets(teams, boxes, placement=None, default_node=None, platform=
             "box": box,
             "box_name": box["name"],
             "box_idx": box_idx,
-            "ip": f"192.168.{team['identifier']}.{box['last_octet'] + octet_shift}",
+            "ip": box_ip(team["identifier"], box, platform),
             "vmid": vm_id_for(team["identifier"], box_idx),
             "vm_name": (f"{team_key}-{box['name']}" if team_key == "team1"
                         else f"{team['identifier']}-{box['name']}"),

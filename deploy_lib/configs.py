@@ -17,7 +17,7 @@ def generate_stage_configs_and_hashes(ctx, comp_dir):
     # rebuild gate and the estate apply consume them — and the frozen gate fires here so a
     # freeze refuses before any Proxmox mutation.
     ctx.nakon_config_path = generate_nakon_config(ctx.teams, ctx.boxes, ctx.difficulty, comp_dir, ctx.box_password,
-                                               box_username=ctx.box_username)
+                                               box_username=ctx.box_username, platform=ctx.platform)
     # The full bundle is never deployed as one pass: the golden-stage bundle is built inside
     # golden_ops at plant time, the pre-domain one in phase 6 and the final one in phase 7
     # (all content-addressed, so resumes hit the cache). Domain controllers keep an unbooted

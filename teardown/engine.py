@@ -116,6 +116,15 @@ class TeardownEngine:
             problems.append(f"could not list VMs on {node} ({err}) — cleanliness "
                             f"unverifiable, which is not clean")
 
+        import providers
+        if providers.platform_from_state(self.ctx.comp_dir) == providers.GCP:
+            # The PVE inventory lists PVE guests, so on a gcp range it proves nothing —
+            # a --teams-only teardown reported the estate clean with every box standing
+            # (live 2026-11-29, scrim-one-gcp). The label listing is the proof there.
+            from providers.gcp import pipeline as gcp_pipeline
+            problems += gcp_pipeline.standing_owned(
+                self.ctx.ownership.comp, self.ctx.ownership.run_id, full=self.ctx.full)
+
         owned = inv.owned(self.ctx.ownership)
         role_tags = {"tezcatlipoca-golden", "engine-template"}
         for node, v in owned:

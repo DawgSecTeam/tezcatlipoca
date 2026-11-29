@@ -22,6 +22,7 @@ from common.constants import (
     is_domain_dependent,
     WINDOWS_ADMIN_USER,
 )
+from common.targets import box_ip
 from common.utils import is_unmanaged
 from common.windows_ops import is_windows_template
 from nakonops.nakon_pin_ops import (
@@ -82,7 +83,8 @@ def _nakon_randomize(platform, services_budget, vulns_budget):
     return selection["services"], selection["vulns"]
 
 
-def generate_nakon_config(teams, boxes, difficulty, comp_dir, box_password, box_username="ubuntu"):
+def generate_nakon_config(teams, boxes, difficulty, comp_dir, box_password, box_username="ubuntu",
+                          platform=""):
     services_path = comp_dir / "box_services.json"
     vulns_path = comp_dir / "box_vulns.json"
 
@@ -168,7 +170,10 @@ def generate_nakon_config(teams, boxes, difficulty, comp_dir, box_password, box_
         machines.append({
             "id": i,
             "name": f"{box['name']}-team{team['identifier']}",
-            "ip": f"192.168.{team['identifier']}.{box['last_octet']}",
+            # The same address plan the deploy targets use — a plant dialled the engine (.2)
+            # and its neighbour box when this was a bare plan (live 2026-11-29, scrim-one-gcp
+            # phase 6: mail01's configs landed on web01).
+            "ip": box_ip(team["identifier"], box, platform),
             "os": box["template"],
             "user": WINDOWS_ADMIN_USER if windows else box_username,
             "password": box_password,

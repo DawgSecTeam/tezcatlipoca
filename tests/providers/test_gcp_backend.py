@@ -543,8 +543,10 @@ class DestroyEstateTest(GcpBase):
         self.fake.add_instance("tz-c1-0e6474eb-team1-web01", comp, run, unit=1010)
         doc = self._document_with_range(comp, run)
         summary = pipeline.destroy_estate(doc.document, full=False, log=lambda *_: None)
-        # kept, with a reason — teardown's step reports this list verbatim
+        # kept, with a reason — teardown's step reads `r['reason']` off every entry, so a
+        # bare row fails the whole estate step with KeyError (live 2026-11-29).
         self.assertEqual([r["kind"] for r in summary["kept"]], ["engine_template"])
+        self.assertTrue(all(r.get("reason") for r in summary["kept"]), summary["kept"])
         self.assertEqual(summary["skipped"], [])
         self.assertIn("tz-c1-0e6474eb-engine-img", self.fake.images)
 
@@ -1072,3 +1074,36 @@ class MachineImageMarkTest(GcpBase):
             ("DELETE", "global/machineImages/tz-c1-0e6474eb-golden-win02-tz-base"),
             ("POST", "global/machineImages"),
         ])
+
+
+class TeardownOwnershipProofTest(GcpBase):
+    """--teams-only must sweep the team boxes and keep only TEMPLATE roles, and the
+    cleanliness verdict must come from the label listing (the PVE inventory lists PVE
+    guests, so on gcp it proved nothing — live 2026-11-29, scrim-one-gcp)."""
+
+    def _ownership(self):
+        from infra.ownership import Ownership
+        return Ownership("c1", "run-abc123")
+
+    @staticmethod
+    def _golden_role():
+        from common.constants import GOLDEN_TAG
+        return GOLDEN_TAG
+
+    def test_teams_only_sweeps_boxes_and_keeps_templates(self):
+        self.fake.add_instance("tz-c1-abc123-team1-web01", "c1", "run-abc123",
+                               role="team_box", unit=1010)
+        self.fake.add_image("tz-c1-abc123-golden-web01-img", "c1", "run-abc123",
+                            role=self._golden_role())
+        pipeline.sweep_tagged_leftovers([], self._ownership(), keep_templates=True)
+        self.assertNotIn("tz-c1-abc123-team1-web01", self.fake.instances)
+        self.assertIn("tz-c1-abc123-golden-web01-img", self.fake.images)
+
+    def test_the_clean_verdict_sees_a_standing_box(self):
+        self.fake.add_instance("tz-c1-abc123-team1-web01", "c1", "run-abc123",
+                               role="team_box", unit=1010)
+        self.fake.add_image("tz-c1-abc123-golden-web01-img", "c1", "run-abc123",
+                            role=self._golden_role())
+        problems = pipeline.standing_owned("c1", "run-abc123", full=False)
+        self.assertTrue(any("team1-web01" in p for p in problems), problems)
+        self.assertFalse(any("golden" in p for p in problems), problems)
