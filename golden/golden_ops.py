@@ -385,7 +385,7 @@ def build_golden_set(node, teams, boxes, ctx, comp_dir, engine_vmid, box_passwor
             raise r
 
     wait_for_boxes_ssh(ctx, work, timeout=300)
-    wait_for_cloud_init(ctx, work, timeout=240)
+    wait_for_cloud_init(ctx, work, timeout=900)  # first boot's unattended-upgrades; see phases/golden.py
     set_fedora_selinux_permissive(linux_targets, ctx)
     setup_ubuntu_auth(linux_targets, ctx)
     if linux_targets:

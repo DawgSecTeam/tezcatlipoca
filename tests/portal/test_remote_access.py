@@ -171,11 +171,13 @@ class LoadRosterTest(unittest.TestCase):
 
 
 @contextmanager
-def _hs_patch(routes=None, nodes=None, users=None, policy_text=""):
+def _hs_patch(routes=None, nodes=None, users=None, policy_text="", settle=0):
     # patches both IO surfaces (hs_json and hs_cli) — offline, no sshpass anywhere
     def fake_hs_json(args, timeout=90, check=True):
         if args.startswith("nodes list-routes"):
-            return routes or []
+            if isinstance(routes, list) or routes is None:
+                return routes or []
+            return next(routes) or []
         if args.startswith("nodes list"):
             return nodes or []
         if args.startswith("users list"):
@@ -186,6 +188,7 @@ def _hs_patch(routes=None, nodes=None, users=None, policy_text=""):
         return SimpleNamespace(returncode=0, stdout=policy_text, stderr="")
 
     with patch.object(ra, "hs_json", side_effect=fake_hs_json), \
+            patch.object(ra, "ROUTE_SETTLE_S", settle), \
             patch.object(ra, "hs_cli", side_effect=fake_hs_cli):
         yield
 
@@ -234,6 +237,17 @@ class VerifyRemoteAccessTest(unittest.TestCase):
             ok, problems = ra.verify_remote_access(self.STATE, "mine", ["101"])
         self.assertFalse(ok)
         self.assertTrue(any("not registered" in p for p in problems))
+
+    def test_a_late_route_approval_is_not_a_failure(self):
+        # route_conflicts reads first, then the verify loop: advertised-but-unapproved one read,
+        # SERVING the next (live 2026-11-28: headscale auto-approved mid-verify).
+        reads = iter([[{"name": "eng-mine", "subnet_routes": []}],
+                      [{"name": "eng-mine", "subnet_routes": []}],
+                      [{"name": "eng-mine", "subnet_routes": ["192.168.101.0/24"]}]])
+        with _hs_patch(routes=reads, settle=60,
+                       policy_text='"comp-mine-alice@"'), patch("time.sleep"):
+            ok, problems = ra.verify_remote_access(self.STATE, "mine", ["101"])
+        self.assertTrue(ok, problems)
 
 
 class TeardownTest(unittest.TestCase):

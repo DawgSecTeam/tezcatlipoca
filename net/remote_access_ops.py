@@ -13,6 +13,9 @@ from estate import state as estate_state
 from estate import config
 
 TAILSCALE_INSTALL = "curl -fsSL https://tailscale.com/install.sh | sh"
+# headscale approves an advertised route through the policy's autoApprovers asynchronously.
+ROUTE_SETTLE_S = 90
+ROUTE_POLL_S = 10
 # A freshly cloned engine's cloud-init + unattended-upgrades hold the dpkg locks for minutes and the installer's apt-get dies on them, so wait the locks out first, then install.
 TAILSCALE_INSTALL_CMD = (
     "sudo cloud-init status --wait >/dev/null 2>&1 || true; "
@@ -702,19 +705,29 @@ def verify_remote_access(state, comp_id, planned_identifiers):
         return None, [f"headscale unreachable for route check: {e}"]
     if found:
         problems.append("our team subnets are ALSO advertised elsewhere: " + "; ".join(found))
-    try:
-        entries = hs_json("nodes list-routes")
-    except (subprocess.SubprocessError, ValueError, OSError) as e:
-        return None, [f"headscale unreachable for route check: {e}"]
-    ours = [e for e in entries if e.get("name") == ra.get("router_node")]
-    if not ours:
-        problems.append(f"router node '{ra.get('router_node')}' not registered")
-    else:
+    # autoApprovers act on the advertisement, not before it: a read taken straight after the
+    # deploy's `tailscale set --advertise-routes` can precede approval and read a healthy router
+    # as unapproved (live 2026-11-28, tiny-linux: verify failed the team subnet, and the same
+    # node showed it SERVING minutes later).
+    deadline = time.time() + ROUTE_SETTLE_S
+    while True:
+        try:
+            entries = hs_json("nodes list-routes")
+        except (subprocess.SubprocessError, ValueError, OSError) as e:
+            return None, [f"headscale unreachable for route check: {e}"]
+        ours = [e for e in entries if e.get("name") == ra.get("router_node")]
+        if not ours:
+            problems.append(f"router node '{ra.get('router_node')}' not registered")
+            break
         serving = set(ours[0].get("subnet_routes") or [])
-        for identifier in planned_identifiers:
-            if team_subnet(identifier) not in serving:
-                problems.append(f"team subnet 192.168.{identifier}.0/24 not SERVING on "
-                                f"the router (advertised but not approved?)")
+        missing = [i for i in planned_identifiers if team_subnet(i) not in serving]
+        if not missing:
+            break
+        if time.time() >= deadline:
+            problems.extend(f"team subnet 192.168.{i}.0/24 not SERVING on the router "
+                            f"(advertised but not approved?)" for i in missing)
+            break
+        time.sleep(ROUTE_POLL_S)
     try:
         policy_text = hs_cli("policy get", check=False).stdout
     except (subprocess.SubprocessError, OSError) as e:
