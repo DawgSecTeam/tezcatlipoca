@@ -1,11 +1,12 @@
 """The range's network: one VPC per run — isolation by unrouted VPC, ownership by name.
 
 GCP's implied rules make this simpler than the PVE bridge work: cross-subnet ingress
-is denied by default between the team subnets, and the red subnet is unreachable from
-the teams (and vice versa). GCP's fabric owns each subnet's .1, so the engine holds
-.2 per team and a tag-scoped default route steers the team boxes' egress through it —
-the engine's iptables isolation/NAT code runs unchanged as the only inter-subnet
-router. Egress rides the Cloud NAT configured here.
+is denied by default between the team subnets. The one flow that crosses out of a team
+subnet toward red is the C2 callback (implant -> engine -> DNAT -> red01, source kept by
+the engine's SNAT chain), and it needs its own allow toward red01. GCP's fabric owns
+each subnet's .1, so the engine holds .2 per team and a tag-scoped default route steers
+the team boxes' egress through it — the engine's iptables isolation/NAT code runs
+unchanged as the only inter-subnet router. Egress rides the Cloud NAT configured here.
 
 Firewalls do not carry labels on this API, so network objects carry their ownership
 in the name (the tz-<comp>-<run8> prefix) — the same scheme the recorded inventory
@@ -89,13 +90,20 @@ def ensure_network(document, *, comp_name, run_id, team_identifiers,
                      record=record)
     if red:
         # red's attacks keep their source end-to-end: this admits 10.200.0.10-sized
-        # SOURCES onto every team's boxes (and the engine); nothing admits a team
-        # subnet toward red — same asymmetry as the engine's iptables trio.
+        # SOURCES onto every team's boxes (and the engine).
         for identifier in team_identifiers:
             _ensure_rule(creds, prefix, f"red-to-t{identifier}", net_link,
                          source="10.200.0.0/24",
                          target=naming.team_tag(identifier),
                          record=record)
+            # The C2 callback path runs box -> engine -> DNAT -> red01, and the engine's
+            # SNAT chain deliberately ACCEPTs that flow so red01 sees the BOX's source.
+            # Nothing else admits a team subnet toward red01, so the fabric default-deny
+            # dropped every implant callback at red01 and the seed's checked-in-channel
+            # proof failed 6/6 (live 2026-11-29, scrim-one-gcp).
+            _ensure_rule(creds, prefix, f"t{identifier}-to-red", net_link,
+                         source=f"192.168.{identifier}.0/24",
+                         target=RED01_TAG, record=record)
         _ensure_rule(creds, prefix, "red-to-engine", net_link,
                      source="10.200.0.0/24", target=ENGINE_TAG,
                      record=record)

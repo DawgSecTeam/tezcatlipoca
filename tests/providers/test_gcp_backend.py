@@ -347,6 +347,19 @@ class EnsureNetworkTest(GcpBase):
         self.assertEqual({c[1] for c in creations}, {c[1] for c in after},
                          "the second pass must not create anything new")
 
+    def test_each_team_subnet_may_reach_red01_for_its_c2_callbacks(self):
+        # The callback path is box -> engine -> DNAT(red01) and the engine's SNAT chain
+        # keeps the BOX's source, so the fabric must admit the team subnet at red01 or
+        # every implant check-in is dropped (live 2026-11-29: 6/6 boxes, no channel).
+        document = _Document()
+        network_ops.ensure_network(document, comp_name="c1", run_id="run-0e6474eb",
+                                   team_identifiers=["101", "102"], red=True,
+                                   record=lambda *_: None)
+        for ident in ("101", "102"):
+            rule = self.fake.firewalls[f"tz-c1-0e6474eb-fw-t{ident}-to-red"]
+            self.assertEqual(rule["sourceRanges"], [f"192.168.{ident}.0/24"])
+            self.assertEqual(rule["targetTags"], ["tz-red01"])
+
     def test_no_ingress_sources_refuses(self):
         previous = self.config.activate({"gcp.ingress_sources": ""})
         try:
