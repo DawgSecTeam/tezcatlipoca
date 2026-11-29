@@ -734,3 +734,33 @@ class MatrixProbeTests(unittest.TestCase):
 
     def test_a_matrix_frozen_against_the_wrong_engine_is_refused(self):
         self.assertNotEqual(self._run("1"), 0)
+
+
+class SeedChannelGateTests(unittest.TestCase):
+    """The day-0 gate is about the C2 transport, not the agent's per-box escalation."""
+
+    def _run(self, block, stages_by_ip):
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = Path(tmp) / "m.json"
+            manifest.write_text(json.dumps({"boxes": {
+                ip: {"stages": stages} for ip, stages in stages_by_ip.items()}}))
+            with mock.patch.object(to, "seed_via_red01"), \
+                    mock.patch.object(to, "pull_manifest",
+                                      return_value={"path": str(manifest)}):
+                return to._seed_and_prove(tmp, "/k", "1.2.3.4", block, True, None)
+
+    def test_one_unowned_box_among_several_is_a_policy_outcome(self):
+        # A packet that breaks the box user's sudo leaves the agent unprivileged on that
+        # box while the callback path is proven on the others: not a C2 failure.
+        self._run({"depth": 3}, {"1.1.1.1": ["access", "escalate", "persist", "channel"],
+                                 "2.2.2.2": ["access"]})
+
+    def test_no_box_checking_in_is_the_c2_path_failing(self):
+        with self.assertRaises(RuntimeError) as cm:
+            self._run({"depth": 3}, {"1.1.1.1": ["access"], "2.2.2.2": ["access"]})
+        self.assertIn("callbacks never landed", str(cm.exception))
+
+    def test_full_spread_requires_every_box(self):
+        with self.assertRaises(RuntimeError):
+            self._run({"depth": 3, "c2_implant_spread": "full"},
+                      {"1.1.1.1": ["access", "channel"], "2.2.2.2": ["access"]})

@@ -1048,12 +1048,22 @@ def _seed_and_prove(comp_dir, ssh_key, red_ip, block, c2_on, runner):
             seeded_boxes = {}
         no_channel = [ip for ip, rec in seeded_boxes.items()
                       if "channel" not in (rec.get("stages") or [])]
-        if no_channel:
+        # The gate is about the MATRIX: a payload set frozen against the wrong callback host
+        # checks in from nowhere. One box the agent chose not to (or could not) escalate is
+        # a policy outcome, not a dead transport — a packet that breaks the box user's sudo
+        # is exactly that. A comp that wants every box owned opts in explicitly.
+        full_spread = str(block.get("c2_implant_spread") or "").strip().lower() == "full"
+        if no_channel and (full_spread or len(no_channel) == len(seeded_boxes)):
             raise RuntimeError(
                 f"the day-0 seed did not plant a checked-in C2 channel on "
-                f"{', '.join(no_channel)} — the payloads ran but their "
-                f"callbacks never landed — one channel per box, every transport when "
-                f"red.c2_implant_spread is full")
+                f"{', '.join(no_channel)} — the payloads ran but their callbacks never "
+                f"landed — the C2 callback path is not working "
+                f"(red.c2_implant_spread is full, so every box must check in)")
+        if no_channel:
+            print(f"  tlaloc      : no checked-in C2 channel on {', '.join(no_channel)} — the "
+                  f"callback path is proven on the other "
+                  f"{len(seeded_boxes) - len(no_channel)} box(es); the seed log carries why "
+                  f"the agent did not escalate this one")
     return manifest
 
 
