@@ -1201,3 +1201,85 @@ class RestorePointRollbackTest(RestorePointsTest):
         self.assertEqual(post["networkInterfaces"][0]["subnetwork"],
                          "projects/t-proj/regions/us-central1/subnetworks/n-t101")
         self.assertEqual(post["labels"]["tz-run"], "0e6474eb")
+
+
+class RollbackAddressRecordingTest(GcpBase):
+    def _ctx(self, comp_dir):
+        import types
+        return types.SimpleNamespace(comp_name="c1", run_id="run-0e6474eb",
+                                     comp_dir=comp_dir)
+
+    def _range(self):
+        from estate import state as estate_state
+        comp = Path(self.tmp.name) / "c1"
+        comp.mkdir()
+        estate_state.write_flat(comp, {
+            "comp_name": "c1", "run_id": "run-0e6474eb", "scoring_vm_id": 1000,
+            "engine_mgmt_ip": "9.9.9.9",
+            "red": {"vmid": 1660, "ip": "8.8.8.8", "red_ip": "8.8.8.8",
+                    "c2": {"box": "8.8.8.8"}}})
+        return comp
+
+    def _public_instance(self, name, role, unit):
+        inst = self.fake.add_instance(name, "c1", "run-0e6474eb", role=role, unit=unit)
+        inst["networkInterfaces"] = [{
+            "network": "projects/t-proj/global/networks/tz-c1-0e6474eb",
+            "subnetwork": "projects/t-proj/regions/us-central1/subnetworks/n-mgmt",
+            "networkIP": "10.224.0.20",
+            "accessConfigs": [{"name": "External NAT", "type": "ONE_TO_ONE_NAT",
+                               "natIP": "8.8.8.8"}]}]
+        return inst
+
+    def test_red01s_recreate_records_red01_and_never_the_engine(self):
+        # Both red01 and the engine carry a public address; recording red01's in the engine
+        # field sent the rest of a reset to red01 instead of the engine.
+        from estate import state as estate_state
+        comp = self._range()
+        self._public_instance("tz-c1-0e6474eb-tlaloc-red01", "red01", 1660)
+        target = {"vm_name": "tlaloc-red01", "vmid": 1660}
+        pipeline.restore_point_create(self._ctx(comp), target, "tz-ready")
+        pipeline.restore_point_rollback(self._ctx(comp), target, "tz-ready")
+        doc = estate_state.read_flat(comp)
+        self.assertEqual(doc["engine_mgmt_ip"], "9.9.9.9")
+        self.assertNotEqual(doc["red"]["red_ip"], "8.8.8.8")
+        self.assertEqual(doc["red"]["ip"], doc["red"]["red_ip"])
+        self.assertEqual(doc["red"]["c2"]["box"], doc["red"]["red_ip"])
+
+    def test_the_engines_recreate_records_the_new_engine_address(self):
+        from estate import state as estate_state
+        comp = self._range()
+        self._public_instance("tz-c1-0e6474eb-quotient-engine", "engine", 1000)
+        target = {"vm_name": "quotient-engine", "vmid": 1000}
+        pipeline.restore_point_create(self._ctx(comp), target, "tz-ready")
+        pipeline.restore_point_rollback(self._ctx(comp), target, "tz-ready")
+        doc = estate_state.read_flat(comp)
+        self.assertNotEqual(doc["engine_mgmt_ip"], "9.9.9.9")
+        self.assertEqual(doc["red"]["red_ip"], "8.8.8.8")
+
+
+class RecreateBoxTest(GcpBase):
+    def test_a_rebuilt_box_is_replaced_from_its_golden_image(self):
+        # mode rebuild's gcp rung: the deploy's own creator replaces the instance, so the
+        # rebuilt box is the box a deploy would have produced (never a PVE clone).
+        from estate import state as estate_state
+        comp = Path(self.tmp.name) / "c1"
+        comp.mkdir()
+        estate_state.write_flat(comp, {"comp_name": "c1", "run_id": "run-0e6474eb"})
+        self.fake.add_instance("tz-c1-0e6474eb-team1-web01", "c1", "run-0e6474eb",
+                               role="team_box", unit=1010)
+        target = {"box": {"name": "web01", "template": "base-ubuntu24.04-fix",
+                          "cpu": 1, "memory_mb": 2048},
+                  "identifier": "101", "ip": "192.168.101.3", "vmid": 1010,
+                  "vm_name": "team1-web01"}
+        import types
+        ctx = types.SimpleNamespace(
+            comp_name="c1", run_id="run-0e6474eb", comp_dir=comp, all_targets=[target],
+            box_username="medic", box_password="pw",
+            document=lambda: estate_state.EstateState.load(comp))
+        pipeline.recreate_box(ctx, target)
+        post = [c for c in self.fake.calls if c[0] == "POST"
+                and c[1].endswith("zones/us-central1-a/instances")][-1][2]
+        self.assertTrue(post["disks"][0]["initializeParams"]["sourceImage"]
+                        .endswith("global/images/tz-c1-0e6474eb-golden-web01-img"))
+        self.assertEqual(self.fake.instances["tz-c1-0e6474eb-team1-web01"]["labels"]
+                         [LABEL_ROLE], "team_box")

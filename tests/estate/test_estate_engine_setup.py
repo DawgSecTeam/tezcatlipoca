@@ -131,3 +131,16 @@ class EngineCtx(unittest.TestCase):
                 ctx = engine_setup.engine_ctx(comp)
         self.assertEqual(ctx["box_username"], "blueteam")
         self.assertEqual(ctx["scoring_engine_ip"], "10.0.0.253")
+
+    def test_it_carries_the_platform_the_probe_channel_depends_on(self):
+        # gcp has no guest agent: the readiness probe picks ssh by this key, and without it a
+        # Windows box is waited on over a channel that does not exist.
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            comp = Path(tmp) / "comp"
+            comp.mkdir()
+            with mock.patch("estate.state.load_flat",
+                            return_value={"engine_mgmt_ip": "1.2.3.4", "platform": "gcp"}), \
+                    mock.patch("estate.config.ssh_key_path", return_value="/k"):
+                ctx = engine_setup.engine_ctx(comp)
+        self.assertEqual(ctx["platform"], "gcp")

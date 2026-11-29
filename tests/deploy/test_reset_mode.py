@@ -272,6 +272,21 @@ class ProbeTests(unittest.TestCase):
         self.assertEqual(p_ports.call_count, redeploy_reset_ops.RESET_PROBE_ATTEMPTS)
         self.assertIn("80", detail)
 
+    def test_a_gcp_windows_box_probes_over_the_sshd_its_startup_script_installs(self):
+        # No guest agent exists on gcp; the agent wait would read a healthy box as silent and
+        # escalate it to a golden rebuild.
+        win = _target(WIN_BOX, 2105)
+        ctx = {**CTX, "platform": "gcp"}
+        with patch.object(redeploy_reset_ops, "wait_for_guest_agent") as p_agent, \
+             patch("common.ssh_ops.ssh_via_gateway",
+                   return_value=SimpleNamespace(returncode=0)) as p_ssh, \
+             patch.object(redeploy_reset_ops, "ports_closed_from_engine", return_value=set()):
+            verdict, detail = redeploy_reset_ops.probe_box_health(ctx, win, [3389], "zone")
+        self.assertEqual(verdict, "healthy")
+        self.assertIn("ssh", detail)
+        p_agent.assert_not_called()
+        p_ssh.assert_called_once()
+
 
 
 class PortsClosedFromEngineTests(unittest.TestCase):
@@ -353,8 +368,37 @@ class RebuildDelegationTests(unittest.TestCase):
         self.assertEqual(calls["target"]["node"], "pve")
 
 
+class GcpRebuildTests(unittest.TestCase):
+    def test_a_gcp_rebuild_goes_through_the_providers_golden_image(self):
+        # A gcp box is replaced from its golden image by the provider; the PVE clone path
+        # would dial a vmid the platform does not have.
+        state = {"box_password": "pw", "run_id": "run-beefcafe", "platform": "gcp"}
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(redeploy_rebuild_ops, "_gcp_rebuild",
+                          return_value=[T1]) as gcp, \
+             patch.object(redeploy_rebuild_ops, "destroy_vm_if_exists") as pve:
+            with redirect_stdout(io.StringIO()):
+                got = redeploy_rebuild_ops.mode_rebuild(
+                    [T1], _rctx(ctx=CTX, comp_dir=Path(tmp), state=state), None, None)
+        self.assertEqual(got, [T1])
+        gcp.assert_called_once()
+        pve.assert_not_called()
+
+
 # A comp whose plants are all golden-stage has an empty postclone stage, and building a
 # bundle from it crashed the whole replant.
+class RestorePointDispatchTests(unittest.TestCase):
+    def test_a_gcp_point_is_a_machine_image_not_a_pve_snapshot(self):
+        impl = MagicMock()
+        with patch.object(redeploy_reset_ops, "_gcp_restore", return_value=(impl, None)), \
+             patch.object(pipeline_api, "take_snapshot") as pve:
+            redeploy_plant_ops._take_point(
+                _rctx(ctx=CTX, comp_dir=Path("/tmp/c"), state={"platform": "gcp"}),
+                T1, "tz-ready", "d")
+        impl.restore_point_create.assert_called_once()
+        pve.assert_not_called()
+
+
 class PrepareAssetsTests(unittest.TestCase):
     def test_empty_postclone_stage_yields_no_bundle(self):
         with tempfile.TemporaryDirectory() as tmp:

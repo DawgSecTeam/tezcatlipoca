@@ -12,7 +12,7 @@ from common.comp_paths import comps_root, resolve_comp_dir
 from common.constants import SNAP_BASE, SNAP_READY
 from nakonops.nakon_lock_ops import acquire_engine_lock, release_engine_lock
 from infra.client import proxmox_api
-from infra.lifecycle import list_snapshots, snapshot_support_hint
+from infra.lifecycle import snapshot_support_hint
 from infra.ownership import parse_vm_tags
 from common.targets import describe_target
 from redeploy.redeploy_engine_ops import engine_recovery, reseed_event
@@ -153,6 +153,11 @@ def main():
         raise SystemExit("  No boxes matched the given filters — nothing to do.")
 
     node = config.active().proxmox.node
+    ctx = pipeline_api.engine_ctx(comp_dir)
+    rctx = RedeployContext(
+        comp_dir=comp_dir, name=name, comp_name=comp_name, node=node,
+        teams=teams, boxes=boxes, difficulty=difficulty, state=state,
+        state_path=state_path, ctx=ctx)
 
     print(f"\n{'='*64}")
     print(f"  Redeploy — {name} ({comp_name})")
@@ -160,12 +165,18 @@ def main():
     print(f"{'='*64}")
     print(f"  Mode: {args.mode}")
     print(f"  {len(targets)} of {len(teams) * len(boxes)} box(es) selected:\n")
+    # The restore points are the provider's: PVE lists snapshots by node/vmid, gcp lists
+    # machine images by label, and a PVE call with the zone as a node 500s every gcp run here.
+    from redeploy.redeploy_reset_ops import _is_gcp, _points
     snaps_by_box = {}
     for t in targets:
         tnode = t.get("node") or node
-        snaps = list_snapshots(tnode, t["vmid"])
+        snaps = _points(rctx, t)
         snaps_by_box[t["vm_name"]] = snaps
         have = ", ".join(sorted(snaps)) if snaps else "none"
+        if _is_gcp(rctx):
+            print(f"    {describe_target(t)}  [points: {have}]")
+            continue
         try:
             cfg = proxmox_api("GET", f"/nodes/{tnode}/qemu/{t['vmid']}/config")["data"]
             tags = ", ".join(sorted(parse_vm_tags(cfg.get("tags")))) or "UNTAGGED"
@@ -193,13 +204,17 @@ def main():
 
     needed = {"rollback-ready": SNAP_READY, "rollback-base": SNAP_BASE}.get(args.mode)
     if needed:
-        missing = [t for t in targets if needed not in list_snapshots(t.get("node") or node, t["vmid"])]
+        missing = [t for t in targets if needed not in snaps_by_box[t["vm_name"]]]
         if missing:
             print(f"  ERROR: {len(missing)} selected box(es) have no '{needed}' snapshot:")
             for t in missing:
                 print(f"    {describe_target(t)}")
-            print("\n  " + snapshot_support_hint(missing[0].get("node") or node,
-                                                missing[0]["vmid"]))
+            if _is_gcp(rctx):
+                print("\n  A gcp point is a machine image named after the instance; a range "
+                      "without it never reached the deploy's snapshot phase.")
+            else:
+                print("\n  " + snapshot_support_hint(missing[0].get("node") or node,
+                                                    missing[0]["vmid"]))
             raise SystemExit(1)
 
     if not args.yes:
@@ -211,11 +226,6 @@ def main():
             return
 
     acquire_engine_lock(int(state.get("scoring_vm_id") or 1000))
-    ctx = pipeline_api.engine_ctx(comp_dir)
-    rctx = RedeployContext(
-        comp_dir=comp_dir, name=name, comp_name=comp_name, node=node,
-        teams=teams, boxes=boxes, difficulty=difficulty, state=state,
-        state_path=state_path, ctx=ctx)
 
     nakon_config_path = nakon_bundle = None
     if args.mode in ("rollback-base", "reconfigure", "rebuild"):

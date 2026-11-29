@@ -246,6 +246,18 @@ class CaptureAndCompare(unittest.TestCase):
                              {"vms": {}, "probe": fp.PROBE})
             self.assertEqual(fp.check(tmp.name), [])
 
+    def test_a_gcp_range_is_not_measured_through_pve_channels(self):
+        # The probes are PVE calls; capturing on gcp would call the API with the zone as a
+        # node, and the reset's note is the honest answer.
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        with mock.patch("estate.state.read_flat", return_value={"platform": "gcp"}), \
+                mock.patch.object(fp, "capture",
+                                  side_effect=AssertionError("PVE probes must not run")):
+            deltas = fp.check(tmp.name)
+        self.assertEqual(len(deltas), 1)
+        self.assertTrue(deltas[0].startswith("note: the behavioural fingerprint"), deltas)
+
 
 
 class Spec(unittest.TestCase):

@@ -21,6 +21,18 @@ from guests.converge_ops import record_stage, run_stage, stage_machines
 from redeploy.redeploy_select_ops import box_platform
 
 
+def _take_point(rctx, target, name, description):
+    """The restore point is the provider's: PVE snapshots in place, gcp marks a machine image
+    (which stops and starts the instance, so the point is only taken once the box is settled)."""
+    if (rctx.state.get("platform") or "proxmox") == "gcp":
+        from redeploy.redeploy_reset_ops import _gcp_restore
+        impl, ctx = _gcp_restore(rctx)
+        impl.restore_point_create(ctx, target, name, description)
+        return
+    pipeline_api.take_snapshot(target.get("node") or rctx.node, target["vmid"], name,
+                               description=description)
+
+
 def _nakon_jobs(comp_dir):
     return max(1, compfile_flag(comp_dir / "Compfile", "nakon_jobs", 4))
 
@@ -108,14 +120,14 @@ def post_base_converge(targets, rctx, *, take_base=False):
     predomain -> fix_services -> domains -> final -> late -> trail wipe -> tz-ready.
     Returns False when the domain chain could not run (the caller must NOT take `tz-ready`).
     """
-    comp_dir, node = rctx.comp_dir, rctx.node
+    comp_dir = rctx.comp_dir
     linux_targets = linux_base_ready(targets, rctx)
 
     if take_base:
         print(f"  Snapshotting rebuilt boxes as '{SNAP_BASE}'...")
         for t in targets:
-            pipeline_api.take_snapshot(t.get("node") or node, t["vmid"], SNAP_BASE,
-                                       description="tezcatlipoca: reset to base, pre-Nakon")
+            _take_point(rctx, t, SNAP_BASE,
+                        "tezcatlipoca: reset to base, pre-Nakon")
 
     _stage_pass("predomain", comp_dir / ".nakon-predomain.json", targets, rctx)
     pipeline_api.fix_services_on_boxes(comp_dir, linux_targets, rctx.ctx,
@@ -147,8 +159,8 @@ def post_base_converge(targets, rctx, *, take_base=False):
         return False
     print(f"  Snapshotting boxes as '{SNAP_READY}'...")
     for t in targets:
-        pipeline_api.take_snapshot(t.get("node") or node, t["vmid"], SNAP_READY,
-                                   description="tezcatlipoca: as delivered (re-taken by redeploy)")
+        _take_point(rctx, t, SNAP_READY,
+                    "tezcatlipoca: as delivered (re-taken by redeploy)")
     # The reference describes the restore point, so a re-taken point needs a fresh reading —
     # a stale one would make every later `--mode prepared` report deltas that are only age.
     from prepared import fingerprint
@@ -227,7 +239,7 @@ def rerun_domain_configs(targets, rctx, nakon_config_path):
             {team_key: teams[team_key]}, boxes, comp_dir, domain_config_path,
             Path(ctx["ssh_key_path"]), config.active().engine.username,
             ctx["scoring_engine_ip"], box_password, promote_dc=dc_reset,
-            force_member_join=dc_reset,
+            force_member_join=dc_reset, engine_ctx=ctx,
         )
     return True
 

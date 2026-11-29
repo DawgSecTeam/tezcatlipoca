@@ -99,11 +99,21 @@ def probe_box_health(ctx, t, ports, node):
     # The SSH leg catches the planted-box trap: it dies at SSH preauth with its ports still listening.
     node = t.get("node") or node
     windows = box_platform(t["box"]) == "windows"
+    # gcp has no guest agent: a Windows box's channel is the sshd its startup script installs
+    # (the probe the deploy's readiness wait uses).
+    gcp = (ctx or {}).get("platform") == "gcp"
     detail = "no attempt"
     for attempt in range(1, RESET_PROBE_ATTEMPTS + 1):
         if attempt > 1:
             time.sleep(RESET_PROBE_GAP_S)
-        if windows:
+        if windows and gcp:
+            from common.ssh_ops import ssh_via_gateway
+            ok = ssh_via_gateway(ctx, t["ip"], "cmd /c echo ok", timeout=20,
+                                 user=ctx.get("box_username", "ubuntu")).returncode == 0
+            if not ok:
+                detail = "ssh not answering"
+                continue
+        elif windows:
             if not wait_for_guest_agent(node, t["vmid"], timeout=20):
                 detail = "guest agent silent"
                 continue
@@ -117,7 +127,8 @@ def probe_box_health(ctx, t, ports, node):
                 continue
         missing = ports_closed_from_engine(ctx, t["ip"], ports)
         if not missing:
-            return "healthy", "guest agent + scored ports" if windows else "ssh + scored ports"
+            return "healthy", ("ssh + scored ports" if windows and gcp else
+                               "guest agent + scored ports" if windows else "ssh + scored ports")
         detail = "closed scored port(s): " + ", ".join(str(p) for p in sorted(missing))
     return "unhealthy", detail
 
@@ -190,6 +201,14 @@ def mode_prepared(targets, rctx):
     for v in vms:
         print(f"    {v['vm_name']}: rollback")
         _rollback(rctx, v, SNAP_READY)
+
+    # A gcp recreate re-assigns the engine's and red01's public addresses and the provider
+    # records them in the document; every wait and gate below dials them, and the write at the
+    # end must not put the pre-rollback values back.
+    if _is_gcp(rctx):
+        ctx.update(pipeline_api.engine_ctx(comp_dir))
+        state.update(estate_state.read_flat(comp_dir) or {})
+        red = state.get("red") or red
 
     # The engine's point holds the teams and a stopped clock; the rollback took the inject
     # windows with it, so start must recreate them anchored at now.

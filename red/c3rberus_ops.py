@@ -46,7 +46,7 @@ def _plan_ips(comp_dir):
 
 
 def _box_ip(plan, tid, box):
-    return plan.get((str(tid), box["name"])) or f"192.168.{tid}.{box['last_octet']}"
+    return plan.get((str(tid), box.get("name"))) or f"192.168.{tid}.{box['last_octet']}"
 
 def selected(comp_dir):
     return str(compfile_lines(Path(comp_dir)).get("c3rberus", "")).strip() \

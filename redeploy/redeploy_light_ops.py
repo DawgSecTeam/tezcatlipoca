@@ -77,10 +77,27 @@ def mode_resync(targets, rctx):
             "  ERROR: the state document has no box_password — cannot re-set box logins. "
             "Only the state alignment above was applied.")
     box_username, _credlist = load_users_config(comp_dir)
+    gcp = (rctx.state.get("platform") or "proxmox") == "gcp"
     for t in targets:
         tnode = t.get("node") or node
         try:
-            if box_platform(t["box"]) == "windows":
+            if gcp:
+                # No guest agent on gcp: the deploy key's ssh through the engine is the channel
+                # (a Windows box's startup script installs the same key).
+                from common.ssh_ops import ssh_via_gateway
+                from common.windows_ops import ssh_windows
+                if box_platform(t["box"]) == "windows":
+                    pw = str(box_password).replace("'", "''")
+                    r = ssh_windows(ctx, t["ip"], f"net user {box_username} '{pw}'",
+                                    user=box_username, timeout=120)
+                else:
+                    script = (f"echo {shlex.quote(f'{box_username}:{box_password}')} "
+                              f"| sudo chpasswd")
+                    for user, pw in (state.get("box_creds") or {}).items():
+                        script += f"; echo {shlex.quote(f'{user}:{pw}')} | sudo chpasswd"
+                    r = ssh_via_gateway(ctx, t["ip"], script, timeout=120, user=box_username)
+                rc, out, err = r.returncode, r.stdout, r.stderr
+            elif box_platform(t["box"]) == "windows":
                 # PowerShell single-quote escaping: `'` closes the literal, so double it.
                 pw = str(box_password).replace("'", "''")
                 rc, out, err = guest_agent_exec_windows(
@@ -92,9 +109,12 @@ def mode_resync(targets, rctx):
                     script += f"; echo {shlex.quote(f'{user}:{pw}')} | chpasswd"
                 rc, out, err = guest_agent_exec_root(tnode, t["vmid"], script, timeout=120)
             if rc == 0:
-                print(f"    {describe_target(t)}: passwords re-set (via guest agent)")
+                print(f"    {describe_target(t)}: passwords re-set "
+                      f"({'over ssh' if gcp else 'via guest agent'})")
             else:
-                print(f"    WARNING: {describe_target(t)}: guest agent rc={rc}: {(err or '').strip()[:120]}")
+                print(f"    WARNING: {describe_target(t)}: "
+                      f"{'ssh' if gcp else 'guest agent'} rc={rc}: "
+                      f"{(err or '').strip()[:120]}")
         except Exception as e:
             print(f"    WARNING: {describe_target(t)}: password re-set failed ({e})")
 

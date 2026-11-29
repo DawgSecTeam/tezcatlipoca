@@ -65,7 +65,8 @@ class RedeployCliOffline(unittest.TestCase):
         snaps = snaps if snaps is not None else {SNAP_READY, SNAP_BASE}
         out = io.StringIO()
         with patch.object(sys, "argv", ["redeploy-competition.py", *argv]), \
-                patch.object(self.mod, "list_snapshots", side_effect=lambda n, v: set(snaps)), \
+                patch("redeploy.redeploy_reset_ops._points",
+                      side_effect=lambda rctx, t: set(snaps)), \
                 patch.object(self.mod, "proxmox_api",
                              return_value={"data": {"tags": "tezcatlipoca;comp-rd"}}), \
                 patch.object(self.mod, "acquire_engine_lock"), \

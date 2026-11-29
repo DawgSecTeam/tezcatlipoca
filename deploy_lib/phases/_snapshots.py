@@ -82,9 +82,9 @@ def snap_prepared(ctx):
     if SNAP_READY not in _points(
             {"vm_name": "quotient-engine", "vmid": ctx.engine_vmid, "node": ctx.node}):
         snap_engine(ctx)
-    # The reading feeds a RESET, and a gcp reset restores by recreating instances (not
-    # implemented), besides probing PVE channels — recording it there would only 500 on the
-    # zone-as-node (live 2026-11-29).
+    # The reading feeds a RESET, and the probes read PVE channels only (VM configs, snapshot
+    # lists, guest-agent exec) — on gcp recording it would only 500 on the zone-as-node
+    # (live 2026-11-29), so the reset there restores the machine images uncompared.
     if (providers.platform_of_ctx(ctx) == providers.PROXMOX
             and not (Path(ctx.comp_dir) / REFERENCE).exists()):
         record_fingerprint(ctx.comp_dir)

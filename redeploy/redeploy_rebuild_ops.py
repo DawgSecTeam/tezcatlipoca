@@ -49,6 +49,34 @@ def _golden_for(rctx, t):
     return vmid
 
 
+def _gcp_rebuild(targets, rctx, nakon_config_path, nakon_bundle):
+    """A gcp box is rebuilt by replacing the instance from its golden image: the provider's
+    creator is the deploy's own, so the replacement is the box a deploy would produce."""
+    import types
+    import providers
+    from estate import state as estate_state
+    from common.utils import load_users_config
+    state, comp_dir = rctx.state, rctx.comp_dir
+    impl = providers.resolve(providers.GCP)
+    box_username, _credlist = load_users_config(comp_dir)
+    rebuilt = []
+    for t in targets:
+        print(f"  Rebuilding {describe_target(t)} from its golden image...")
+        ctx = types.SimpleNamespace(
+            comp_name=rctx.comp_name, run_id=state.get("run_id") or "", comp_dir=comp_dir,
+            all_targets=[t], box_username=box_username,
+            box_password=state.get("box_password"), tf_ctx=rctx.ctx,
+            document=lambda: estate_state.EstateState.load(comp_dir))
+        impl.recreate_box(ctx, t)
+        rebuilt.append(t)
+        print(f"    NOTE: {t['vm_name']} was recreated outside the deploy. It carries this "
+              f"run's ownership labels, so the next deploy adopts it instead of rebuilding.")
+    pipeline_api.wait_for_boxes_ssh(rctx.ctx, rebuilt, timeout=1800)
+    pipeline_api.wait_for_cloud_init(rctx.ctx, rebuilt, timeout=300)
+    post_base_converge(rebuilt, rctx, take_base=True)
+    return rebuilt
+
+
 def mode_rebuild(targets, rctx, nakon_config_path, nakon_bundle):
     node, comp_dir, state = rctx.node, rctx.comp_dir, rctx.state
     box_password = state.get("box_password")
@@ -57,6 +85,8 @@ def mode_rebuild(targets, rctx, nakon_config_path, nakon_bundle):
             "  ERROR: the state document has no box_password — can't recreate a box with the "
             "login the rest of the range uses. Rebuild is unavailable for this competition."
         )
+    if (state.get("platform") or "proxmox") == "gcp":
+        return _gcp_rebuild(targets, rctx, nakon_config_path, nakon_bundle)
     ssh_public_key = estate_config.active().ssh.public_key
     box_username, _credlist = load_users_config(comp_dir)
     ownership = Ownership(rctx.comp_name, state["run_id"])

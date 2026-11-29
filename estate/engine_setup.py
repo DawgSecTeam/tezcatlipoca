@@ -17,7 +17,10 @@ def engine_ctx(comp_dir):
             # Box probes and gateway calls log in as this account. Without it they fall back to
             # "ubuntu", which a Fedora or Windows-derived box does not have — the box then reads
             # "unreachable" while it is up and fine (live: cde-2026 web01, run-9bff5c99).
-            "box_username": box_username}
+            "box_username": box_username,
+            # The readiness probe picks its channel by platform: gcp has no guest agent and
+            # probes a Windows box over the ssh its startup script installs.
+            "platform": flat.get("platform") or "proxmox"}
 
 # Hard-stop settle between stop and start: long enough for the VM to be fully down.
 COLD_BOOT_SETTLE_S = 15

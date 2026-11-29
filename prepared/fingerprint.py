@@ -93,6 +93,9 @@ def spec(comp_dir):
 
 def record(comp_dir):
     """Read the range's non-disk state and file it as this restore point's reference."""
+    from estate import state
+    if (state.read_flat(Path(comp_dir)) or {}).get("platform") == "gcp":
+        return None
     fp = capture(spec(comp_dir))
     _write(comp_dir, fp)
     return fp
@@ -102,6 +105,13 @@ def check(comp_dir):
     """Re-read and compare. [] means the range came back as it was left; anything else is
     field-by-field, in the form `path: at-snapshot=X after-rollback=Y`. Lines starting `note:`
     report what the instrument could not measure and never refuse a reset."""
+    from estate import state
+    if (state.read_flat(Path(comp_dir)) or {}).get("platform") == "gcp":
+        # The probes read PVE channels (VM configs, snapshot lists, guest-agent exec). On gcp
+        # the reset restores the machine images but there is no reading to compare, and
+        # capturing one would call the PVE API with the zone as a node.
+        return ["note: the behavioural fingerprint probes PVE channels only — on gcp the "
+                "reset restored the machine images, with no comparison available"]
     path = Path(comp_dir) / REFERENCE
     s = spec(comp_dir)
     if not path.exists():

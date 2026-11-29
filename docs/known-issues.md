@@ -40,20 +40,25 @@ Still open on gcp:
 
 - **portal consoles** — there is no VNC on GCP, so the portal's vncproxy tier has no gcp path.
   A browser-SSH console gateway is the pending design; `portal 1` ranges deploy on proxmox only.
-- **redeploy's reset modes** — every reset-shaped mode now routes through the provider
-  (`redeploy_reset_ops._points`/`_rollback`): PVE moves a disk back in place, a gcp machine
-  image restores by RECREATING the instance (`providers/gcp/pipeline.restore_point_rollback`,
-  which re-reads the spec off the live machine and re-records the engine's re-assigned
-  address). `--mode prepared`, `--mode reset` and the `rollback-ready`/`rollback-base` ladder
-  are wired for both platforms and unit-covered; the first LIVE reset on gcp exercises the
-  recreate. `--mode reconfigure` never resets disks and is unchanged.
-- **restore points reboot** — a machine image requires a stopped instance, so taking `tz-base`/
-  `tz-ready` reboots the machine. A multi-NIC guest died there until its deploy-written netplan
-  marked those interfaces `optional: true` (2026-11-29): `systemd-networkd-wait-online` has no
-  timeout and gated the whole boot on NICs the guest does not own.
 - **prepared-range fingerprint** — `prepared/fingerprint.py` probes PVE channels (VM configs,
-  snapshot lists, guest-agent exec), so `record_fingerprint` is skipped on gcp; a prepared reset
-  there restores the disk images but has no behavioural reading to compare against.
+  snapshot lists, guest-agent exec), so `record`/`check` are a note on gcp: a prepared reset
+  there restores the machine images but has no behavioural reading to compare against.
+
+Reset parity: every reset-shaped redeploy mode routes through the provider. PVE moves a disk
+back in place; a gcp machine image restores by RECREATING the instance, and the provider
+re-records the engine's and red01's re-assigned public addresses (only the engine's recreate
+may write the engine field — red01 also carries a public address). The mode refreshes the
+state document after the rollbacks, so the waits, the held red01 and the write-back all use
+the new addresses. `--mode reset`'s ladder is platform-complete: `tz-ready`/`tz-base` recreate
+through the provider and the third rung recreates the box from its GOLDEN IMAGE with the
+deploy's own creator, then runs the same post-`tz-base` convergence and re-takes the points.
+The health probe uses the platform's channel (gcp Windows: the sshd its startup script
+installs; PVE: the guest agent). `--mode prepared` resets the whole range — boxes, red01 and
+the engine — and holds red afterwards; `--mode resync` re-sets passwords over ssh on gcp.
+Taking a point stops the machine for the image and starts it again, so every point is a
+reboot: a multi-NIC guest whose deploy-written netplan did not mark the extra interfaces
+`optional: true` never finishes `systemd-networkd-wait-online` (no timeout, so the boot
+hangs) — the deploy writes them optional on gcp.
 
 ### gcp: instances.insert refuses the static regional-address attach on this project
 

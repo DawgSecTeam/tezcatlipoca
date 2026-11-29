@@ -448,8 +448,28 @@ def apply_team_boxes(ctx, sources):
     document.save()
 
 
-def windows_startup_script(features, admin_password):
-    # The gcp Windows boot channel: the GCE guest environment runs
+def recreate_box(ctx, target):
+    """Replace one team box from its golden image (the redeploy rebuild rung).
+
+    The deploy's own creator builds the replacement, so a rebuild is the box a deploy would
+    have produced; a Windows box then waits for its startup script's marker, which the
+    deploy's later phases normally do for the whole range at once.
+    """
+    from common.windows_ops import is_windows_template
+    from golden.golden_ops import windows_plan_features
+    creds = _creds()
+    name = _instance_name(_prefix(ctx), target)
+    if compute.instance(creds, name) is not None:
+        # The blast-radius rule: force-stop before deleting, never a graceful shutdown.
+        instance_ops.stop(creds, name)
+        instance_ops.delete(creds, name)
+    apply_team_boxes(ctx, None)
+    if is_windows_template(target["box"]["template"]):
+        windows_bootstrap(ctx, target,
+                          features=windows_plan_features(ctx.comp_dir, target["box"]["name"]))
+
+
+def windows_startup_script(features, admin_password):    # The gcp Windows boot channel: the GCE guest environment runs
     # windows-startup-script-ps1 as SYSTEM at EVERY boot, so the script must be
     # idempotent and marker-guarded the way a resume is. The body mirrors the proxmox
     # bootstrap_windows_box contract (defender off, RDP on, firewall profiles on,
@@ -666,17 +686,31 @@ def restore_point_rollback(ctx, target, name):
         meta=info.get("metadata") or {"items": []},
         can_ip_forward=bool(info.get("canIpForward")))
     # The engine's ephemeral address is not preserved by a recreate, and everything after a
-    # reset dials it from the state document.
+    # reset dials it from the state document. Only the engine's own recreate may write that
+    # field: red01 carries a public address too, and recording it here would send every later
+    # step to red01 instead of the engine.
     public = instance_ops.primary_nic_info(creds, instance).get("public") or ""
     comp_dir = getattr(ctx, "comp_dir", None)
     if public and comp_dir:
         from estate import state as estate_state
         document = estate_state.EstateState.load(comp_dir)
         identity = document.data.setdefault("identity", {})
-        if identity.get("engine_mgmt_ip") and identity["engine_mgmt_ip"] != public:
+        red = document.data.get("red") or {}
+        if (identity.get("scoring_vm_id") is not None
+                and int(target.get("vmid") or -1) == int(identity["scoring_vm_id"])
+                and identity.get("engine_mgmt_ip") != public):
             identity["engine_mgmt_ip"] = public
             document.save()
             print(f"  rollback  : engine address re-recorded as {public}")
+        elif (red.get("vmid") is not None
+              and int(target.get("vmid") or -1) == int(red["vmid"])):
+            # red01's public address is re-assigned as well, and the held-range steps and the
+            # re-arm dial the recorded one.
+            red.update(ip=public, red_ip=public)
+            if isinstance(red.get("c2"), dict):
+                red["c2"]["box"] = public
+            document.save()
+            print(f"  rollback  : red01 address re-recorded as {public}")
     print(f"  rollback  : {target['vm_name']} re-created from {name}")
     return created
 
