@@ -662,5 +662,39 @@ class StatusTests(unittest.TestCase):
         self.assertEqual(status["identity"], {"vmid": None, "ip": "", "node": None})
 
 
+class CallbackOctetTests(unittest.TestCase):
+    def test_gcp_dials_the_engine_at_two_and_proxmox_at_one(self):
+        # gcp's per-subnet .1 is the VPC gateway, so the engine — and every frozen matrix's
+        # callback — sits at .2. Checking a gcp matrix against .1 made the re-arm refuse a
+        # matrix the freeze had just built.
+        self.assertEqual(to._callback_octet("gcp"), "2")
+        self.assertEqual(to._callback_octet("proxmox"), "1")
+        self.assertEqual(to._callback_octet(""), "1")
+
+    def test_the_arm_checks_the_matrix_against_the_recorded_platform_octet(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            comp = compfile(tmp, "red.assume_breach full\nred.clef_url http://10.0.0.9:8080\n")
+            (comp / "red").mkdir(exist_ok=True)
+            manifest = comp / "red" / "manifest.json"
+            manifest.write_text(json.dumps(
+                {"boxes": {"192.168.101.2": {"stages": ["access", "channel"]}}}))
+            with mock.patch.object(sliver_ops, "sliver_enabled", return_value=True), \
+                 mock.patch.object(sliver_ops, "c2_plan",
+                                   return_value={"box": "1.2.3.4", "ports": {},
+                                                 "domain": "c2.demo."}), \
+                 mock.patch.object(to, "install_red_rules"), \
+                 mock.patch.object(to, "payloads_ready", return_value=True) as ready, \
+                 mock.patch.object(to, "bring_up_listeners"), \
+                 mock.patch.object(to, "seed_via_red01", return_value={"ok": True}), \
+                 mock.patch.object(to, "pull_manifest",
+                                   return_value={"path": str(manifest)}), \
+                 mock.patch.object(to, "_replay_account_modes"), \
+                 mock.patch.object(to, "_wipe_arming_traces"):
+                to.deploy_implants(comp, {"platform": "gcp", "red": {"red_ip": "1.2.3.4"},
+                                          "teams": {"team1": {"identifier": "101"}}},
+                                   ssh_key="/k")
+        self.assertEqual(ready.call_args.kwargs.get("gateway_octet"), "2")
+
+
 if __name__ == "__main__":
     unittest.main()

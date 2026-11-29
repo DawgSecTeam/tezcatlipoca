@@ -285,6 +285,12 @@ def bring_up_listeners(ssh_key, red_ip, *, runner=None):
     return proc
 
 
+def _callback_octet(platform):
+    """The engine's octet on a box's subnet: gcp's .1 is the VPC gateway, so the engine is .2
+    (the same offset common.targets.box_ip applies to the box band)."""
+    return "2" if platform == "gcp" else "1"
+
+
 def payloads_ready(ssh_key, red_ip, *, runner=None, gateway_octet="1"):
     """A resume/scrim reuses the matrix already built on red01; rebuilding 30 implants is hours.
 
@@ -753,7 +759,8 @@ def plant_assume_breach(ctx, *, runner=None, ssh_key=None, mythic=None,
             raise RuntimeError(f"pushing the C2 env file failed: {env_push.get('detail')}")
     verify_config_contract(ssh_key, red_ip, intended=cfg_path, runner=runner)
     if use_sliver:
-        if payloads_ready(ssh_key, red_ip, runner=runner):
+        octet = _callback_octet(getattr(ctx, "platform", ""))
+        if payloads_ready(ssh_key, red_ip, runner=runner, gateway_octet=octet):
             payload_manifest = pull_payload_manifest(ssh_key, red_ip, comp_dir,
                                                      runner=runner)
             # A frozen matrix says nothing about the daemon that has to answer it: red01 may
@@ -889,7 +896,8 @@ def deploy_implants(comp_dir, state, *, ssh_key, runner=None):
         # The arm plants what the rollback rolled back with the disk, so it must also check
         # the daemon that answers it: a rebooted red01 restores its listeners on whichever
         # of its Sliver servers gets there first, and a matrix is not a callback path.
-        if not payloads_ready(ssh_key, red_ip, runner=runner):
+        if not payloads_ready(ssh_key, red_ip, runner=runner,
+                              gateway_octet=_callback_octet(state.get("platform", ""))):
             raise RuntimeError(
                 f"red01 ({red_ip}) carries no frozen payload matrix — this range's prepared "
                 f"snapshots predate the C2 freeze; prepare it again with a deploy")

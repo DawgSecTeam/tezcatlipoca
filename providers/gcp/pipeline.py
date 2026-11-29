@@ -667,8 +667,9 @@ def restore_point_rollback(ctx, target, name):
     if info is None:
         raise SystemExit(f"  ERROR: {instance} is gone, so there is nothing to restore onto — "
                          f"redeploy the range.")
-    nics = [{"network": nic["network"], "subnetwork": nic["subnetwork"],
-             "networkIP": nic.get("networkIP")}
+    # `subnetwork` alone: instances.insert refuses a NIC that names both the network and its
+    # subnetwork, and instance_ops.nic() builds the create path the same way.
+    nics = [{"subnetwork": nic["subnetwork"], "networkIP": nic.get("networkIP")}
             for nic in info.get("networkInterfaces") or []]
     for nic, live in zip(nics, info.get("networkInterfaces") or []):
         if live.get("accessConfigs"):
@@ -683,7 +684,9 @@ def restore_point_rollback(ctx, target, name):
         machine=(info.get("machineType") or "").rsplit("/", 1)[-1] or "e2-standard-2",
         nics=nics, labels=info.get("labels") or {},
         network_tags=((info.get("tags") or {}).get("items") or ()),
-        meta=info.get("metadata") or {"items": []},
+        # items only: a live GET's metadata also carries a fingerprint, which is an
+        # output-only field on insert.
+        meta={"items": (info.get("metadata") or {}).get("items") or []},
         can_ip_forward=bool(info.get("canIpForward")))
     # The engine's ephemeral address is not preserved by a recreate, and everything after a
     # reset dials it from the state document. Only the engine's own recreate may write that
