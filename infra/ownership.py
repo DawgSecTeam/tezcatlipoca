@@ -202,10 +202,39 @@ def gc_orphan_volumes(node, vmid):
     return removed
 
 
+def _cluster_guest_holding(node, vmid):
+    """Any LXC container or cross-node QEMU/LXC guest owning `vmid` in this cluster.
+
+    `/nodes/{node}/qemu` lists only QEMU VMs on `node`; LXC containers on `node` and QEMU/LXC
+    guests on sibling cluster nodes share the same vmid namespace and shared storage pools.
+    Returns an info dict when `vmid` is claimed elsewhere, `False` when provably unowned, or
+    `None` when the cluster query failed (fail-closed: never GC blind).
+    """
+    try:
+        from infra.client import cluster_vms_for, node_routes_active
+        cluster = (cluster_vms_for(node) if node_routes_active()
+                   else proxmox_api("GET", "/cluster/resources", params={"type": "vm"}).get("data"))
+    except Exception:                                        # noqa: BLE001 - fail-closed
+        return None
+    if not isinstance(cluster, list):
+        return None
+    return next((g for g in cluster if int(g.get("vmid") or -1) == int(vmid)), False)
+
+
 def destroy_vm_if_exists(node, vmid, expect_tags=None, require_owned=False):
     vms = proxmox_api("GET", f"/nodes/{node}/qemu")["data"]
     vm = next((v for v in vms if v["vmid"] == vmid), None)
     if vm is None:
+        holder = _cluster_guest_holding(node, vmid)
+        if holder is None:
+            return
+        if holder:
+            if expect_tags is not None:
+                raise Refusal(
+                    saw=f"non-local or LXC guest vmid {vmid} ({holder.get('type')}/{holder.get('node')}:{holder.get('name')})",
+                    expected=f"no guest or a QEMU VM on {node} carrying this run's ownership tags",
+                    remedy="choose a distinct vmid block — LXC containers and sibling-node VMs are never touched")
+            return
         gc_orphan_volumes(node, vmid)
         return
     if expect_tags is not None:

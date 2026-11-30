@@ -14,6 +14,7 @@ from pathlib import Path
 from common.constants import (DEFAULT_ENGINE_MGMT_GW, ENGINE_TEMPLATE_NAME,
                               SNAP_BASE, SNAP_READY, red_bridge_name)
 from common.timing import timed
+from common.utils import run_concurrent
 from golden.golden_target_ops import _template_vmid_map
 from infra.ownership import Ownership, bridge_comment
 from multinode.placement_record import record_of, resolved_mgmt_bridge
@@ -234,15 +235,6 @@ def create_estate(ctx):
     # Read back after the cold boot: the NICs exist in the config from the PUT, but the
     # MAC list is what the netplan pins, and it must match the guests the boot surfaces.
     ctx.engine_nic_macs = estate_apply.engine_nic_macs(ctx.node, ctx.engine_vmid)
-
-
-def create_team_boxes(ctx, sources):
-    from estate import apply as estate_apply
-    cfg = config.active()
-    estate_apply.create_team_boxes(
-        ctx.document(), Ownership(ctx.comp_name, ctx.run_id), ctx.all_targets,
-        sources=sources, box_username=ctx.box_username, box_password=ctx.box_password,
-        ssh_public_key=cfg.ssh.public_key)
 
 
 def configure_engine_network(ctx, engine_ctx):

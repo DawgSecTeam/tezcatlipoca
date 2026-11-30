@@ -54,12 +54,15 @@ def load_targets(comp_dir, teams, boxes):
 # Refuses when boxes.json was reordered since deploy: vmid is positional, so a reorder
 # silently retargets a different VM.
     from estate import config, state
-    placement = state.EstateState.load(comp_dir).data.get("placement")
+    doc = state.EstateState.load(comp_dir).data
+    placement = doc.get("placement")
+    platform = (doc.get("identity") or {}).get("platform") or ""
     default_node = config.active().proxmox.node
     data = frozen_roster(comp_dir)
     if data is None:
         print("  (no frozen roster yet — deriving vmids from boxes.json order)")
-        return enumerate_targets(teams, boxes, placement=placement, default_node=default_node)
+        return enumerate_targets(teams, boxes, placement=placement, default_node=default_node,
+                                 platform=platform)
     current = [b["name"] for b in boxes]
     frozen_order = data.get("box_order") or []
     # Append-only is safe (vmid is positional, added boxes land after every frozen index); a
@@ -72,7 +75,8 @@ def load_targets(comp_dir, teams, boxes):
         )
     frozen = data.get("targets", {})
     result = []
-    for t in enumerate_targets(teams, boxes, placement=placement, default_node=default_node):
+    for t in enumerate_targets(teams, boxes, placement=placement, default_node=default_node,
+                               platform=platform):
         f = frozen.get(t["vm_name"])
         if f is not None:
             t = {**t, "vmid": f["vmid"], "ip": f.get("ip", t["ip"]),

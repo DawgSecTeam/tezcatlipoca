@@ -1,5 +1,6 @@
 """SSH helpers via the scoring-engine gateway and the state document's engine context."""
 
+import os
 import subprocess
 import time
 from pathlib import Path
@@ -12,6 +13,13 @@ from common.windows_ops import is_windows_template
 from estate import config
 
 DEFAULT_KNOWN_HOSTS = str(Path.home() / ".tezcatlipoca" / "known_hosts")
+
+
+def _control_template(kh):
+    control = Path(kh).parent / "cm-%C"
+    if len(str(control)) > 85:
+        control = Path("/tmp") / f"tz-cm-{os.getuid()}-%C"
+    return control
 
 
 def _engine_opts(known_hosts=None, host=None):
@@ -34,9 +42,7 @@ def _engine_opts(known_hosts=None, host=None):
         # characters and OpenSSH appends a suffix, so a deep $HOME still overflows (~120
         # bytes under a 48-character state dir): ssh then dies before connecting, which reads
         # as "box not reachable" for the whole timeout (2026-11-09, second time).
-        control = Path(kh).parent / "cm-%C"
-        if len(str(control)) > 85:
-            control = Path("/tmp") / f"tz-cm-{os.getuid()}-%C"
+        control = _control_template(kh)
         opts += ["-o", "ControlMaster=auto",
                  "-o", f"ControlPath={control}",
                  "-o", "ControlPersist=900"]
@@ -117,11 +123,18 @@ def forget_engine_host_key(ip, known_hosts=None):
 def _master_sockets(kh, ip):
     # The socket is named by ssh's own %C hash, so the old `cm-<ip>-*` glob could never match it;
     # `ssh -G` prints the expanded ControlPath, letting ssh keep ownership of the hash algorithm.
-    r = subprocess.run(["ssh", "-G", "-o", f"ControlPath={Path(kh).parent / 'cm-%C'}",
-                        f"{config.active().engine.username}@{ip}"],
-                       capture_output=True, text=True, timeout=10)
-    return [Path(line.split(" ", 1)[1]) for line in (r.stdout or "").splitlines()
-            if line.startswith("controlpath ") and Path(line.split(" ", 1)[1]).exists()]
+    candidates = {Path(kh).parent / "cm-%C", Path("/tmp") / f"tz-cm-{os.getuid()}-%C"}
+    found = []
+    for tpl in sorted(candidates, key=str):
+        r = subprocess.run(["ssh", "-G", "-o", f"ControlPath={tpl}",
+                            f"{config.active().engine.username}@{ip}"],
+                           capture_output=True, text=True, timeout=10)
+        for line in (r.stdout or "").splitlines():
+            if line.startswith("controlpath "):
+                p = Path(line.split(" ", 1)[1])
+                if p.exists() and p not in found:
+                    found.append(p)
+    return found
 
 
 def ssh_via_gateway(ctx, target_ip, cmd, timeout=60, user="ubuntu"):

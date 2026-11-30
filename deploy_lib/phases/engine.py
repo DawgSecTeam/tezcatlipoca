@@ -36,8 +36,14 @@ def build_satellite_jumps(ctx, apply_ctx):
 # fail-loud: nothing downstream (golden plants, nakon, scoring) works without the engine -> jump -> satellite-bridge paths.
     # A satellite team's gateway is its jump, so the jump needs the C2 callback DNAT to carry
     # a payload's check-in to red01 (phase 7 would otherwise install it only on the engine).
-    from red import gaia_ops
+    from common.utils import stages_red
+    from red import c3rberus_ops, gaia_ops, sliver_ops
     callback_port = gaia_ops.c2_plan(ctx.comp_dir)["callback_port"]
+    callback_ports = {}
+    if stages_red(ctx.comp_dir) and sliver_ops.sliver_enabled(ctx.comp_dir):
+        callback_ports.update(sliver_ops.transport_ports())
+    if c3rberus_ops.selected(ctx.comp_dir):
+        callback_ports = c3rberus_ops.listener_ports(callback_ports)
     with timed(ctx.comp_dir, 2, "jump_vms", f"x{len(ctx.placement['satellites'])}"):
         build_jump_vms(ctx.placement, ctx.engine_vmid, engine_build_ctx(ctx), ctx.comp_name,
                        ctx.engine_mgmt_ip,
@@ -45,7 +51,8 @@ def build_satellite_jumps(ctx, apply_ctx):
                                        or DEFAULT_ENGINE_MGMT_GW),
                        run_id=ctx.run_id,
                        red_segment=red_segment_from_env(),
-                       callback_port=callback_port)
+                       callback_port=callback_port,
+                       callback_ports=callback_ports or None)
     with timed(ctx.comp_dir, 2, "routing_converge"):
         verify_satellite_routing(ctx.placement, apply_ctx)
     document = ctx.document()
@@ -76,8 +83,10 @@ def phase2_engine_template(ctx):
     # Fresh engine VM => new host key; drop any stale pin so accept-new re-pins it.
     forget_engine_host_key(apply_ctx["scoring_engine_ip"])
     with timed(ctx.comp_dir, 2, "wait_engine_ssh", apply_ctx["scoring_engine_ip"]):
-        wait_for_ssh(apply_ctx["ssh_key_path"], apply_ctx["vm_username"],
-                     apply_ctx["scoring_engine_ip"], timeout=300)
+        if wait_for_ssh(apply_ctx["ssh_key_path"], apply_ctx["vm_username"],
+                        apply_ctx["scoring_engine_ip"], timeout=300) is False:
+            raise RuntimeError(
+                f"Scoring engine at {apply_ctx['scoring_engine_ip']} never accepted SSH within 300s")
     with timed(ctx.comp_dir, 2, "engine_network"):
         configure_engine_network(ctx, apply_ctx)
     if ctx.placement and ctx.placement["satellites"]:

@@ -49,10 +49,12 @@ def team_tag(comp_id, identifier):
     return f"tag:comp-{comp_id}-team-{identifier}"
 
 
-def router_node_name(comp_id):
+def router_node_name(comp_id, run_id=""):
     # A competition name with a space ("CDE 2026") is not a hostname; tailscale
     # rejects it outright (live: cde-2026 deploy, 2026-10-19).
-    return f"eng-{comp_slug(comp_id)}"
+    suffix = "".join(c for c in str(run_id or "").lower().removeprefix("run-")
+                     if c in "0123456789abcdef")[:8]
+    return f"eng-{comp_slug(comp_id)}-{suffix}" if suffix else f"eng-{comp_slug(comp_id)}"
 
 
 def load_roster(comp_dir):
@@ -204,12 +206,13 @@ def render_policy(full_access_users, comps, preserved_grants=None, preserved_gro
     for g in (preserved_grants or []):
         out.append(f"    {json.dumps(g)},")
     for comp in sorted(comps, key=lambda c: c["comp_id"]):
-        ip = comp["engine_ip"]
-        scoreboard = f'"{ip if ip.startswith("10.0.0.") else "10.0.0." + ip}"'
+        ip = str(comp["engine_ip"])
+        scoreboard = f'"{ip if "." in ip else "10.0.0." + ip}"'
+        user_prefix = comp.get("user_prefix") or comp["comp_id"]
         for team in sorted(comp["teams"], key=lambda t: str(t["identifier"])):
             if not team["participants"]:
                 continue
-            srcs = ", ".join(f'"comp-{comp["comp_id"]}-{p}@"'
+            srcs = ", ".join(f'"comp-{user_prefix}-{p}@"'
                              for p in sorted(team["participants"]))
             out.append(f'    {{"src": [{srcs}], '
                        f'"dst": ["{team_subnet(team["identifier"])}"], "ip": ["*"]}},')
@@ -219,10 +222,12 @@ def render_policy(full_access_users, comps, preserved_grants=None, preserved_gro
     return "\n".join(out) + "\n"
 
 
-def remote_access_firewall_script(local_ids, satellite_ids, engine_mgmt_ip):
+def remote_access_firewall_script(local_ids, satellite_ids, engine_mgmt_ip,
+                                  platform="proxmox"):
     # iptables-restore-free re-assert script for the ENGINE (idempotent -C || -A). Local teams:
-    # SNAT to 192.168.<id>.1, which the engine owns on its team bridges. Satellite teams: SNAT to
+    # SNAT to the engine's team gateway (.1 on Proxmox, .2 on GCP). Satellite teams: SNAT to
     # the ENGINE'S MGMT IP — the jump owns .1 there and its own rule finishes the job.
+    from common.utils import engine_team_gateway
     lines = ["#!/bin/bash",
              "# Re-asserted on every interface change (range-remote-access-monitor.service) and "
              "every 30s as a fallback (range-remote-access.timer): tailnet -> team "
@@ -230,7 +235,7 @@ def remote_access_firewall_script(local_ids, satellite_ids, engine_mgmt_ip):
              f"iptables -C FORWARD -s {TAILNET_SRC} -d 192.168.0.0/16 -j ACCEPT 2>/dev/null || "
              f"iptables -A FORWARD -s {TAILNET_SRC} -d 192.168.0.0/16 -j ACCEPT"]
     for identifier in local_ids:
-        gw = f"192.168.{identifier}.1"
+        gw = engine_team_gateway(identifier, platform)
         lines.append(
             f"iptables -t nat -C POSTROUTING -s {TAILNET_SRC} -d {team_subnet(identifier)} "
             f"-j SNAT --to-source {gw} 2>/dev/null || "
@@ -454,19 +459,23 @@ def _apply_policy(full_access, comps):
                          "config.yaml.bak-tezcatlipoca-20261008 there).")
 
 
-def policy_upsert_comp(comp_id, engine_ip, teams):
+def policy_upsert_comp(comp_id, engine_ip, teams, *, policy_key="", user_prefix=""):
     # teams: [{"identifier", "participants"}] — insert/replace this comp's entry and re-apply.
+    key = policy_key or comp_id
     state = _read_policy_state()
-    state.setdefault("comps", {})[comp_id] = {"engine_ip": engine_ip, "teams": teams}
+    entry = {"engine_ip": engine_ip, "teams": teams}
+    if user_prefix and user_prefix != key:
+        entry["user_prefix"] = user_prefix
+    state.setdefault("comps", {})[key] = entry
     _write_policy_state(state)
     _apply_policy(state["full_access"], [dict(v, comp_id=k)
                                          for k, v in sorted(state["comps"].items())])
 
 
-def route_conflicts(comp_id, planned_identifiers):
+def route_conflicts(comp_id, planned_identifiers, *, router_name=""):
     # Advertised subnet routes from OTHER nodes overlapping this deploy's team subnets: two routers
     # advertising the same /24 are one HA route group, so this is a refusal. Our own router is excluded.
-    ours = router_node_name(comp_id)
+    ours = router_name or router_node_name(comp_id)
     conflicts = []
     entries = hs_json("nodes list-routes")
     for entry in entries:
@@ -503,11 +512,11 @@ def engine_tailscale_enrolled(ctx, server_url):
     return host in (control_url, (tailnet.get("Name") or "").rstrip("/"))
 
 
-def enroll_engine_router(ctx, comp_id, all_identifiers):
+def enroll_engine_router(ctx, comp_id, all_identifiers, *, router_name=""):
     # Install (once) + enroll/update the engine as tag:range-router advertising every team subnet; a fresh single-use key each run is deliberate.
     server_url = config.require("headscale.url").rstrip("/")
     routes = ",".join(team_subnet(i) for i in all_identifiers)
-    hostname = router_node_name(comp_id)
+    hostname = router_name or router_node_name(comp_id)
     if not engine_tailscale_enrolled(ctx, server_url):
         print("  Installing tailscale on the engine (first run)...")
         _engine_cmd(ctx, TAILSCALE_INSTALL_CMD, timeout=900, step="install tailscale")
@@ -528,10 +537,12 @@ def enroll_engine_router(ctx, comp_id, all_identifiers):
                 step="tailscale status confirm")
 
 
-def push_remote_access_firewall(tf_ctx, engine_mgmt_ip, local_ids, satellite_ids):
+def push_remote_access_firewall(tf_ctx, engine_mgmt_ip, local_ids, satellite_ids,
+                                platform="proxmox"):
     # A separate unit from the template's range-firewall.sh so the engine template hash never moves;
     # `tf_ctx` is the engine connection dict every engine SSH hop takes.
-    script = remote_access_firewall_script(local_ids, satellite_ids, engine_mgmt_ip)
+    script = remote_access_firewall_script(local_ids, satellite_ids, engine_mgmt_ip,
+                                           platform=platform)
     service, timer = remote_access_systemd_units()
     monitor_script = remote_access_monitor_script()
     monitor_unit = remote_access_monitor_unit()
@@ -581,6 +592,12 @@ def setup_remote_access(ctx):
     # Every identifier below (headscale user, node tag, policy key) is an identifier, not a
     # display name: slug once here so the policy/teardown agree with the deploy.
     comp_id = comp_slug(ctx.comp_name)
+    run_id = getattr(ctx, "run_id", "") or ""
+    run_suffix = "".join(c for c in str(run_id).lower().removeprefix("run-")
+                         if c in "0123456789abcdef")[:8]
+    scope_key = f"{comp_id}-{run_suffix}" if run_suffix else comp_id
+    router_name = router_node_name(comp_id, run_id)
+    platform = getattr(ctx, "platform", "") or "proxmox"
     teams = _comp_teams(ctx)
     all_ids = [t["identifier"] for t in teams]
     engine_ip = ctx.tf_ctx.get("scoring_engine_ip") or ctx.engine_mgmt_ip
@@ -590,9 +607,9 @@ def setup_remote_access(ctx):
     satellite_ids = [i for i in all_ids if team_slots.get(team_keys_by_id.get(i), 0) != 0]
     local_ids = [i for i in all_ids if i not in satellite_ids]
 
-    print(f"  Remote access: enrolling engine router '{router_node_name(comp_id)}' at "
+    print(f"  Remote access: enrolling engine router '{router_name}' at "
           f"{env['TEZ_HEADSCALE_URL']}")
-    conflicts = route_conflicts(comp_id, all_ids)
+    conflicts = route_conflicts(comp_id, all_ids, router_name=router_name)
     if conflicts:
         raise SystemExit(
             "  ERROR: headscale already has live subnet route(s) overlapping this "
@@ -602,15 +619,16 @@ def setup_remote_access(ctx):
             + "\n  Tear down the other range first, or move this competition to "
               "disjoint team identifiers (TEZ_TEAM_IDENTIFIERS).")
 
-    enroll_engine_router(ctx.tf_ctx, comp_id, all_ids)
+    enroll_engine_router(ctx.tf_ctx, comp_id, all_ids, router_name=router_name)
     print("  Pushing range-remote-access units (tailnet->team SNAT: re-asserted on interface "
           "change, 30s timer fallback)...")
-    push_remote_access_firewall(ctx.tf_ctx, ctx.engine_mgmt_ip, local_ids, satellite_ids)
+    push_remote_access_firewall(ctx.tf_ctx, ctx.engine_mgmt_ip, local_ids, satellite_ids,
+                                platform=platform)
 
     entries = []
     for team in teams:
         for person in team["participants"]:
-            user = f"comp-{comp_id}-{person}"
+            user = f"comp-{scope_key}-{person}"
             uid = _ensure_user(user)
             ttl = config.active().headscale.key_ttl
             # Deliberately UNTAGGED: headscale v0.29 does not expand tag sources into routers'
@@ -620,7 +638,8 @@ def setup_remote_access(ctx):
                             "user": user})
     policy_upsert_comp(comp_id, engine_ip,
                        [{"identifier": t["identifier"], "participants": t["participants"]}
-                        for t in teams])
+                        for t in teams],
+                       policy_key=scope_key, user_prefix=scope_key)
 
     out_dir = ctx.comp_dir / "remote-access"
     out_dir.mkdir(exist_ok=True)
@@ -633,8 +652,9 @@ def setup_remote_access(ctx):
     ctx.state["remote_access"] = {
         "enabled": True,
         "comp_id": comp_id,
+        "policy_key": scope_key,
         "engine_ip": engine_ip,
-        "router_node": router_node_name(comp_id),
+        "router_node": router_name,
         "teams": {team_keys_by_id[t["identifier"]]: t["identifier"] for t in teams},
         "participants": [e["user"] for e in entries],
     }
@@ -662,11 +682,13 @@ def teardown_remote_access(comp_dir, state=None):
     except (subprocess.SubprocessError, ValueError, OSError, KeyError) as e:
         print(f"  WARNING: could not delete the engine's headscale node: {e}")
     # headscale refuses `users destroy` while the user still owns nodes, so devices go first.
+    owned_users = set(ra.get("participants") or [])
+    policy_key = ra.get("policy_key") or comp_id
     try:
-        prefix = f"comp-{comp_id}-"
+        prefix = f"comp-{policy_key}-"
         for entry in hs_json("nodes list"):
             owner = (entry.get("user") or {}).get("name") or ""
-            if owner.startswith(prefix):
+            if owner in owned_users or (not owned_users and owner.startswith(prefix)):
                 hs_cli(f"nodes delete -i {entry['id']} --force")
                 print(f"  Deleted participant device '{entry.get('name')}' "
                       f"(user {owner}).")
@@ -680,8 +702,8 @@ def teardown_remote_access(comp_dir, state=None):
             print(f"  WARNING: could not delete headscale user '{user}': {e}")
     try:
         state = _read_policy_state()
-        if comp_id in state.get("comps", {}):
-            del state["comps"][comp_id]
+        if policy_key in state.get("comps", {}):
+            del state["comps"][policy_key]
             _write_policy_state(state)
             _apply_policy(state["full_access"], [dict(v, comp_id=k)
                                                  for k, v in sorted(state["comps"].items())])
@@ -700,7 +722,8 @@ def verify_remote_access(state, comp_id, planned_identifiers):
     if ra.get("comp_id") != comp_id:
         problems.append(f"state names comp '{ra.get('comp_id')}', expected '{comp_id}'")
     try:
-        found = route_conflicts(comp_id, planned_identifiers)
+        found = route_conflicts(comp_id, planned_identifiers,
+                                router_name=ra.get("router_node") or "")
     except (subprocess.SubprocessError, ValueError, OSError) as e:
         return None, [f"headscale unreachable for route check: {e}"]
     if found:

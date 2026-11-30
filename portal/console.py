@@ -94,13 +94,16 @@ def upstream_url(node, vmid, port, ticket):
             f"/vncwebsocket?port={int(port)}&vncticket={quote(ticket, safe='')}")
 
 
+MAX_WS_FRAME = 16 * 1024 * 1024  # 16 MiB bounds memory per active VNC relay
+
+
 async def _default_connect(url, headers, node):
     from websockets.asyncio.client import connect
 
     # ping_interval=None: pveproxy never answers pings, and a missed pong tears down a healthy
     # console mid-session.
     ws = await connect(url, additional_headers=headers, ssl=_ssl_context(),
-                       subprotocols=["binary"], max_size=None, ping_interval=None,
+                       subprotocols=["binary"], max_size=MAX_WS_FRAME, ping_interval=None,
                        open_timeout=15)
     try:
         sslobj = ws.transport.get_extra_info("ssl_object")
@@ -173,8 +176,12 @@ class ConsoleBroker:
                 if msg["type"] == "websocket.disconnect":
                     return
                 if msg.get("bytes") is not None:
+                    if len(msg["bytes"]) > MAX_WS_FRAME:
+                        return
                     await upstream.send(msg["bytes"])
                 elif msg.get("text") is not None:
+                    if len(msg["text"]) > MAX_WS_FRAME:
+                        return
                     await upstream.send(msg["text"])
 
         async def pve_to_browser():

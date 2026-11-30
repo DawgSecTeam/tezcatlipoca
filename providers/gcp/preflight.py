@@ -7,12 +7,13 @@ quota headroom, and the headscale contract.
 """
 
 from providers.gcp import compute
-from providers.gcp.naming import LABEL_COMP, LABEL_RUN
+from providers.gcp.naming import LABEL_COMP, LABEL_ROLE, LABEL_RUN
 from providers.gcp.client import gapi
 
 
 def run_capacity_preflight(ctx, comp_dir, from_phase):
     if from_phase <= 2:
+        from infra.gates import catalog_gate
         creds = compute.session()
         _matrix_gate(ctx)
         _image_map_gate(creds, ctx)
@@ -20,6 +21,7 @@ def run_capacity_preflight(ctx, comp_dir, from_phase):
         _nic_gate(ctx)
         _quota_gate(creds, ctx)
         _headscale_gate(ctx)
+        catalog_gate(comp_dir)
 
 
 def _matrix_gate(ctx):
@@ -32,6 +34,10 @@ def _matrix_gate(ctx):
                 f"run on GCP at all)")
         if box.get("unmanaged"):
             problems.append(f"{box['name']}: unmanaged appliance boxes have no gcp path")
+        if int(box.get("last_octet") or 0) >= 253:
+            problems.append(
+                f"{box['name']}: last_octet {box['last_octet']} shifts to "
+                f".{int(box['last_octet']) + 1} on gcp, which GCE reserves (.254/.255)")
     # Windows boxes: the boot-time channel IS implemented (windows_startup_script bakes
     # the proxmox bootstrap contract into windows-startup-script-ps1 metadata; the gcp
     # guest environment runs it as SYSTEM at first boot) — a stale refusal here used to
@@ -62,22 +68,31 @@ def _leftover_gate(creds, ctx):
     this run's own interrupted attempt (same comp, same run id), which phase 1 reclaims
     the way the proxmox flow reclaims its interrupted clones: a comp dir keeps one run
     id, so tz-run == ours is a crash leftover, not a live concurrent range."""
-    from common.constants import comp_slug
+    from common.constants import GOLDEN_TAG, comp_slug
     from providers.gcp import naming
     slug = comp_slug(ctx.comp_name)
     # The gates run BEFORE the secrets mint mints/reuses the run id, so the identity comes
     # from the same source the mint reads: the state document's persisted run id.
     mine_hex = naming.run_hex((ctx.previous_state or {}).get("run_id")
                               or getattr(ctx, "run_id", ""))
-    others, ours = [], []
-    for info in compute.instances(creds, [(LABEL_COMP, slug)]):
+    others, ours, kept = [], [], []
+    live_instances = compute.instances(creds, [(LABEL_COMP, slug)])
+    live_runs = {(i.get("labels") or {}).get(LABEL_RUN) for i in live_instances}
+    for info in live_instances:
         run = (info.get("labels") or {}).get(LABEL_RUN) or "?"
         (ours if run == mine_hex else others).append(f"instance {info['name']} (run {run})")
     for info in (gapi(creds, "GET", "global/images",
                      params={"filter": f"labels.{LABEL_COMP}={slug}",
                              "maxResults": 500}).get("items") or []):
-        run = (info.get("labels") or {}).get(LABEL_RUN) or "?"
-        (ours if run == mine_hex else others).append(f"image {info['name']} (run {run})")
+        labels = info.get("labels") or {}
+        run = labels.get(LABEL_RUN) or "?"
+        role = labels.get(LABEL_ROLE) or ""
+        if run == mine_hex:
+            ours.append(f"image {info['name']} (run {run})")
+        elif role in (GOLDEN_TAG, "engine-template") and run not in live_runs:
+            kept.append(f"image {info['name']} (run {run})")
+        else:
+            others.append(f"image {info['name']} (run {run})")
     if others:
         raise SystemExit(
             f"  ERROR: this competition already has a gcp range standing (another run):\n      - "
@@ -85,6 +100,9 @@ def _leftover_gate(creds, ctx):
             + "\n      A deploy never destroys a leftover range. Reclaim it with "
               f"destroy-competition.py (--comp-dir {ctx.comp_dir}), or resume the run "
               f"that owns it.")
+    if kept:
+        print(f"  Preflight: {len(kept)} kept template image(s) from a prior --teams-only "
+              f"run available for hash-verified adoption")
     if ours:
         print(f"  Preflight: {len(ours)} interrupted piece(s) of THIS run standing — "
               f"phase 1 reclaims them")
@@ -116,7 +134,7 @@ def _quota_gate(creds, ctx):
     global_quota = {q["metric"]: q for q in gapi(creds, "GET", "")["quotas"]}
 
     teams = len(ctx.teams)
-    goldens = len({box["template"] for box in ctx.boxes})
+    goldens = len(ctx.boxes)
     # The transient engine-template build VM is counted too: the bake holds its
     # 4 CPUs / 40 GB / ephemeral address while the engine and red01 stand.
     cpus = sum(box["cpu"] for box in ctx.boxes) * teams \

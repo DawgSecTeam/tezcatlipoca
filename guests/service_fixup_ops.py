@@ -21,13 +21,25 @@ class _ServiceFixup(NamedTuple):
     build: Callable[[dict[str, str]], list[str]] | None = None
 
 
+def _sql_escape(value):
+    return str(value).replace("\\", "\\\\").replace("'", "\\'")
+
+
+def _chpasswd_line(username, password):
+    pw = str(password)
+    if "'" not in pw and "\n" not in pw and "\r" not in pw:
+        return f"echo '{username}:{pw}' | sudo chpasswd"
+    b64 = base64.b64encode(f"{username}:{pw}\n".encode()).decode()
+    return f"echo '{b64}' | base64 -d | sudo chpasswd"
+
+
 def _credlist_account_lines(creds):
 # One generator, two call sites (prologue + postfix); the duplicate pair that stays in the
 # emitted lines is part of the captured golden.
     lines = []
     for username, password in creds.items():
         lines.append(f"sudo useradd -m -s /bin/bash {username} 2>/dev/null || true")
-        lines.append(f"echo '{username}:{password}' | sudo chpasswd")
+        lines.append(_chpasswd_line(username, password))
     return lines
 
 
@@ -47,10 +59,11 @@ def _mysql_fixup(creds):
         "cat > /tmp/setup_mysql.sql << 'SQLEOF'",
     ]
     for idx, (username, password) in enumerate(creds.items()):
-        lines.append(f"CREATE USER IF NOT EXISTS '{username}'@'%' IDENTIFIED BY '{password}';")
+        esc_user, esc_pw = _sql_escape(username), _sql_escape(password)
+        lines.append(f"CREATE USER IF NOT EXISTS '{esc_user}'@'%' IDENTIFIED BY '{esc_pw}';")
         grant = "GRANT ALL PRIVILEGES ON *.* TO '{}'@'%' WITH GRANT OPTION;" if idx == 0 \
             else "GRANT ALL PRIVILEGES ON *.* TO '{}'@'%';"
-        lines.append(grant.format(username))
+        lines.append(grant.format(esc_user))
     lines.extend([
         "FLUSH PRIVILEGES;",
         "SQLEOF",
@@ -339,8 +352,9 @@ def mysql_credlist_reensure_script(cred_items):
     lines = ["#!/bin/bash", "set -e", ""]
     lines.append("cat > /tmp/tz-credlist.sql << 'SQLEOF'")
     for username, password in cred_items:
-        lines.append(f"CREATE USER IF NOT EXISTS '{username}'@'%' IDENTIFIED BY '{password}';")
-        lines.append(f"GRANT ALL PRIVILEGES ON *.* TO '{username}'@'%';")
+        esc_user, esc_pw = _sql_escape(username), _sql_escape(password)
+        lines.append(f"CREATE USER IF NOT EXISTS '{esc_user}'@'%' IDENTIFIED BY '{esc_pw}';")
+        lines.append(f"GRANT ALL PRIVILEGES ON *.* TO '{esc_user}'@'%';")
     lines.append("FLUSH PRIVILEGES;")
     lines.append("SQLEOF")
     lines.append("chmod 600 /tmp/tz-credlist.sql")
@@ -386,6 +400,16 @@ def reensure_mysql_credlist_users(comp_dir, targets, ctx, box_creds):
             with PRINT_LOCK:
                 print(f"    Credlist SQL users ensured on {t['ip']}")
         except Exception as e:
+            if (ctx or {}).get("platform") == "gcp":
+                retry = ssh_via_gateway(ctx, t["ip"], deploy_cmd, timeout=120,
+                                        user=ctx.get("box_username", "ubuntu"))
+                with PRINT_LOCK:
+                    if retry.returncode == 0:
+                        print(f"    Credlist SQL users ensured on {t['ip']} (ssh retried)")
+                    else:
+                        print(f"    Credlist SQL re-ensure still failing on {t['ip']}: "
+                              f"rc={retry.returncode} {retry.stderr.strip()[:160]}")
+                return
             root_script = re.sub(r"\bsudo ", "", script_content)
             try:
                 rc, _out, err = guest_agent_exec_root(t.get("node") or default_node,

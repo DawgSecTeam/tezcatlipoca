@@ -66,7 +66,7 @@ def read_event_conf(ctx):
 
 
 def _quotient_ctx(teams, boxes, event_name, admin_password, scoring_password,
-                  inject_password):
+                  inject_password, platform="proxmox"):
     return {
         "teams": {team_key: team_data["identifier"] for team_key, team_data in teams.items()},
         "boxes_per_team": boxes,
@@ -75,7 +75,15 @@ def _quotient_ctx(teams, boxes, event_name, admin_password, scoring_password,
         "quotient_admin_password": admin_password,
         "quotient_scoring_password": scoring_password or admin_password,
         "inject_password": inject_password,
+        "platform": platform or "proxmox",
     }
+
+
+def _resolve_platform(comp_dir, ctx):
+    if (ctx or {}).get("platform"):
+        return ctx["platform"]
+    from estate import state as estate_state
+    return (estate_state.read_flat(comp_dir) or {}).get("platform") or "proxmox"
 
 
 def _write_event_conf(ctx, event_conf_toml):
@@ -106,7 +114,8 @@ def ensure_event_conf_current(comp_dir, teams, boxes, ctx, event_name, admin_pas
         return None
     desired_toml = toml.dumps(build_event_conf(
         _quotient_ctx(teams, boxes, event_name, admin_password, scoring_password,
-                      inject_password), box_services))
+                      inject_password, platform=_resolve_platform(comp_dir, ctx)),
+        box_services))
     try:
         import tomllib
         live = tomllib.loads(_run_engine_cmd(
@@ -153,7 +162,8 @@ def push_event_conf(comp_dir, teams, boxes, ctx, event_name, admin_password,
     box_services = json.loads((comp_dir / "box_services.json").read_text())
 
     event_conf = build_event_conf(_quotient_ctx(teams, boxes, event_name, admin_password,
-                                                scoring_password, inject_password),
+                                                scoring_password, inject_password,
+                                                platform=_resolve_platform(comp_dir, ctx)),
                                   box_services)
     _write_event_conf(ctx, toml.dumps(event_conf))
 

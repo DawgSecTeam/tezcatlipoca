@@ -20,6 +20,7 @@ Environment (set by portal_ops in /opt/tez-portal/.env and compose.yaml):
   PORTAL_DIST        the built frontend (portal/frontend, Vite)       default ./frontend/dist
 """
 
+import asyncio
 import json
 import os
 import threading
@@ -45,6 +46,9 @@ DIST_DIR = Path(__file__).resolve().parent / "frontend" / "dist"
 SESSION_MAX_AGE = 12 * 3600
 LOGIN_WINDOW = 300       # seconds
 LOGIN_MAX_FAILS = 10     # per client IP per window
+CONSOLE_WINDOW = 60      # seconds
+CONSOLE_MAX_MINTS = 30   # per authenticated session per window
+GATE_POLL_S = 2.0        # out-of-band portal-access.py close detection interval
 
 
 # state/access.json: {open, opened_at, opened_by} — re-read per request, because the CLI
@@ -186,6 +190,8 @@ def create_app(config_path, event_conf_path, state_dir, secret_key, *, broker=No
     gate = AccessGate(state_dir, default_open=default_open)
     log = AccessLog(state_dir)
     limiter = limiter or LoginLimiter()
+    console_limiter = LoginLimiter(window=CONSOLE_WINDOW, max_fails=CONSOLE_MAX_MINTS)
+    active_team_sockets = set()
     broker = broker if broker is not None else ConsoleBroker(config.get("nodes") or {})
     requests_store = ResetRequests(state_dir)
     if ops_url and ops_token:
@@ -339,6 +345,10 @@ def create_app(config_path, event_conf_path, state_dir, secret_key, *, broker=No
         if not broker.available(box):
             return err(503, "console access is not configured for this competition")
         owner = f"{s['user']}:{s['iat']}"
+        if console_limiter.blocked(owner):
+            log.write("console_rate_limited", user=s["user"], team=team_key, box=box["name"])
+            return err(429, "too many console requests — wait a moment")
+        console_limiter.fail(owner)
         try:
             minted = await broker.mint(box, owner)
         except ConsoleError as e:
@@ -369,12 +379,32 @@ def create_app(config_path, event_conf_path, state_dir, secret_key, *, broker=No
         wanted = websocket.scope.get("subprotocols") or []
         await websocket.accept(subprotocol="binary" if "binary" in wanted else None)
         started = time.time()
+        is_team = s.get("role") == "team"
+        if is_team:
+            active_team_sockets.add(websocket)
+
+        async def _watch_gate():
+            while gate.get()["open"]:
+                await asyncio.sleep(GATE_POLL_S)
+
+        relay_task = asyncio.create_task(broker.relay(websocket, entry))
+        watch_task = asyncio.create_task(_watch_gate()) if is_team else None
+        tasks = [relay_task] + ([watch_task] if watch_task else [])
         try:
-            await broker.relay(websocket, entry)
+            done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            for p in pending:
+                p.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+            if relay_task in done and relay_task.exception() is not None:
+                raise relay_task.exception()
+            if watch_task and watch_task in done:
+                log.write("console_revoked", user=s.get("user"), box=entry.get("box"),
+                          why="access_closed")
         except Exception as e:  # noqa: BLE001 - logged; the browser sees the close
             log.write("console_error", user=s.get("user"), box=entry.get("box"),
                       error=f"{type(e).__name__}: {e}"[:200])
         finally:
+            active_team_sockets.discard(websocket)
             log.write("console_close", user=s.get("user"), box=entry.get("box"),
                       seconds=int(time.time() - started))
             try:
@@ -407,6 +437,12 @@ def create_app(config_path, event_conf_path, state_dir, secret_key, *, broker=No
         except ValueError:
             return err(400, "expected JSON")
         data = gate.set(bool(body.get("open")), s["user"])
+        if not data["open"]:
+            for ws in list(active_team_sockets):
+                try:
+                    await ws.close(code=4423)
+                except Exception:  # noqa: BLE001
+                    pass
         log.write("gate", user=s["user"], open=data["open"])
         return data
 

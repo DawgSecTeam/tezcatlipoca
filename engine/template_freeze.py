@@ -149,11 +149,12 @@ def template_stamp_current(node, vmid, expected_hash):
     return bool(expected_hash) and stored_template_hash(node, vmid) == expected_hash
 
 
-def engine_hash_inputs(base_engine_vm_id, quotient_ref, bootstrap_func):
+def engine_hash_inputs(base_engine_vm_id, quotient_ref, bootstrap_func, *, platform="proxmox"):
     return _split_inputs(
         {
             "base_engine_vm_id": int(base_engine_vm_id),
             "quotient_ref": (quotient_ref or "").strip(),
+            "platform": (platform or "proxmox").strip(),
         },
         {
             # The clean step shapes the template disk as much as bootstrap does.

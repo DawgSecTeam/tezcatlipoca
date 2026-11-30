@@ -167,15 +167,25 @@ def _artifact_probes(comp_dir):
     The liveness probe is platform-typed: a recorded range's own identity decides which
     backend can see its machines.
     """
+    import inspect
     from providers import platform_from_state, resolve
-    impl = resolve(platform_from_state(comp_dir))
+    platform = platform_from_state(comp_dir)
+    impl = resolve(platform)
 
     def vmids_from_state():
         from estate.state import team_vmids
         return team_vmids(comp_dir)
 
+    def vm_exists():
+        fn = impl.live_unit_numbers
+        if inspect.signature(fn).parameters:
+            from estate.state import read_flat
+            flat = read_flat(comp_dir) or {}
+            return fn(comp_name=flat.get("comp_name") or "", run_id=flat.get("run_id") or "")
+        return fn()
+
     return {"vmids_from_state": vmids_from_state,
-            "vm_exists": impl.live_unit_numbers}
+            "vm_exists": vm_exists}
 
 
 def guard_resume_existence(from_phase, comp_dir, state, force=False,

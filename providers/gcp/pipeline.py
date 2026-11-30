@@ -15,8 +15,10 @@ Mapping (docs/architecture.md keeps the full table):
   through-the-engine SSH path the phases use runs unchanged.
 """
 
+import base64
 import hashlib
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -39,6 +41,16 @@ BOOTSTRAP_STABLE_S = 60
 MGMT_ENGINE_IP = network_ops.MGMT_ENGINE_IP
 MGMT_RED01_IP = "10.224.0.20"
 RED01_TAG = network_ops.RED01_TAG
+
+
+_SAFE_PW_RE = re.compile(r"^[A-Za-z0-9._+=:@%/-]+$")
+
+
+def _chpasswd_cmd(username, password):
+    if _SAFE_PW_RE.fullmatch(str(password)):
+        return f"echo '{username}:{password}' | sudo chpasswd"
+    b64 = base64.b64encode(f"{username}:{password}\n".encode()).decode()
+    return f"echo '{b64}' | base64 -d | sudo chpasswd"
 
 
 def _creds():
@@ -103,7 +115,8 @@ def engine_template(ctx):
     # image URL, normalized to an int so the SAME freeze machinery drives drift.
     base_key = int.from_bytes(hashlib.sha256(base.encode()).digest()[:8], "big")
     engine_inputs = template_freeze.engine_hash_inputs(base_key, quotient_ref,
-                                                        bootstrap_scoring_engine)
+                                                        bootstrap_scoring_engine,
+                                                        platform=PLATFORM)
     engine_hash = template_freeze.hash_from_inputs(engine_inputs)
     stored = template_freeze.load_template_hashes(ctx.comp_dir)
 
@@ -117,6 +130,16 @@ def engine_template(ctx):
                 ctx.comp_dir, (stored.get("engine") or {}).get("inputs"),
                 engine_inputs, "engine template"):
             print(f"  Engine image {name}: frozen — keeping the stamped image")
+            rebuild = False
+    else:
+        kept = image_ops.find_kept_template_image(
+            creds, ctx.comp_name, "engine-template", engine_hash, suffix="-engine-img")
+        if kept is not None:
+            print(f"  Engine image hash matches kept {kept['name']} — adopting as {name}")
+            image_ops.adopt_kept_image(
+                creds, name, kept,
+                labels={**ownership_labels(ctx.comp_name, ctx.run_id, "engine-template"),
+                        image_ops.HASH_LABEL: engine_hash})
             rebuild = False
     if rebuild:
         if existing is not None:
@@ -140,7 +163,7 @@ def engine_template(ctx):
             raise RuntimeError(f"engine-template build VM {build_ip} never accepted SSH")
         build_ctx = {"ssh_key_path": str(ctx.ssh_key_abs), "vm_username": username,
                      "box_username": username, "scoring_engine_ip": build_ip,
-                     "engine_build": {"name": vm_name}}
+                     "platform": PLATFORM, "engine_build": {"name": vm_name}}
         stamp_engine_build(build_ctx, template_freeze.engine_template_vmid(ctx.engine_vmid))
         if not _box_settled(build_ctx, build_ip, vmid=ctx.engine_vmid):
             print("    WARNING: engine build VM never fully settled — proceeding")
@@ -279,6 +302,18 @@ def build_golden_sets(ctx, stored, coverage_recorder):
                 continue
             print(f"  Golden {box}: hash differs — rebuilding {image}")
             image_ops.delete_image(creds, image)
+        else:
+            kept = image_ops.find_kept_template_image(
+                creds, ctx.comp_name, GOLDEN_TAG, digest, suffix=f"-golden-{box}-img")
+            if kept is not None:
+                print(f"  Golden {box}: hash matches kept {kept['name']} — adopting as {image}")
+                image_ops.adopt_kept_image(
+                    creds, image, kept,
+                    labels={**ownership_labels(ctx.comp_name, ctx.run_id, GOLDEN_TAG,
+                                               unit=target["vmid"]),
+                            image_ops.HASH_LABEL: digest})
+                golden_ids[box] = target["vmid"]
+                continue
 
         image_labels = ownership_labels(ctx.comp_name, ctx.run_id, GOLDEN_TAG,
                                         unit=target["vmid"])
@@ -343,6 +378,7 @@ def _build_one_golden(ctx, creds, prefix, target, machine, by_box, coverage_reco
                                    target["ip"])],
             labels=ownership_labels(ctx.comp_name, ctx.run_id, "golden-build",
                                     unit=target["vmid"]),
+            disk_gb=target["box"].get("disk_gb") or 0,
             meta=meta,
             network_tags=(naming.team_tag(identifier),))
         print(f"  Golden {box}: instance {machine} from {base}")
@@ -366,7 +402,7 @@ def _build_one_golden(ctx, creds, prefix, target, machine, by_box, coverage_reco
         # password-auth plant died with "Authentication failed" (live 2026-11-29, web01).
         box_user = ctx.tf_ctx.get("box_username", "ubuntu")
         pw = ssh_via_gateway(ctx.tf_ctx, target["ip"],
-                             f"echo '{box_user}:{ctx.box_password}' | sudo chpasswd",
+                             _chpasswd_cmd(box_user, ctx.box_password),
                              timeout=120, user=box_user)
         if pw.returncode != 0:
             raise RuntimeError(f"password reset failed on golden {target['ip']}: "
@@ -408,27 +444,23 @@ def _build_one_golden(ctx, creds, prefix, target, machine, by_box, coverage_reco
 
 
 def apply_team_boxes(ctx, sources):
+    _apply_targets(ctx, ctx.all_targets)
+
+
+def _apply_targets(ctx, targets):
     creds = _creds()
     prefix = _prefix(ctx)
     from common.utils import is_unmanaged
     from common.windows_ops import is_windows_template
     from golden.golden_ops import windows_plan_features
-    # ONE handle: ctx.document() loads afresh on every call, so recording onto a throwaway
-    # handle lost every team box — a later `--from-phase 6` refused with "no team boxes at all
-    # are recorded", and a teardown could only find them through the label sweep (live
-    # 2026-11-29, scrim-one-gcp).
     document = ctx.document()
-    for target in ctx.all_targets:
+    for target in targets:
         box = target["box"]
         if is_unmanaged(box):
-            # in-path appliances are refused at preflight's matrix check; reaching here
-            # means a lineup dodged it — refuse rather than half-deploy a dead box.
             raise SystemExit(f"  ERROR: unmanaged box {box['name']} has no gcp path — the "
                              f"platform matrix refuses this lineup")
         name = _instance_name(prefix, target)
         if compute.instance(creds, name) is not None:
-            # Adopted (a resume after a crash): record it, or the inventory stays blind to a
-            # box that exists and every later phase keys on the missing record.
             document.record("team_box", compute.zone(), name, vmid=target["vmid"])
             continue
         golden_image = naming.image_name(prefix, "golden", box["name"])
@@ -449,7 +481,7 @@ def apply_team_boxes(ctx, sources):
             labels=ownership_labels(ctx.comp_name, ctx.run_id, "team_box",
                                     unit=target["vmid"]),
             network_tags=(naming.team_tag(target["identifier"]),),
-            disk_gb=box.get("disk_gb") or 10,
+            disk_gb=box.get("disk_gb") or 0,
             meta=meta)
         document.record("team_box", compute.zone(), name, vmid=target["vmid"])
     document.save()
@@ -470,7 +502,7 @@ def recreate_box(ctx, target):
         # The blast-radius rule: force-stop before deleting, never a graceful shutdown.
         instance_ops.stop(creds, name)
         instance_ops.delete(creds, name)
-    apply_team_boxes(ctx, None)
+    _apply_targets(ctx, [target])
     if is_windows_template(target["box"]["template"]):
         windows_bootstrap(ctx, target,
                           features=windows_plan_features(ctx.comp_dir, target["box"]["name"]))
@@ -503,9 +535,18 @@ if (-not $featureOk) {{ throw 'Install-WindowsFeature failed after 3 attempts' }
         # Features stay InstallPending until a real restart: the marker is WITHHELD and
         # the box reboots; the next boot's script finds nothing pending and writes it.
         reboot_line = "\nif ($reboot) { Restart-Computer -Force }"
+    if _SAFE_PW_RE.fullmatch(str(admin_password)):
+        pw_preamble = ""
+        pw_single = f"'{admin_password}'"
+        pw_double = f'"{admin_password}"'
+    else:
+        pw_b64 = base64.b64encode(str(admin_password).encode("utf-8")).decode()
+        pw_preamble = f"$tzAdminPw = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{pw_b64}'))\n"
+        pw_single = "$tzAdminPw"
+        pw_double = "$tzAdminPw"
     return f"""
 $ErrorActionPreference = 'Stop'
-$marker = 'C:\\ProgramData\\tezcatlipoca\\bootstrap.done'
+{pw_preamble}$marker = 'C:\\ProgramData\\tezcatlipoca\\bootstrap.done'
 try {{
   # The header is literally `Metadata-Flavor`; a hashtable key goes out verbatim, and the
   # metadata server answers 403 without the hyphen. The old spelling silently produced a
@@ -528,9 +569,9 @@ try {{
     $u, $keyType = ($line -split ':', 2)
     $u = $u.Trim()
     If (-not (Get-LocalUser -Name $u -ErrorAction SilentlyContinue)) {{
-      net user $u '{admin_password}' /add /y | Out-Null
+      net user $u {pw_single} /add /y | Out-Null
     }} Else {{
-      net user $u '{admin_password}' /y | Out-Null
+      net user $u {pw_single} /y | Out-Null
     }}
     net localgroup Administrators $u /add | Out-Null
     $have = @(Get-Content $authorized -ErrorAction SilentlyContinue)
@@ -546,7 +587,7 @@ try {{
   throw
 }}
 if (Test-Path $marker) {{ exit 0 }}
-net user {WINDOWS_ADMIN_USER} "{admin_password}" /y /active:yes
+net user {WINDOWS_ADMIN_USER} {pw_double} /y /active:yes
 if ($LASTEXITCODE -ne 0) {{ throw "net user failed rc=$LASTEXITCODE" }}
 try {{ Uninstall-WindowsFeature -Name Windows-Defender -ErrorAction SilentlyContinue | Out-Null }} catch {{}}
 # The uninstall alone is not the competition standard: the realtime scanners
@@ -742,12 +783,14 @@ def restore_point_hint(ctx, target):
 
 # ---- resume guards ----
 
-def live_unit_numbers():
+def live_unit_numbers(comp_name="", run_id=""):
     """Every machine's unit label in this zone: guard_resume_existence asks whether the
     roster's recorded units exist, and an instance's tz-unit label is its live proof."""
     creds = compute.session()
     units = set()
     for info in compute.instances(creds):
+        if comp_name and not naming.owned(info, comp_name, run_id or None):
+            continue
         raw = (info.get("labels") or {}).get(naming.LABEL_UNIT)
         if raw:
             try:
@@ -810,19 +853,18 @@ def destroy_estate(document, *, full=True, nodes=None, log=print):
     # the network delete before the machinery's after-the-fact sweep ever ran).
     for info in [i for i in compute.instances(creds)
                  if naming.owned(i, comp, run_id)]:
-        if not full and (info.get("labels") or {}).get(naming.LABEL_ROLE):
-            continue
         instance_ops.delete(creds, info["name"])
         log(f"  swept instance {info['name']} (label net)")
 
     if full:
-        # The same label sweep for the golden tier: a build that never recorded its images
+        # The same label sweep for the template tiers: a build that never recorded its images
         # in the document still labeled them, and the verification rightly refuses to call
-        # the estate clean while they stand (live 2026-11-29, scrim-one-gcp full teardown).
-        for info in [i for i in compute.images(creds)
-                     if naming.owned(i, comp, run_id, GOLDEN_TAG)]:
-            image_ops.delete_image(creds, info["name"])
-            log(f"  swept golden image {info['name']} (label net)")
+        # the estate clean while they stand.
+        for role_tag, label in ((GOLDEN_TAG, "golden"), ("engine-template", "engine-template")):
+            for info in [i for i in compute.images(creds)
+                         if naming.owned(i, comp, run_id, role_tag)]:
+                image_ops.delete_image(creds, info["name"])
+                log(f"  swept {label} image {info['name']} (label net)")
 
     # restore points first-refusal-free: machine images can only be this run's names
     for mark in [m for m in image_ops.list_marks(creds, ownership_labels(comp, run_id))]:
@@ -838,13 +880,19 @@ def destroy_estate(document, *, full=True, nodes=None, log=print):
             compute.delete_op(creds, disk["selfLink"])
             log(f"  destroyed orphan disk {disk['name']}")
 
-    if full:
-        for row in document.resources("network"):
-            if network_ops.delete_network(creds, row["name"], log=log):
-                destroyed.append(dict(row))
-                document.forget("network", name=row["name"])
-        for row in document.resources("subnet"):
-            document.forget("subnet", name=row["name"])
+    # Always tear down the per-run VPC, Cloud Router/NAT, subnets, routes, and firewall
+    # rules — even on --teams-only: custom images (goldens, engine-template) are global
+    # disk snapshots with no VPC dependency, and leaving the VPC/NAT leaks quota + billing.
+    recorded_nets = {row["name"] for row in document.resources("network")}
+    for row in list(document.resources("network")):
+        if network_ops.delete_network(creds, row["name"], log=log):
+            destroyed.append(dict(row))
+        document.forget("network", name=row["name"])
+    if prefix not in recorded_nets and compute.network(creds, prefix) is not None:
+        if network_ops.delete_network(creds, prefix, log=log):
+            destroyed.append({"kind": "network", "node": "", "name": prefix})
+    for row in list(document.resources("subnet")):
+        document.forget("subnet", name=row["name"])
     document.save()
     return {"destroyed": destroyed, "skipped": skipped, "refused": refused, "kept": kept}
 
@@ -894,6 +942,16 @@ def standing_owned(comp_name, run_id, full=True):
     for disk in compute.disks(creds):
         if disk["name"].startswith(f"{prefix}-") and not disk.get("users"):
             problems.append(f"disk {disk['name']} is an unattached leftover of this run")
+    if compute.network(creds, prefix) is not None:
+        problems.append(f"network {prefix} still stands")
+    from providers.gcp.client import gapi_all
+    for kind, path in (("router", f"regions/{compute.region()}/routers"),
+                       ("subnet", f"regions/{compute.region()}/subnetworks"),
+                       ("firewall", "global/firewalls"),
+                       ("route", "global/routes")):
+        for item in gapi_all(creds, path):
+            if str(item.get("name") or "").startswith(f"{prefix}-"):
+                problems.append(f"{kind} {item['name']} still stands")
     return problems
 
 

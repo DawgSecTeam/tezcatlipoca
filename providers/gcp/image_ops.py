@@ -71,6 +71,38 @@ def image_hash(info):
     return (info.get("labels") or {}).get(HASH_LABEL)
 
 
+def find_kept_template_image(creds, comp_name, role, expected_hash, suffix=""):
+    """A hash-matching template image kept by a prior `--teams-only` run of this competition."""
+    from common.constants import comp_slug
+    from providers.gcp.naming import LABEL_COMP, LABEL_ROLE
+    if not expected_hash:
+        return None
+    wanted = hash_value(expected_hash)
+    for info in compute.images(creds, [(LABEL_COMP, comp_slug(comp_name)), (LABEL_ROLE, role)]):
+        if suffix and not str(info.get("name") or "").endswith(suffix):
+            continue
+        if image_hash(info) == wanted and info.get("status") in (None, "READY"):
+            return info
+    return None
+
+
+def adopt_kept_image(creds, target_name, candidate, labels, log=print):
+    """Materialize `target_name` from a kept image without booting a VM, retiring `candidate`
+    when no live instance of its originating run still stands."""
+    from providers.gcp.naming import LABEL_COMP, LABEL_RUN
+    cand_name = candidate["name"]
+    created = create_from_image(
+        creds, target_name,
+        f"projects/{creds['project_id']}/global/images/{cand_name}",
+        labels, log=log)
+    cand_labels = candidate.get("labels") or {}
+    cand_comp, cand_run = cand_labels.get(LABEL_COMP) or "", cand_labels.get(LABEL_RUN) or ""
+    if cand_name != target_name and cand_comp and cand_run:
+        if not compute.instances(creds, [(LABEL_COMP, cand_comp), (LABEL_RUN, cand_run)]):
+            delete_image(creds, cand_name)
+    return created
+
+
 def create_from_instance(creds, name, instance_info, labels, family=None, log=print):
     """A stopped instance's boot disk becomes a custom image (goldens, engine template).
 

@@ -71,15 +71,16 @@ def _probe_joined(node, member_box, member_vmid, domain, *, member_ip=None, engi
         except Exception as e:
             print(f"      (membership probe failed, will attempt join: {e})")
             return False
-    try:
-        rc, out, _ = guest_agent_exec_root(
-            node, member_vmid,
-            f"realm list 2>/dev/null | grep -qi 'domain-name: *{domain}' "
-            f"&& echo JOINED || echo NOT", timeout=60)
-        if "JOINED" in (out or ""):
-            return True
-    except Exception as e:
-        print(f"      (membership probe via agent failed, trying SSH: {e})")
+    if (engine_ctx or {}).get("platform") != "gcp":
+        try:
+            rc, out, _ = guest_agent_exec_root(
+                node, member_vmid,
+                f"realm list 2>/dev/null | grep -qi 'domain-name: *{domain}' "
+                f"&& echo JOINED || echo NOT", timeout=60)
+            if "JOINED" in (out or ""):
+                return True
+        except Exception as e:
+            print(f"      (membership probe via agent failed, trying SSH: {e})")
     # SELinux confines qemu-guest-agent on RHEL-family images (Rocky 9: no realm on PATH,
     # systemd D-Bus denied), so the agent's "NOT" is not evidence of a failed join.
     if member_ip and engine_ctx:
@@ -349,7 +350,10 @@ def deploy_domain_configs(teams, boxes, comp_dir, nakon_config_path, key, scorin
                         break
                     if not gcp:
                         wait_for_windows_sshd(member_node, member_vmid, timeout=180)
-                    if _probe_joined(member_node, member_box, member_vmid, domain):
+                    if _probe_joined(member_node, member_box, member_vmid, domain,
+                                     member_ip=member_ip,
+                                     engine_ctx=engine_ctx if gcp else None,
+                                     box_user=box_user):
                         break
                     if attempt < JOIN_ATTEMPTS:
                         with PRINT_LOCK:
@@ -363,9 +367,11 @@ def deploy_domain_configs(teams, boxes, comp_dir, nakon_config_path, key, scorin
             else:
                 # The deploy's own engine dict when it has one (the gcp key/user live there),
                 # else the proxmox shape this branch grew up with.
-                linux_ctx = engine_ctx or {"ssh_key_path": str(config.ssh_key_path()),
-                                           "vm_username": scoring_user,
-                                           "scoring_engine_ip": scoring_ip}
+                linux_ctx = dict(engine_ctx or {"ssh_key_path": str(config.ssh_key_path()),
+                                                "vm_username": scoring_user,
+                                                "scoring_engine_ip": scoring_ip})
+                if gcp:
+                    linux_ctx["platform"] = "gcp"
                 linux_user = member_machine.get("user") or "ubuntu"
                 # cloud-init images ship `dns = none` in NetworkManager, so the catalog join's
                 # `nmcli connection up` succeeds without ever changing libc's resolver and
@@ -437,5 +443,5 @@ def deploy_domain_configs(teams, boxes, comp_dir, nakon_config_path, key, scorin
     if failures:
         raise SystemExit(
             f"  ERROR: {len(failures)} team domain chain(s) failed (above). Resume with "
-            f"--from-phase 6 — completed promotions are detected and skipped, the "
+            f"--from-phase 7 — completed promotions are detected and skipped, the "
             f"remaining misconfigs/accounts/joins re-run per team.")

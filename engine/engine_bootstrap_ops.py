@@ -35,7 +35,14 @@ _QUOTIENT_INJECTS_PY = r'''
 import pathlib, sys
 path = pathlib.Path(sys.argv[1])
 legacy = "descPara.textContent = inject.Description"
-fixed = "descPara.innerHTML = marked.parse(inject.Description)"
+fixed = (
+    "const _tzDoc = new DOMParser().parseFromString(marked.parse(inject.Description), 'text/html'); "
+    "_tzDoc.querySelectorAll('script,iframe,object,embed,link,meta,style').forEach(e => e.remove()); "
+    "_tzDoc.querySelectorAll('*').forEach(e => [...e.attributes].forEach(a => "
+    "(/^on/i.test(a.name) || (/^(href|src|xlink:href|formaction)$/i.test(a.name) && "
+    "/^\\s*(javascript|data|vbscript):/i.test(a.value))) && e.removeAttribute(a.name))); "
+    "descPara.replaceChildren(..._tzDoc.body.childNodes)"
+)
 dup = "from.textContent = inject.Title"
 if not path.is_file():
     sys.exit(f"injects.html not found at {path}")
@@ -46,7 +53,7 @@ if fixed not in new or dup in new:
     sys.exit(f"injects.html patch did not apply at {path} — anchor text changed upstream")
 if new != src:
     path.write_text(new, encoding="utf-8")
-    print("Quotient inject detail page patched (markdown + single title)")
+    print("Quotient inject detail page patched (sanitized markdown + single title)")
 else:
     print("Quotient inject detail page already patched — verified")
 '''
@@ -109,7 +116,10 @@ def bootstrap_scoring_engine(ctx, postgres_password, redis_password, quotient_re
     # engine's team-NIC address, so no listener change is needed.
     print("  Enabling apt-cacher-ng (package mirror cache for team boxes)...")
     _run_engine_cmd(ctx, (
+        "printf 'PassThroughPattern: ^(bugs\\\\.debian\\\\.org|changelogs\\\\.ubuntu\\\\.com):443$\\n' "
+        "| sudo tee /etc/apt-cacher-ng/zz_tezcatlipoca.conf >/dev/null && "
         "sudo systemctl enable --now apt-cacher-ng && "
+        "sudo systemctl restart apt-cacher-ng && "
         "ss -ltn | grep -q ':3142 ' && echo '    apt-cacher-ng listening on 3142' "
         "|| echo '    WARNING: apt-cacher-ng not listening on 3142 yet'"
     ), check=False, timeout=60, step="enable apt-cacher-ng")
@@ -189,11 +199,23 @@ def _install_firewall_and_healthcheck(ctx):
     # gcp-acc21: every SMTP check timed out with :25 reachable from the engine host).
     gcp_egress = gcp_docker_egress_pair((ctx or {}).get("platform") or "proxmox")
     print("  Restoring network forwarding rules after Docker start...")
+    acng_guard = (
+        "if id -u apt-cacher-ng >/dev/null 2>&1; then "
+        "for cidr in 127.0.0.0/8 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16; do "
+        "iptables -C OUTPUT -m owner --uid-owner apt-cacher-ng -d \"$cidr\" -j REJECT 2>/dev/null || "
+        "iptables -A OUTPUT -m owner --uid-owner apt-cacher-ng -d \"$cidr\" -j REJECT; "
+        "done; fi"
+    )
+    ipv6_guard = (
+        "sysctl -w net.ipv6.conf.all.forwarding=0 >/dev/null 2>&1 || true; "
+        "ip6tables -P FORWARD DROP 2>/dev/null || true"
+    )
     _run_engine_cmd(ctx, (
             "sudo iptables -P FORWARD ACCEPT && "
             "sudo iptables -C FORWARD -s 192.168.0.0/16 -d 192.168.0.0/16 -j DROP 2>/dev/null || "
             "sudo iptables -I FORWARD 1 -s 192.168.0.0/16 -d 192.168.0.0/16 -j DROP && "
             "sudo iptables -t nat -A POSTROUTING -s 192.168.0.0/16 ! -d 192.168.0.0/16 -j MASQUERADE && "
+            f"sudo bash -c '{ipv6_guard}; {acng_guard}' && "
             + (gcp_egress + " && " if gcp_egress else "")
             +
             # MaxSessions 64 for the operator's ControlMaster multiplexing: every per-box
@@ -213,6 +235,8 @@ def _install_firewall_and_healthcheck(ctx):
         "iptables -I FORWARD 1 -s 192.168.0.0/16 -d 192.168.0.0/16 -j DROP\n"
         "iptables -t nat -C POSTROUTING -s 192.168.0.0/16 ! -d 192.168.0.0/16 -j MASQUERADE 2>/dev/null || "
         "iptables -t nat -A POSTROUTING -s 192.168.0.0/16 ! -d 192.168.0.0/16 -j MASQUERADE\n"
+        f"{ipv6_guard}\n"
+        f"{acng_guard}\n"
         + (gcp_egress + "\n" if gcp_egress else "")
     )
     firewall_service = (

@@ -202,11 +202,12 @@ def build_event_conf(ctx: dict, box_services: dict) -> dict:
         conf["inject"] = [{"name": "inject", "pw": ctx["inject_password"]}]
 
     referenced_credlists = set()
+    offset = 1 if ctx.get("platform") == "gcp" else 0
 
     for box in boxes:
         box_entry = {
             "name": box["name"],
-            "ip":   f"192.168._.{box['last_octet']}",
+            "ip":   f"192.168._.{box['last_octet'] + offset}",
         }
 
         seen_displays = set()
@@ -295,11 +296,24 @@ def seed_teams(host: str, ctx: dict, start: bool = True) -> None:
     print(f"[quotient] competition started (DB) → {r.status_code}")
 
 
-# not idempotent; gate with a state flag
-def unpause_engine(host: str, ctx: dict) -> None:
+def start_competition_clock(host: str, ctx: dict) -> None:
     host = _normalize_host(host)
     _wait_for_quotient(host)
     session = _admin_session(host, ctx)
+    r = session.post(f"{host}/api/competition/start", json={"started": True})
+    r.raise_for_status()
+    print(f"[quotient] competition started (DB) → {r.status_code}")
+
+
+# not idempotent; gate with a state flag
+def unpause_engine(host: str, ctx: dict, start_clock: bool = True) -> None:
+    host = _normalize_host(host)
+    _wait_for_quotient(host)
+    session = _admin_session(host, ctx)
+    if start_clock:
+        rc = session.post(f"{host}/api/competition/start", json={"started": True})
+        rc.raise_for_status()
+        print(f"[quotient] competition started (DB) → {rc.status_code}")
     r = session.post(f"{host}/api/engine/pause", json={"pause": False})
     r.raise_for_status()
     print(f"[quotient] engine unpaused → {r.status_code}")

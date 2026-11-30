@@ -176,7 +176,8 @@ def configure_engine_network(ctx, team_identifiers, transit_identifiers=(), sate
                 _run(ctx, f"sudo mkdir -p $(dirname {unit}) && "
                           f"printf '[Link]\\nRequiredForOnline=no\\n' | sudo tee {unit} >/dev/null")
     _run(ctx, "printf 'net.ipv4.ip_forward=1\\nnet.ipv4.conf.all.rp_filter=2\\n"
-              "net.ipv4.conf.default.rp_filter=2\\n' | sudo tee /etc/sysctl.d/99-range-forward.conf")
+              "net.ipv4.conf.default.rp_filter=2\\nnet.ipv6.conf.all.forwarding=0\\n"
+              "net.ipv6.conf.default.forwarding=0\\n' | sudo tee /etc/sysctl.d/99-range-forward.conf")
     _run(ctx, "sudo sysctl -p /etc/sysctl.d/99-range-forward.conf")
     if satellite_routes:
         for command in satellite_route_commands(satellite_routes):

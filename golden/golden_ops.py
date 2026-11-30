@@ -397,8 +397,14 @@ def build_golden_set(node, teams, boxes, ctx, comp_dir, engine_vmid, box_passwor
     print(f"  Setting box passwords on golden Linux boxes (nakon authenticates as {box_username})...")
 
     def _set_box_password(t):
-        r = ssh_via_gateway(ctx, t["ip"], f"echo '{box_username}:{box_password}' | sudo chpasswd",
-                            timeout=120, user=box_username)
+        import base64
+        pw = str(box_password)
+        if "'" not in pw and "\n" not in pw and "\r" not in pw:
+            cmd = f"echo '{box_username}:{pw}' | sudo chpasswd"
+        else:
+            b64 = base64.b64encode(f"{box_username}:{pw}\n".encode()).decode()
+            cmd = f"echo '{b64}' | base64 -d | sudo chpasswd"
+        r = ssh_via_gateway(ctx, t["ip"], cmd, timeout=120, user=box_username)
         if r.returncode != 0:
             raise RuntimeError(f"password reset failed on golden {t['ip']}: "
                                f"{(r.stderr or '').strip()[:120]}")

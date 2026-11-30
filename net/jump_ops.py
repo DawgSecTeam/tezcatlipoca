@@ -91,9 +91,10 @@ def wait_jump_ready(node, vmid, ip, user, key_path, expected_key, timeout=900):
 
 
 def configure_jump(ip, user, key_path, team_identifiers, engine_mgmt_ip,
-                   red_segment="", callback_port=None):
+                   red_segment="", callback_port=None, callback_ports=None):
     rules = jump_rules(team_identifiers, engine_mgmt_ip, red_segment=red_segment,
-                       callback_port=callback_port, red_ip=RED_SEGMENT_IP)
+                       callback_port=callback_port, red_ip=RED_SEGMENT_IP,
+                       callback_ports=callback_ports)
     quoted = shlex.quote(rules)
     probe = _jump_ssh(ip, user, key_path,
                       "command -v apk >/dev/null 2>&1 && echo alpine || echo debian",
@@ -142,7 +143,7 @@ def _log(*args, **kwargs):
 
 def build_jump_vms(placement, engine_vmid, ctx, comp_name, engine_mgmt_ip,
                    engine_mgmt_gw=DEFAULT_ENGINE_MGMT_GW, engine_node_name=None,
-                   run_id=None, red_segment="", callback_port=None):
+                   run_id=None, red_segment="", callback_port=None, callback_ports=None):
     # Bounded at 4: each worker is a full clone onto a datastore.
     from multinode.placement_record import record_of
     sats = list(placement["satellites"])
@@ -157,7 +158,7 @@ def build_jump_vms(placement, engine_vmid, ctx, comp_name, engine_mgmt_ip,
         _build_one(rec, sat, vmid, team_ids, ctx, comp_name, engine_mgmt_ip, engine_mgmt_gw,
                    run_id=run_id, red_segment=red_segment,
                    mgmt_bridge=resolved_mgmt_bridge(placement),
-                   callback_port=callback_port)
+                   callback_port=callback_port, callback_ports=callback_ports)
 
     results = run_concurrent(sats, _one, max_workers=4)
     # run_concurrent captures exceptions per slot; one dead satellite aborts the deploy.
@@ -168,7 +169,8 @@ def build_jump_vms(placement, engine_vmid, ctx, comp_name, engine_mgmt_ip,
 
 
 def _build_one(rec, sat, vmid, team_ids, ctx, comp_name, engine_mgmt_ip, engine_mgmt_gw,
-               run_id=None, red_segment="", mgmt_bridge="vmbr0", callback_port=None):
+               run_id=None, red_segment="", mgmt_bridge="vmbr0", callback_port=None,
+               callback_ports=None):
     node = rec.node
     ownership = ownership_tags(comp_name, run_id, JUMP_TAGS_EXTRA)
     vm_name = f"jump-{comp_name}-{sat['slot']}"
@@ -245,7 +247,8 @@ def _build_one(rec, sat, vmid, team_ids, ctx, comp_name, engine_mgmt_ip, engine_
         raise RuntimeError(f"jump {vm_name} on '{node}' never came up on SSH at "
                            f"{sat['jump_mgmt_ip']} — check its console")
     configure_jump(sat["jump_mgmt_ip"], user, ctx["ssh_key_path"], team_ids, engine_mgmt_ip,
-                   red_segment=red_segment, callback_port=callback_port)
+                   red_segment=red_segment, callback_port=callback_port,
+                   callback_ports=callback_ports)
     _log(f"    jump-{comp_name}-{sat['slot']} configured and forwarding "
           f"(teams {', '.join(team_ids)})")
 
