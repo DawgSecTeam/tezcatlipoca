@@ -500,18 +500,18 @@ class ActivatePlacementTest(unittest.TestCase):
     def test_routes_keyed_by_pve_host_name(self):
         from infra.client import _NODE_ROUTES
         placement = {
-            "engine_node": "hdd-150",
-            "nodes": {"hdd-150": _rec("hdd-150", node="proxmox",
-                                      token_env="TOK_HDD150").to_json(),
-                      "zfs-193": _rec("zfs-193", node="pve",
-                                      token_env="TOK_ZFS193").to_json()},
+            "engine_node": "node-a",
+            "nodes": {"node-a": _rec("node-a", node="pve-a",
+                                     token_env="TOK_NODE_A").to_json(),
+                      "node-b": _rec("node-b", node="pve-b",
+                                     token_env="TOK_NODE_B").to_json()},
         }
-        with patch.dict(os.environ, {"TOK_HDD150": "t1", "TOK_ZFS193": "t2"}):
+        with patch.dict(os.environ, {"TOK_NODE_A": "t1", "TOK_NODE_B": "t2"}):
             restore = placement_record.activate_placement(placement)
             try:
-                self.assertEqual(set(_NODE_ROUTES), {"proxmox", "pve"})
-                self.assertEqual(_NODE_ROUTES["pve"],
-                                 ("https://zfs-193.lab:8006", "t2", ""))
+                self.assertEqual(set(_NODE_ROUTES), {"pve-a", "pve-b"})
+                self.assertEqual(_NODE_ROUTES["pve-b"],
+                                 ("https://node-b.lab:8006", "t2", ""))
             finally:
                 placement_record.deactivate_placement(restore)
         self.assertEqual(_NODE_ROUTES, {})
@@ -529,12 +529,12 @@ class ActivationProjectsBackToEnv(unittest.TestCase):
     def test_proxmox_env_carries_the_activated_identity(self):
         from estate import config
         placement = {
-            "engine_node": "hdd-150",
-            "nodes": {"hdd-150": _rec("hdd-150", node="proxmox",
-                                      token_env="TOK_HDD150").to_json()},
+            "engine_node": "node-a",
+            "nodes": {"node-a": _rec("node-a", node="pve-a",
+                                     token_env="TOK_NODE_A").to_json()},
         }
         with patch.dict(os.environ,
-                        {"TOK_HDD150": "t1", "TEZ_PROXMOX_NODE": "profile-host"},
+                        {"TOK_NODE_A": "t1", "TEZ_PROXMOX_NODE": "profile-host"},
                         clear=False):
             restore = placement_record.activate_placement(placement)
             try:
@@ -542,7 +542,7 @@ class ActivationProjectsBackToEnv(unittest.TestCase):
             finally:
                 placement_record.deactivate_placement(restore)
         # The placement's node, not the profile's: this is what a stale os.environ copy got wrong.
-        self.assertEqual(env["TEZ_PROXMOX_NODE"], "proxmox")
+        self.assertEqual(env["TEZ_PROXMOX_NODE"], "pve-a")
         self.assertEqual(env["TEZ_PROXMOX_API_TOKEN"], "t1")
 
 

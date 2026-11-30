@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tezcatlipoca"
+version = "0.2.0"
+description = "Declarative scoring-range driver for Proxmox VE and Google Compute Engine"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "PyYAML>=6.0",
+    "python-dotenv>=1.0",
+    "requests>=2.31",
+    "toml>=0.10",
+    "urllib3>=2.0",
+]
+
+[project.optional-dependencies]
+gcp = [
+    "cryptography>=42.0",
+]
+portal = [
+    "fastapi>=0.110",
+    "uvicorn[standard]>=0.29",
+    "websockets>=12.0",
+]
+c2 = [
+    "grpcio>=1.60",
+    "protobuf>=4.25",
+]
+dev = [
+    "pytest>=8.0",
+    "pyflakes>=3.2",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+norecursedirs = ["tlaloc", "vendor", "competitions", ".worktrees"]

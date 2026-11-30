@@ -137,6 +137,7 @@ class CaptureAndCompare(unittest.TestCase):
                                   mock.Mock(side_effect=RuntimeError("no agent"))), \
                 mock.patch.object(fp, "guest_agent_exec_windows",
                                   mock.Mock(side_effect=RuntimeError("no agent"))), \
+                mock.patch.object(fp.time, "sleep", lambda _s: None), \
                 mock.patch("red.tlaloc_ops._ssh_run",
                            lambda k, i, r, **kw: SimpleNamespace(returncode=0,
                                                                  stdout=CLEAN_BOOT, stderr="")):
@@ -247,16 +248,36 @@ class CaptureAndCompare(unittest.TestCase):
             self.assertEqual(fp.check(tmp.name), [])
 
     def test_a_gcp_range_is_not_measured_through_pve_channels(self):
-        # The probes are PVE calls; capturing on gcp would call the API with the zone as a
-        # node, and the reset's note is the honest answer.
+        # On GCP, spec() sets vms=[] and probes boxes/engine over gateway SSH rather than
+        # calling proxmox_api or guest_agent_exec_* with the GCE zone as a PVE node.
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        with mock.patch("estate.state.read_flat", return_value={"platform": "gcp"}), \
-                mock.patch.object(fp, "capture",
-                                  side_effect=AssertionError("PVE probes must not run")):
-            deltas = fp.check(tmp.name)
-        self.assertEqual(len(deltas), 1)
-        self.assertTrue(deltas[0].startswith("note: the behavioural fingerprint"), deltas)
+        comp = Path(tmp.name)
+        (comp / "estate-state.json").write_text(json.dumps({
+            "schema_version": 2,
+            "identity": {"comp_name": "c", "run_id": "run-1", "platform": "gcp",
+                         "node": "us-central1-a", "scoring_vm_id": 3300},
+            "roster": {"box_order": ["web01"], "targets": {
+                "152-web01": {"team_key": "team1", "box_name": "web01", "identifier": "152",
+                              "vmid": 1721, "ip": "192.168.152.5", "node": "us-central1-a",
+                              "slot": 0}}},
+            "run": {"engine_mgmt_ip": "34.1.1.1", "ssh_key_path": "/k", "vm_username": "ubuntu"}}))
+        (comp / "boxes.json").write_text(json.dumps(
+            [{"name": "web01", "template": "base-ubuntu24.04"}]))
+        with mock.patch.object(fp, "proxmox_api",
+                               side_effect=AssertionError("PVE API must not run on GCP")), \
+                mock.patch.object(fp, "guest_agent_exec_root",
+                                  side_effect=AssertionError("PVE agent must not run on GCP")), \
+                mock.patch("common.ssh_ops.ssh_via_gateway",
+                           return_value=SimpleNamespace(returncode=0, stdout="22\n80\n", stderr="")), \
+                mock.patch("common.ssh_ops.ssh_on_gateway",
+                           return_value=SimpleNamespace(
+                               returncode=0, stdout="-N RANGE-RED-DNAT\n", stderr="")):
+            recorded = fp.record(comp)
+            self.assertEqual(recorded["vms"], {})
+            self.assertEqual(recorded["boxes"], {"team1-web01": [22, 80]})
+            self.assertEqual(recorded["engine"], {"rules": ["-N RANGE-RED-DNAT"]})
+            self.assertEqual(fp.check(comp), [])
 
 
 

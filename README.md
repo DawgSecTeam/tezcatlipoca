@@ -1,22 +1,25 @@
 # Quotient + nakon range automation
 
-Proxmox-based scoring range. `create-competition.py` is the driver: it generates Quotient's
-scoring config and nakon's machine list, then runs the deploy. Companion scripts:
-`verify-competition.py`, `redeploy-competition.py`, `destroy-competition.py`. Phases and
+Scoring-range driver for Proxmox VE and Google Compute Engine. `create-competition.py` generates
+Quotient's scoring config and nakon's machine list, then runs the eight-phase deploy. Companion
+scripts: `verify-competition.py`, `redeploy-competition.py`, `destroy-competition.py`,
+`competition-ops.py`. Normative specification: [architecture.md](architecture.md); phases and
 components: [docs/architecture.md](docs/architecture.md).
 
-**A deploy mutates real Proxmox infrastructure.** Teardown goes only through
-`destroy-competition.py`, which destroys only what the deploy's own ownership tags prove it
+**A deploy mutates real estate infrastructure.** Teardown goes only through
+`destroy-competition.py`, which destroys only what the deploy's own ownership tags/labels prove it
 created.
 
 ## Quickstart
 
-Prerequisites — API token, templates, SSH keypair, tooling, vulndb reachability — are in
-[docs/usage-people.md](docs/usage-people.md). Estate ground truth (hosts, tokens, template
-vmids, live ownership) is in the gitignored `infrastructure-status.md`: read it before any deploy.
+Prerequisites — API token or GCP credentials, templates/image map, SSH keypair, `vendor/nakon`
+install, vulndb reachability — are in [docs/usage-people.md](docs/usage-people.md). Estate ground
+truth (hosts, tokens, template vmids, project IDs, live ownership) is in the gitignored
+`infrastructure-status.md`: read it before any deploy.
 
 ```bash
-git clone --recurse-submodules <url>      # or: git submodule update --init --recursive
+git clone <url>
+git clone <nakon-url> vendor/nakon        # local nakon install (+ vendor/nakon/.env)
 git clone ../tezcatlipoca-competitions    # competition definitions; sibling checkout
 cp tezcatlipoca.example.toml tezcatlipoca.toml   # real values; stays out of git
 python3 create-competition.py             # interactive

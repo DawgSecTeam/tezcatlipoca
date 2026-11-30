@@ -48,7 +48,7 @@ class BuildJumpVmsConcurrency(unittest.TestCase):
 
         def fake_build_one(rec, sat, vmid, team_ids, ctx, comp_name, eng_ip, eng_gw,
                            run_id=None, red_segment="", mgmt_bridge="vmbr0",
-                           callback_port=None):
+                           callback_port=None, callback_ports=None):
             with lock:
                 seen.append((sat["name"], vmid, tuple(team_ids)))
 
@@ -71,7 +71,7 @@ class BuildJumpVmsConcurrency(unittest.TestCase):
 
         def fake_build_one(rec, sat, vmid, team_ids, ctx, comp_name, eng_ip, eng_gw,
                            run_id=None, red_segment="", mgmt_bridge="vmbr0",
-                           callback_port=None):
+                           callback_port=None, callback_ports=None):
             with lock:
                 seen.append(red_segment)
 

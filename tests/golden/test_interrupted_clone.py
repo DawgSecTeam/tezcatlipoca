@@ -13,12 +13,17 @@ from infra import ownership  # noqa: E402
 
 
 class FakePVE:
-    def __init__(self, vms=None, cfgs=None, vols=None, unlock_ok=True):
+    def __init__(self, vms=None, cfgs=None, vols=None, unlock_ok=True, cluster_vms=None):
         self.vms, self.cfgs, self.vols = vms or [], cfgs or {}, vols or {}
+        self.cluster_vms = cluster_vms
         self.unlock_ok, self.calls = unlock_ok, []
 
     def __call__(self, method, path, **kw):
         self.calls.append((method, path, kw))
+        if method == "GET" and path == "/cluster/resources":
+            rows = self.cluster_vms if self.cluster_vms is not None else [
+                {"node": "n", "type": "qemu", **vm} for vm in self.vms]
+            return {"data": rows}
         if method == "GET" and path.endswith("/qemu"):
             return {"data": self.vms}
         if method == "GET" and path.endswith("/config"):

@@ -15,35 +15,34 @@ by their hash stamps). Not changed unilaterally: it alters a directive, not a de
 
 ### Box templates are per-node names; the competitions seed is drifted
 
-The queue's competitions checkout carries 41 uncommitted changes (2026-10-27) that drop the
+The queue's competitions checkout carries uncommitted changes (2026-10-27) that drop the
 `-fix` suffix from every box `template` (`base-ubuntu24.04-fix` -> `base-ubuntu24.04`, same for
-`base-debian13-lite`). On hdd-150 the `-fix` templates do not exist, and run-c5c6b144 seeded
-the un-suffixed names successfully; the field node (zfs-193, currently unreachable) is
-documented as shipping `-fix`. Reverting the checkout breaks the live node; committing it
-breaks the field node. Fix at the root: resolve each box's template per node (the way `red01`
+`base-debian13-lite`). On the primary node the `-fix` templates do not exist, and run-c5c6b144 seeded
+the un-suffixed names successfully; the secondary node is
+documented as shipping `-fix` (exact per-node template inventories live in `infrastructure-status.md`). Reverting the checkout breaks the primary node; committing it
+breaks the secondary node. Fix at the root: resolve each box's template per node (the way `red01`
 resolves `proxmox.template_vm_id` by vmid), or give both nodes the same template names. Do
 not blanket-revert or blanket-commit the drift.
 
 ### gcp provider: what remains open
 
 The gcp backend runs the full eight-phase deploy for a mixed Linux + Windows range (engine
-template, six golden images, team boxes, AD promotion and plants, Sliver C2, the day-0 seed,
-prepared machine-image points, injects), the prepared reset and its re-arm, and the teardown
-verifies its own estate clean — each exercised live on `scrim-one-gcp` (2026-11-29).
+template, golden images with `--teams-only` cross-worktree adoption, team boxes, AD promotion and
+plants, Sliver C2, the day-0 seed, prepared machine-image points with behavioural SSH
+fingerprinting, injects), the prepared reset and its re-arm, per-team and orphan teardowns, and full
+teardown verification.
 
 Refused at preflight by NAME, never a silent half-deploy:
 
 - **In-path firewalls** — pfSense cannot run on GCP at all; VyOS needs an imported appliance
   image tier, not the PVE clone path. Refusal names the box.
 - **unmanaged appliance boxes** — same tier, no gcp path.
+- **`engine-recovery` redeploy mode** — requires Proxmox linked-clone engine semantics; on GCP use `--mode prepared` or redeploy from a fresh worktree.
 
 Still open on gcp:
 
 - **portal consoles** — there is no VNC on GCP, so the portal's vncproxy tier has no gcp path.
   A browser-SSH console gateway is the pending design; `portal 1` ranges deploy on proxmox only.
-- **prepared-range fingerprint** — `prepared/fingerprint.py` probes PVE channels (VM configs,
-  snapshot lists, guest-agent exec), so `record`/`check` are a note on gcp: the reset restores
-  the machine images but has no behavioural reading to compare against.
 
 Reset parity: every reset-shaped redeploy mode routes through the provider. A gcp machine image
 restores by RECREATING the instance — `instances.insert` takes `sourceMachineImage` as an

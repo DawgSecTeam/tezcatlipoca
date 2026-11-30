@@ -213,7 +213,8 @@ class Cli(unittest.TestCase):
 
     def _run(self, args, result):
         out = []
-        with mock.patch("teardown.orphan_ops.refuse_when_state_exists"), \
+        with mock.patch("estate.config.require_proxmox_identity"), \
+                mock.patch("teardown.orphan_ops.refuse_when_state_exists"), \
                 mock.patch("teardown.orphan_ops.reclaim", return_value=result), \
                 mock.patch("builtins.print", side_effect=lambda *a, **k: out.append(" ".join(map(str, a)))):
             rc = self.mod.orphan_reclaim(args)

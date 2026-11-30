@@ -23,7 +23,7 @@ __pycache__/
 # "proxmox" also matched the providers/proxmox/ DIRECTORY, so the platform split's
 # provider files never reached git and every deploy died on the missing module.
 /proxmox
-/proxmox.pub
+.pytest_cache/
 # GCP service-account credential files for the gcp deploy provider (config names the path)
 .gcp-sa*.json
 deploy.log

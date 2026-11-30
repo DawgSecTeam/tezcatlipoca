@@ -7,7 +7,7 @@
 set -uo pipefail
 REPO_URL="__REPO_URL__"
 DEST=/opt/c3rberus
-CACHE="${C3R_ASSET_URL:-}"                     # e.g. http://10.0.0.143:9998/c3r-assets
+CACHE="${C3R_ASSET_URL:-}"                     # optional LAN asset mirror URL
 STAGE=/opt/c3rberus-staging
 LOG=/var/log/tez-c3rberus-bootstrap.log
 exec > >(tee -a "$LOG") 2>&1

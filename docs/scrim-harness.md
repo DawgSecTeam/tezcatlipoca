@@ -6,13 +6,12 @@ Cross-module calls are module-qualified (`procs.run_tree`, `quotient_api.qget`),
 
 ### Validated practice recipe
 
-The strongest practice runs use **one team, 45 minutes, `deepseek-v4-pro` at the local
-`http://10.0.0.143:8180/v1` endpoint, on a four-box/9-service competition** (for example
+The strongest practice runs use **one team, 45 minutes, `deepseek-v4-pro` at the operator's
+local `/v1` gateway endpoint (exact address in `infrastructure-status.md`), on a four-box/9-service competition** (for example
 `practice-4box-2026-09`). A 2-team/30-minute run on the small two-box/3-service estate
 serialises blue cycles and leaves red too few re-kill windows: it can pass the blue gates
 but not `restore_reactions` and it frequently records an opening stall. The local
-`8180` endpoint advertises a 1M context; the older `8080` llama.cpp endpoint advertises
-16k and the harness refuses it for blue. When reusing `practice-4box`, clean its stale
+gateway endpoint advertises a 1M context; a 16k llama.cpp context is refused for blue. When reusing `practice-4box`, clean its stale
 pins first — `IIS HTTP` expects `W3SVC` and `iis-webshell` expects Defender, neither of
 which the current Windows base template installs.
 

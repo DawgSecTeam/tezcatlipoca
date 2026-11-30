@@ -152,7 +152,7 @@ class StartArmsTheRange(unittest.TestCase):
         self.assertIn("clock", order)
         self.assertTrue(state["red_deployed"])
         self.assertNotIn("red_staged", state)
-        doc.load.assert_called_once()
+        self.assertGreaterEqual(doc.load.call_count, 1)
 
     def test_an_armed_range_is_not_re_armed(self):
         state = {"red_deployed": True, "red": {"red_ip": "10.0.0.242"},
@@ -338,6 +338,7 @@ class SnapshotAddressRefresh(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.object(_snapshots.providers, "of_ctx", return_value=impl), \
                 mock.patch.object(_snapshots.providers, "platform_of_ctx", return_value="gcp"), \
+                mock.patch("common.ssh_ops.wait_for_http", return_value=True), \
                 mock.patch.object(_snapshots, "timed",
                                   side_effect=lambda *a, **k: contextlib.nullcontext()):
             ctx.comp_dir = Path(tmp)

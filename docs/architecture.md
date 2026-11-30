@@ -1,13 +1,15 @@
 # Architecture
 
+> Normative invariants and architectural boundaries live in root [`../architecture.md`](../architecture.md).
+
 `create-competition.py` (→ `deploy.py` → `deploy_lib/`) builds a per-competition scoring range in
-eight phases: generate Quotient config and a nakon machine list, provision Proxmox through `estate/`
-(the one component that mutates real infrastructure), bootstrap the scoring engine, plant services
-and misconfigurations with nakon. Quotient scores; nakon provisions. The engine is the only host with
-a NIC on every team bridge: SSH jump host, nakon execution host, NAT gateway. Team isolation is
-iptables on the engine, not bridge separation. Red is a range component like the engine and the team
-boxes: tlaloc is the only red engine, provisioned by `red/` in phase 7 and torn down with the
-range.
+eight phases: generate Quotient config and a nakon machine list, provision the target platform through
+`providers/{proxmox,gcp}` (routing Proxmox work to `estate/` + `infra/` and Compute Engine work to
+`providers/gcp/`), bootstrap the scoring engine, and plant services and misconfigurations with nakon.
+Quotient scores; nakon provisions. The engine is the only host with a NIC on every team network: SSH
+jump host, nakon execution host, NAT gateway. Team isolation is iptables on the engine (doubled by
+cross-subnet deny on GCP). Red is a range component like the engine and the team boxes: tlaloc is the
+red engine, provisioned by `red/` in phase 7 and torn down with the range.
 
 There is one pipeline version. The deploy refuses a state document written by a different
 `pipeline_version`; teardown and redeploy both refuse a document without a `run_id`
@@ -24,7 +26,7 @@ side never picks an implementation the driver did not record. The platform conce
 
 | Pipeline noun | Proxmox | GCP |
 |---|---|---|
-| team networks | `vmbr<id>` bridges, comment ownership | one VPC per run (name = `tz-<comp>-<run8>`), a subnet per team; the engine holds each subnet's `.1` |
+| team networks | `vmbr<id>` bridges, comment ownership | one VPC per run (name = `tz-<comp>-<run8>`), a subnet per team; `.1` is the VPC gateway and the engine holds `.2` (team box `last_octet` shifts `+1` on GCP across `common/targets.py` and `quotient/setup.py`) |
 | isolation / NAT | engine iptables on `FORWARD`/`POSTROUTING` | the same engine iptables (GCP's implied cross-subnet deny doubles it); egress via Cloud NAT |
 | ownership | PVE tags + clone marker; MARKER verdict for interrupted clones | labels `tz-comp`/`tz-run`/`tz-role`/`tz-unit` on every instance and image; creates are atomic, so the marker class has no analog |
 | engine mgmt address | static `10.0.0.x` on the flat L2 | the engine's reserved public IP, firewalled to `gcp.ingress_sources` (SSH + scoreboard) |
@@ -47,22 +49,23 @@ Per-symbol rationale: [internals.md](internals.md). Open problems: [known-issues
 
 | Path | Purpose |
 |---|---|
-| `*-competition.py`, `compile-packet.py`, `sync-template.py`, `generate-packet.py`, `run-schedule.py` | Thin CLIs. Hyphenated, so not importable; `pipeline_api.py` is the import surface for `redeploy-competition.py` |
+| `*-competition.py`, `competition-ops.py`, `portal-access.py`, `test-artifacts.py`, `compile-packet.py`, `sync-template.py`, `generate-packet.py`, `run-schedule.py` | Thin CLIs. Hyphenated, so not importable; `pipeline_api.py` is the import surface for `redeploy-competition.py` |
 | `deploy_lib/` | Deploy pipeline: `cli`, `runner` (`deploy()`), `prepare`, `context`, `placement`, `estate_inputs`, `golden_plan`, …; `phases/` holds the eight phase functions |
-| `providers/` | The platform layer between the pipeline and estate mutation: `providers/proxmox` is today's code (verbatim), `providers/gcp` is the Compute Engine backend (one VPC per run, label ownership, goldens as hash-stamped images, machine-image restore points). One range runs on ONE platform, recorded in the state document's `identity.platform` |
-| `infra/` | Everything that touches Proxmox: API `client`, `guest_exec`, `lifecycle`, `ownership`, `console`, `gates` (all pre-flight/ownership/state-version refusals, `run_preflight`) — the proxmox provider's implementation home |
+| `providers/` | The platform layer between the pipeline and estate mutation: `providers/proxmox` dispatches to `estate/` + `infra/`, `providers/gcp` is the Compute Engine backend (one VPC per run, label ownership, goldens as hash-stamped custom images, machine-image restore points). One range runs on ONE platform, recorded in `identity.platform` |
+| `infra/` | Proxmox transport, ownership, lifecycle, console tokens, and preflight (`client`, `guest_exec`, `ownership`, `lifecycle`, `console`, `gates`, `collisions`, `resources`, `reservations`) |
 | `nakonops/` | Nakon surface: config generation, pin validation, bundle build, engine flock, `run_nakon` |
 | `golden/` | Golden set: build, plant, convert to template, slot arithmetic, disk sizing |
 | `engine/` | Engine template lifecycle (hash, freeze, build) and engine bootstrap/identity/health/event steps |
-| `guests/` | Per-box hardening, AD forests (`domain_ops`), Alpine/Ubuntu/apt shims |
-| `multinode/`, `net/` | Placement, satellite jump VMs, template sync, in-path pfSense firewalls |
-| `redeploy/`, `teardown/`, `verifier/` | Redeploy modes, teardown engine, post-deploy gate package |
-| `quotient/setup.py` | `event.conf`, team seeding, unpause, injects; `_SERVICE_TO_CHECK` map |
-| `common/` | `constants` (vmid math, limits, snapshot names), `targets`, `ssh_ops`, `windows_ops`, `timing`, `utils` |
-| `estate/` | The one component that mutates real infrastructure: `state` (the competition's document + resource inventory), `config` (native process config), `apply` (bridges, engine, team boxes), `engine_setup` (guest-side engine setup), `destroy` (tier order) |
-| `red/`, `run-agent-scrim.py`, `scrim-report.py` | Red-team range ops (`red01_ops` for red01 + the engine's red rules, `tlaloc_ops` for phase 7, `sliver_ops` for the Sliver server/operator; `gaia_ops` keeps the legacy Mythic path) and the red/blue scrim ([scrim-harness.md](scrim-harness.md)) |
+| `guests/` | Per-box hardening, service fixups, AD forests (`domain_ops`), Alpine/Ubuntu/apt shims |
+| `multinode/`, `net/` | Placement, satellite jump VMs, template sync, in-path pfSense/VyOS firewalls, Headscale remote access |
+| `redeploy/`, `teardown/`, `verifier/`, `prepared/` | Redeploy modes, teardown engine, post-deploy gate package, prepared-point fingerprinting |
+| `portal/`, `artifacts_lib/`, `packet_ops/`, `blue-kit/` | Browser console portal (`portal/`), run evidence collection/archiving (`artifacts_lib/`), packet compiler (`packet_ops/`), blue helper scripts (`blue-kit/`) |
+| `quotient/` | `setup.py` (`event.conf`, team seeding, unpause, injects; `_SERVICE_TO_CHECK`) and `lifecycle_ops.py` (`start`/`freeze`/`resume`/`end`) |
+| `common/` | `constants` (vmid math, limits, snapshot names), `targets`, `ssh_ops`, `windows_ops`, `timing`, `utils`, `comp_paths` |
+| `estate/` | State document (`state`, `schema_version = 2`), native process config (`config`), Proxmox creators (`apply`), guest-side engine setup (`engine_setup`), and tier teardown (`destroy`) |
+| `red/`, `scrim/`, `scrim_report/`, `run-agent-scrim.py`, `scrim-report.py` | Red-team range ops (`red01_ops`, `tlaloc_ops`, `sliver_ops`, `c3rberus_ops`, legacy `gaia_ops`) and the red/blue scrim harness ([scrim-harness.md](scrim-harness.md)) |
 | `tlaloc/` | The red agent as a self-contained folder: package, tests, docs, systemd unit. Staged to red01 at `/opt/tlaloc` by `red/tlaloc_ops.py` and run by `tlaloc.service` |
-| `vendor/nakon` | Submodule pinned to a release; CLI-only catalog access and bundle builder |
+| `vendor/nakon` | Local gitignored install (`vendor/nakon/.env` holds vulndb credentials); CLI-only catalog access and bundle builder |
 
 ## Phases
 
@@ -103,22 +106,22 @@ the earlier phases complete (`--force-from-phase` overrides).
 6. **Pre-domain pass** — plant the pre-domain stage (sshd/sudoers touchers) on every team box
    (lenient, `--jobs`), then `fix_services_on_boxes` on Linux boxes only. Failures are recorded per
    machine. `.postclone-swept` lets a resume skip it.
-7. **Domains → final pass → red staging → account-file modes → trail wipe** — per-team AD
-   forests concurrently (serial within a
-   team), then the final stage (disruptive DNS/apt and boot-hostile configs) after the joins. Then
-   red is **staged, not deployed** (`tlaloc_ops.plant_assume_breach(deploy_implants_now=False)`:
-   red01, its C2 and the whole frozen payload matrix, every step fatal) — the decide point is
-   [Snapshots](#snapshots): the restore point must be a range nobody has compromised. Then the last
-   pass for account-file mode pins (they must follow every account writer — see
-   `constants.ACCOUNT_FILE_MODE_CONFIGS`), and the trail wipe. A Compfile that
-   still says `team_beacons` is refused: that option belonged to the earlier agent and no longer
-   exists. The firewall's `tz-base` lands at the end of phase 5, after cutover.
-8. **Prepared point → arm → seed** — poll Quotient, re-ensure scored services, `seed_teams` (clock
-   held), then one `tz-ready` snapshot per VM class at the same moment: boxes, red01, engine. Then
-   either the deploy **arms** the range (`tlaloc_ops.deploy_implants`: day-0 seed, C2-channel proof,
-   trail wipe, red loop) and starts the clock, or `--hold-start` leaves it prepared and
-   `competition-ops.py start` arms it. Opt-in (Compfile `portal 1`): the student portal
-   ([portal.md](portal.md)).
+7. **Domains → final pass → service fixups → red staging → account-file modes → trail wipe** —
+   per-team AD forests concurrently (serial within a team), then the final stage (disruptive DNS/apt
+   and boot-hostile configs) after the joins, then `fix_services_on_boxes` so credlist `useradd`
+   runs BEFORE account-file mode pins. Then red is **staged, not deployed**
+   (`tlaloc_ops.plant_assume_breach(deploy_implants_now=False)`: red01, its C2 and the whole frozen
+   payload matrix, every step fatal) — the decide point is [Snapshots](#snapshots): the restore
+   point must be a range nobody has compromised. Then the `.nakon-late.json` pass for account-file
+   mode pins (`constants.ACCOUNT_FILE_MODE_CONFIGS`), and the trail wipe. A Compfile that still says
+   `team_beacons` is refused. The firewall's `tz-base` lands at the end of phase 5, after cutover.
+8. **Prepared point → arm → start** — poll Quotient, re-ensure MySQL credlist users, `seed_teams`
+   with `start=False` (clock held), deploy the optional student portal (`portal 1`,
+   [portal.md](portal.md)), then take one `tz-ready` restore point per VM class at the same moment
+   (boxes, red01, engine) and record `.prepared-fingerprint.json`. Then either `--hold-start` leaves
+   the range prepared for `competition-ops.py start`, or the deploy **arms** red
+   (`begin_red_after_delivery`: day-0 seed, C2-channel proof, trail wipe, red loop), starts the
+   competition clock and unpauses scoring (`unpause_engine`), and creates injects anchored to T0.
 
 ## Data flow
 
@@ -178,8 +181,7 @@ Each rebooting step is its own single-machine nakon pass. A missing `domain_role
 Red is a range component owned by this tree; there is no sibling checkout and no second engine
 ([internals.md](internals.md#red-and-tlaloc)). `red/red01_ops.py` provisions red01: a linked clone of
 the node's configured Ubuntu base template (`proxmox.template_vm_id`, resolved by name at
-deploy; the name differs per node — `base-ubuntu24.04` on hdd-150, `base-ubuntu24.04-fix` on the
-field node) on the run's reserved vmid/IP, with `net0` on the
+deploy; per-node template names live in `infrastructure-status.md`) on the run's reserved vmid/IP, with `net0` on the
 management bridge, `net1` on the run's **private per-run bridge** `vmbrR<run hex>`
 (`red_bridge_name(run_id)`), cloud-init user/key, `onboot`, and the run's ownership tags. Netplan
 pins the network (`cloud-init` networking is disabled): the management address on the first NIC,
@@ -257,7 +259,7 @@ credentials. Everything per-run is gitignored:
 
 | File | Owns | Key fields |
 |---|---|---|
-| `estate-state.json` | Everything the run records: identity, secrets, roster, template records and the frozen flag, the multi-node placement, the red01 identity, teardown progress, deploy bookkeeping, and the resource inventory | sections `identity`, `secrets`, `roster`, `templates`, `placement`, `red`, `run`, `teardown`, plus `resources`, `schema_version`, `updated_at`; API and section map in [internals.md](internals.md#estate) |
+| `estate-state.json` | Everything the run records: identity, secrets, roster, template records and the frozen flag, the multi-node placement, the red01 identity, teardown progress, deploy bookkeeping, and the resource inventory | `schema_version = 2`; sections `identity`, `secrets`, `roster`, `templates`, `placement`, `run` (carries `red`), `external`, `teardown`, plus `resources`, `updated_at`; API and section map in [internals.md](internals.md#estate) |
 | `teams.json` | Generated credentials handoff for the tools that read files rather than the document (verifier, scrim) | `{<team>: {identifier, password}}` |
 | `credentials.txt` | The human-readable secret sheet | same secrets, for an operator |
 | `.deploy_state.json` | Staged INPUT for `tlaloc`'s intel contract on red01 (the agent has no access to the state document) — three fields only, not a second copy of state | `box_password`, `box_creds`, `admin_password` |

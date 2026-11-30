@@ -8,7 +8,7 @@ from multinode.placement_planner import resolve_placement
 
 
 def parse_team_node(team_node):
-# --team-node '103=zfs-193,team4=hdd-150' -> {key: node}; key is a team id or subnet.
+# --team-node '103=node-b,team4=node-a' -> {key: node}; key is a team id or subnet.
     if not team_node:
         return None
     if isinstance(team_node, dict):

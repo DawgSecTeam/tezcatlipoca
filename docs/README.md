@@ -7,7 +7,8 @@ Every doc, grouped by what it is for. Entry points: [README.md](../README.md) (q
 
 | Doc | Read when… |
 |---|---|
-| [architecture.md](architecture.md) | System view: phases, component map, data flow, isolation, nakon contract, state files, invariants |
+| [../architecture.md](../architecture.md) | Normative specification: core goals, invariants, security boundaries, ROE, and anti-drift rules |
+| [architecture.md](architecture.md) | System view: phases, component map, data flow, isolation, nakon contract, state files |
 | [internals.md](internals.md) | Changing a module: the "why" behind a symbol, constant, ordering, workaround |
 | [glossary.md](glossary.md) | Disambiguating a term: team key vs identifier, slot, anchor, golden vs unbooted golden, stage vs pass |
 | [multi-node.md](multi-node.md) | One competition across several Proxmox hosts |

@@ -104,7 +104,12 @@ class QuotientInjectPatch(unittest.TestCase):
         '                let descTemp = document.createElement("div")\n'
         '\n'
         '                let descPara = document.createElement("p")\n'
-        '                descPara.innerHTML = marked.parse(inject.Description)\n'
+        '                const _tzDoc = new DOMParser().parseFromString(marked.parse(inject.Description), \'text/html\'); '
+        '_tzDoc.querySelectorAll(\'script,iframe,object,embed,link,meta,style\').forEach(e => e.remove()); '
+        '_tzDoc.querySelectorAll(\'*\').forEach(e => [...e.attributes].forEach(a => '
+        '(/^on/i.test(a.name) || (/^(href|src|xlink:href|formaction)$/i.test(a.name) && '
+        '/^\\s*(javascript|data|vbscript):/i.test(a.value))) && e.removeAttribute(a.name))); '
+        'descPara.replaceChildren(..._tzDoc.body.childNodes)\n'
         '                descTemp.appendChild(descPara)\n'
     )
 

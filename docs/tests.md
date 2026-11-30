@@ -1,11 +1,12 @@
 # Tests
 
 The offline suite is a regression net over the deploy-path helpers, not a pipeline test. It never
-touches Proxmox, never opens a network connection, and never needs `.env`, credentials, or a
-submodule checkout. The real integration gate is
-[`verify-competition.py`](usage-agents.md#verify-competitionpy) against a deployed range — nothing
-in `tests/` replaces it. `tests/` holds one directory per subsystem; the file set drifts — read it
-from `git ls-files tests/`, not from a doc.
+touches Proxmox or GCP, never opens a network connection, and never needs `.env`, credentials,
+container-only packages (`fastapi`/`websockets`/`grpcio`/`protobuf`), or a `vendor/nakon` checkout.
+Dependencies and pytest options are declared in [`pyproject.toml`](../pyproject.toml). The real
+integration gate is [`verify-competition.py`](usage-agents.md#verify-competitionpy) against a
+deployed range — nothing in `tests/` replaces it. `tests/` holds one directory per subsystem; the
+file set drifts — read it from `git ls-files tests/`, not from a doc.
 
 ## Patching
 

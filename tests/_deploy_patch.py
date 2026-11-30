@@ -30,7 +30,12 @@ def _modules():
     for name in _PACKAGES:
         pkg = importlib.import_module(name)
         for info in pkgutil.walk_packages(pkg.__path__, f"{pkg.__name__}."):
-            mods.append(importlib.import_module(info.name))
+            try:
+                mods.append(importlib.import_module(info.name))
+            except ModuleNotFoundError as exc:
+                # portal.app / portal.console import container-only FastAPI/websockets.
+                if exc.name == info.name or info.name.startswith(f"{exc.name}."):
+                    raise
         mods.append(pkg)
     return mods
 

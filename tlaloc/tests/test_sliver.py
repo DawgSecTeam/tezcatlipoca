@@ -45,8 +45,7 @@ class FakeRpc:
 
     def unary_unary(self, method, request_serializer, response_deserializer):
         def call(request, metadata=(), timeout=None):
-            from tlaloc.c2.sliver_proto.commonpb import common_pb2
-            from tlaloc.c2.sliver_proto.clientpb import client_pb2
+            from tlaloc.c2.sliver import clientpb as client_pb2, common_pb2
             if method.endswith("GetSessions"):
                 return client_pb2.Sessions(Sessions=[
                     row for row, beacon in self.rows if not beacon])
@@ -58,7 +57,7 @@ class FakeRpc:
 
 
 def test_callbacks_are_keyed_by_box_and_match_their_build_name():
-    from tlaloc.c2.sliver_proto.clientpb import client_pb2
+    from tlaloc.c2.sliver import clientpb as client_pb2
     row = client_pb2.Session(ID="id-1", Name="web01-150-https",
                              Hostname="web01", Username="root", PID=7,
                              OS="linux", Transport="https", Filename="/x",
@@ -71,7 +70,7 @@ def test_callbacks_are_keyed_by_box_and_match_their_build_name():
 
 
 def test_each_transport_keeps_its_own_callback_row_on_one_box():
-    from tlaloc.c2.sliver_proto.clientpb import client_pb2
+    from tlaloc.c2.sliver import clientpb as client_pb2
     rows = [(client_pb2.Session(ID=f"id-{t}", Name=f"web01-150-{t}",
                                 OS="linux", Transport=t, LastCheckin=1000 + i),
              False)

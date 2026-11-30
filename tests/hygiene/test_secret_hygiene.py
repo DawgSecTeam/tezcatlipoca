@@ -38,9 +38,6 @@ INTERNAL_ENV = {
     "TEZ_SLOT_LEDGER": "infra/reservations.py ledger location override",
     # Standard XDG variable, read for the same default.
     "XDG_STATE_HOME": "infra/reservations.py ledger location default",
-    # A scratch bench harness kept with its findings, not a config surface: nobody deploys
-    # from it, and its cap is the run's own argument, not a range setting.
-    "BENCH_CAP": ".night4/cycle_bench.py cycle timeout",
     # tests/conftest.py sets it before any test import; drivers skip .env when it is set
     # so the offline suite cannot inherit the developer's live estate identity.
     "TEZ_TEST_OFFLINE": "tests/conftest.py -> driver .env guard",
@@ -198,6 +195,52 @@ class NoTrackedSecrets(unittest.TestCase):
             offenders, [],
             "runtime state tracked in competition dirs — these carry this deploy's "
             "secrets and identity:\n  " + "\n  ".join(offenders))
+
+    def test_no_scratch_dirs_or_broken_submodule_metadata_tracked(self):
+        tracked = _tracked_files()
+        scratch = [f for f in tracked if re.match(r"^\.night\d+/", f)]
+        self.assertEqual(scratch, [], f"scratch benchmark dirs tracked: {scratch}")
+        self.assertIn("proxmox.pub", tracked, "proxmox.pub must stay tracked")
+        r = subprocess.run(
+            ["git", "check-ignore", "-q", "proxmox.pub"],
+            cwd=_REPO, capture_output=True,
+        )
+        self.assertNotEqual(r.returncode, 0, "/proxmox.pub must not be in .gitignore")
+        gitlinks = subprocess.run(
+            ["git", "ls-files", "--stage"],
+            cwd=_REPO, capture_output=True, text=True, check=True,
+        ).stdout.splitlines()
+        has_gitlink = any(line.startswith("160000 ") for line in gitlinks)
+        if not has_gitlink:
+            self.assertNotIn(".gitmodules", tracked,
+                             ".gitmodules tracked without any 160000 gitlink")
+
+    def test_no_estate_ground_truth_identifiers_in_tracked_files(self):
+        # Static known estate identifiers plus dynamic extraction from local
+        # infrastructure-status.md when present on disk.
+        banned = {"hdd-150", "zfs-193", "life-coach-509506"}
+        status_file = _REPO / "infrastructure-status.md"
+        if status_file.exists():
+            raw = status_file.read_text(encoding="utf-8", errors="ignore")
+            for m in re.finditer(r"project\s+`([a-z][a-z0-9-]{5,})`", raw):
+                banned.add(m.group(1))
+            for m in re.finditer(r"https://(\d+\.\d+\.\d+\.\d+):8006", raw):
+                banned.add(m.group(1))
+        hits = []
+        for f in _tracked_files():
+            if f == "tests/hygiene/test_secret_hygiene.py":
+                continue
+            text = _read(f)
+            if not text:
+                continue
+            for ident in sorted(banned):
+                if ident in text:
+                    hits.append(f"{f} -> {ident}")
+        self.assertEqual(
+            hits, [],
+            "tracked file(s) leak live estate identifiers (keep in infrastructure-status.md only):\n  "
+            + "\n  ".join(hits),
+        )
 
 
 def _config_env_names():

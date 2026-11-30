@@ -1,11 +1,13 @@
 # AGENTS.md — tezcatlipoca
 
-`tezcatlipoca` is the Proxmox-based scoring-range driver: `create-competition.py` generates
-Quotient's scoring config and nakon's machine list, then runs an eight-phase deploy. Companion
-scripts: `destroy-competition.py`, `redeploy-competition.py`, `verify-competition.py`.
+`tezcatlipoca` is the scoring-range driver for Proxmox VE and Google Compute Engine:
+`create-competition.py` generates Quotient's scoring config and nakon's machine list, then runs an
+eight-phase deploy. Companion scripts: `destroy-competition.py`, `redeploy-competition.py`,
+`verify-competition.py`, `competition-ops.py`.
 
-All guidance lives in `docs/` — start with:
+All guidance lives in [architecture.md](architecture.md) (normative root specification) and `docs/` — start with:
 
+- [architecture.md](architecture.md) — authoritative core goals, invariants, and architectural rules
 - [README.md](README.md) — quickstart + full docs index
 - [docs/README.md](docs/README.md) — the grouped index of every doc
 - [docs/architecture.md](docs/architecture.md) — architecture, nakon contract, operational invariants
@@ -107,10 +109,9 @@ from the worktree root — run all commands from there. Pre-flight:
 ```bash
 git worktree add -b <branch> ../tezcatlipoca-<branch> main
 cd ../tezcatlipoca-<branch>
-git submodule update --init                          # vendor/nakon — every nakon call needs it
+cp -r /path/to/main-tree/vendor/nakon vendor/nakon   # local nakon install + .env (gitignored)
 cp /path/to/main-tree/tezcatlipoca.toml .            # the NODE-PROPER profile (see below)
 cp /path/to/main-tree/.env .env                      # TEZ_* env overrides, still loaded
-cp /path/to/main-tree/vendor/nakon/.env vendor/nakon/.env
 cp /path/to/main-tree/proxmox . && chmod 600 proxmox # the SSH key the config points at
 ```
 
@@ -178,8 +179,8 @@ real `--teams N --yes`, verify, destroy — all from the worktree root.
   sessions driving the same competition/branch reap each other's deploys and live state. Check
   `pgrep -af create-competition` and recent `git log` for fresh co-authored commits — also the
   first move when file state "contradicts" what you saved, before assuming corruption.
-- **Capability claims need the remote nakon catalog.** The pinned submodule shows mechanism only —
-  the configs live in the remote vulndb — so "not supported" concluded from grepping the submodule
+- **Capability claims need the remote nakon catalog.** `vendor/nakon` code shows mechanism only —
+  the configs live in the remote vulndb — so "not supported" concluded from grepping `vendor/nakon`
   is wrong by construction: run `python3 -m nakon catalog list --json` first.
 - **Kill by pid or process group**, never `pkill -f` a pattern that also appears in the invoking
   command line.

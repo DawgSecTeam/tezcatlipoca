@@ -64,7 +64,7 @@ def build_parser():
                              "TEZ_ENGINE_MGMT_IP and the node catalog's per-node value. Each "
                              "concurrent range on one node needs its own management address.")
     parser.add_argument("--team-node", dest="team_node", default=None,
-                        help="Multi-node pin: comma list of team=NODE, e.g. '103=zfs-193,104=zfs-193' "
+                        help="Multi-node pin: comma list of team=NODE, e.g. '103=node-b,104=node-b' "
                              "(team key or subnet identifier = nodes.json node name). Unpinned teams "
                              "are placed by capacity-fill. Needs nodes.json; ignored when this "
                              "competition already has a recorded placement.")

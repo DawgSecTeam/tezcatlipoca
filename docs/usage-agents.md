@@ -7,8 +7,14 @@ Non-interactive driving: flags, pre-authored configs, machine-readable validatio
 | Flag | Effect |
 |---|---|
 | `--competition NAME` | Deploys straight away if `Compfile` + `boxes.json` exist; otherwise creates it |
+| `--comp-dir PATH` | Explicit path to the competition workspace/directory (outranks `--competition` name lookup) |
 | `--teams N` | 1–154 (`MAX_TEAMS`) |
+| `--team-identifiers IDS` | Comma list of team subnet identifiers for this run (outranks `TEZ_TEAM_IDENTIFIERS` and saved defaults) |
+| `--engine-mgmt-ip IP` | Static management IP for this run's scoring engine (outranks `TEZ_ENGINE_MGMT_IP`) |
 | `--platform proxmox\|gcp` | The estate backend this range deploys onto (default proxmox — pre-split equivalents; absent = proxmox). Recorded in `identity.platform`, so verify/destroy/scrim follow the run's own record. A gcp run needs `[gcp]` config (zone, credentials path, ingress sources, image map) and takes no `--nodes` |
+| `--nodes PATH` | Path to this run's multi-node `nodes.json` catalog (`--team-node` / `--engine-node` pin placement) |
+| `--replant-goldens` | Ignore and clear per-box golden plant checkpoints so every golden is rolled back and re-planted |
+| `--hold-start` | Stage the prepared range (`tz-ready` taken, teams seeded, clock stopped, implants held); start later via `competition-ops.py start` |
 | `--yes` | Skip the confirm prompt |
 | `--scenario TEXT`, `--difficulty N` | New competitions only (difficulty 1–10) |
 | `--box-username NAME` | New competitions only; default `ubuntu`. Written to `users.json` |
@@ -117,7 +123,7 @@ Selection (AND-combined; none = every box; no match is a hard error): `--teams 2
 | `rebuild` | Destroy, re-clone from the **golden template**, configure, retake both snapshots | VM gone or won't boot |
 | `reset` | Per-box ladder: `tz-ready` → `tz-base` + replant → golden rebuild. Probes after each rung (SSH or guest agent, plus every scored port from the engine); only unhealthy boxes escalate. A PAM preauth verdict escalates one rung. Exits non-zero if anything is still broken | Unknown damage depth |
 | `resync` | Pull engine-authoritative secrets (`event.conf`, credlist, `/opt/quotient/.env`) into state, re-set selected boxes' passwords via guest agent | Credential drift. Cannot recover `box_password` (baked in at bootstrap); reports unreachable boxes |
-| `engine-recovery` | Destroy the engine VM and re-clone it from the engine template through the estate component (scoped to the engine vmid by construction). Ignores selection flags. Scoring DB starts **empty** | Engine broken or deleted. Then `create-competition.py --competition <id> --from-phase 7` |
+| `engine-recovery` | Destroy the engine VM and re-clone it from the engine template through the estate component (Proxmox only; scoped to the engine vmid by construction). Ignores selection flags. Scoring DB starts **empty** | Engine broken or deleted. Then `create-competition.py --competition <id> --from-phase 8` |
 
 `--reset-event` (with `rollback-ready`/`rollback-base`/`reset`) also restarts the event from the engine template and reruns the seed, so scores reset and injects re-anchor at now. Not needed with `prepared`: its engine rollback already returns the seeded-but-unstarted DB, and `competition-ops.py start` recreates the injects anchored at now.
 
@@ -134,11 +140,13 @@ Every mode except `reconfigure` discards the team's changes to the box and confi
 Thin CLI over `teardown/` (Ownership, Inventory, step plan, journaled engine, `verify_clean`).
 
 ```bash
-python3 destroy-competition.py --competition <id>                    # full teardown (default)
+python3 destroy-competition.py --competition <id> --yes              # full teardown (default)
 python3 destroy-competition.py --competition <id> --teams-only       # mid-event; keep templates
+python3 destroy-competition.py --competition <id> --keep-red         # keep red01 up across teardown
+python3 destroy-competition.py --competition <id> --team team2       # single-team teardown (Proxmox or GCP)
 python3 destroy-competition.py --competition <id> --end-of-competition  # required if frozen
 python3 destroy-competition.py --competition <id> --artifacts-timeout 20
-python3 destroy-competition.py --orphan-comp <id> --orphan-run run-<hex>   # comp dir gone
+python3 destroy-competition.py --orphan-comp <id> --orphan-run run-<hex> [--platform proxmox|gcp]  # comp dir gone
 ```
 
 Full teardown removes team boxes, engine, bridges, golden and engine templates (clones first; the state document's template records go too). **Exit 0 = estate verified clean** for this deploy's ownership set: the step plan completed, every hosting node was listable, nothing of ours is running or tagged, and red01 is gone — evidence archived before any of it. The `red01` step reads the run's recorded identity (placement/state), captures `tlaloc report` and pulls `/var/lib/tlaloc` into `<comp>/red/`, stops `tlaloc.service`, then destroys the VM through `destroy_vm_if_exists` with the run's tags; a vmid that survives fails the teardown. Frozen competitions refuse without `--end-of-competition`. `--teams-only` is for this competition's next run only; once the run's goal is met, run the full teardown, since goldens can't serve another competition (hash inputs and `comp-<id>` tags are per-competition) and otherwise squat on its golden vmids.
