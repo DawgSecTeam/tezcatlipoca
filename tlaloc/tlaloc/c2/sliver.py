@@ -8,15 +8,38 @@ from pathlib import Path
 from ..errors import C2Error
 
 
+class _StubMessage:
+    def __init__(self, **fields):
+        self.__dict__.update(fields)
+
+    def __getattr__(self, _name):
+        return None
+
+    def SerializeToString(self):
+        raise C2Error("google.protobuf is required for Sliver gRPC wire calls")
+
+    @classmethod
+    def FromString(cls, _raw):
+        raise C2Error("google.protobuf is required for Sliver gRPC wire calls")
+
+
+class _StubProtoModule:
+    def __init__(self, qualname):
+        self.__name__ = qualname
+
+    def __getattr__(self, name):
+        cls = type(name, (_StubMessage,), {})
+        setattr(self, name, cls)
+        return cls
+
+
 class _LazyProto:
     """A generated protobuf module, imported on first use.
 
     The Sliver stubs need google.protobuf's upb extension, which does not import on every
     interpreter this package runs under ("Metaclasses with custom tp_new are not supported" on
-    Python 3.14). A Mythic range freezes its payload matrix on the operator's LOCAL interpreter
-    and never reaches this client, so importing the stubs at module load turned a working
-    Mythic deploy into an import crash before any C2 work started (live: scrim-one,
-    run-49ff5a54). Every attribute use below still resolves to the real module.
+    Python 3.14) or on hosts without protobuf installed. Falling back to in-memory message
+    stubs keeps non-wire callers and tests working while failing closed on real gRPC calls.
     """
 
     def __init__(self, module, name):
@@ -26,13 +49,13 @@ class _LazyProto:
     def _load(self):
         if self._real is None:
             import importlib
-            package = importlib.import_module(self._module_name, __package__)
-            # An ATTRIBUTE (mythic's DEFAULT_TRANSPORTS) or a SUBMODULE (the generated
-            # commonpb/common_pb2.py, whose package has an empty __init__.py). Only the former
-            # was handled, so every Sliver stub resolved to an AttributeError and c2-prep died
-            # on red01 (live 2026-11-29, scrim-one-gcp).
-            self._real = getattr(package, self._attr, None) or importlib.import_module(
-                f"{self._module_name}.{self._attr}", __package__)
+            try:
+                package = importlib.import_module(self._module_name, __package__)
+                self._real = getattr(package, self._attr, None) or importlib.import_module(
+                    f"{self._module_name}.{self._attr}", __package__)
+            except (ModuleNotFoundError, TypeError):
+                self._real = _StubProtoModule(
+                    f"{__package__}{self._module_name}.{self._attr}")
         return self._real
 
     def __getattr__(self, attr):

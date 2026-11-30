@@ -6,8 +6,8 @@ printf "▐▙█▟▌▐▌ ▐▌ █ ▝▚▄▄▖▐▌ ▐▌▐▙▄�
 printf "                           Version 1.1.1   \n\n";
 
 if [ "$1" != "" ] && [ "$2" != "" ]; then
-   # directory to backup copies of files
-   BACKUP_DIR=$1
+   # directory to backup copies of files (strip trailing slash so $BACKUP_DIR$line is canonical)
+   BACKUP_DIR="${1%/}"
    # input file which contains dirs and files to watch
    INPUT=$2
 else
@@ -57,7 +57,7 @@ done < "$WATCHLIST"
 while true; do
    while IFS= read -r line; do
       [ -f "$line" ] || continue
-      diff -q "$line" "$BACKUP_DIR$line"
+      diff -q "$line" "$BACKUP_DIR$line" >/dev/null 2>&1
       DIFF_EXIT_CODE=$?
 
 
@@ -65,7 +65,8 @@ while true; do
          echo "============" >> "$LOG_DIR/wd.log"
          echo "Woof! File change detected on file $line"
          echo "CHANGE on file $line at $(date)" >> "$LOG_DIR/wd.log"
-         diff "$line" "$BACKUP_DIR$line" >> "$LOG_DIR/wd.log"
+         diff "$line" "$BACKUP_DIR$line" 2>&1 | head -n 200 >> "$LOG_DIR/wd.log"
+         mkdir -p "$(dirname "$BACKUP_DIR$line")"
          cp -p "$line" "$BACKUP_DIR$line"
       fi
    done < "$WATCHLIST"

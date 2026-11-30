@@ -63,14 +63,20 @@ def spec(comp_dir):
     # The flat view is what every other redeploy path reads: `node` and `scoring_vm_id` come out
     # of the identity section, red01 out of whatever the deploy merged into the run section.
     node = st.get("node") or ""
-    windows = set()
+    platform = st.get("platform") or "proxmox"
+    windows, unmanaged = set(), set()
     boxes_path = comp_dir / "boxes.json"
     if boxes_path.exists():
-        windows = {b["name"] for b in json.loads(boxes_path.read_text())
-                   if is_windows_template(b.get("template") or "")}
+        for b in json.loads(boxes_path.read_text()):
+            if is_windows_template(b.get("template") or ""):
+                windows.add(b["name"])
+            if b.get("unmanaged") or b.get("in_path"):
+                unmanaged.add(b["name"])
     targets = (frozen_roster(comp_dir) or {"targets": {}})["targets"]
     boxes = [(f"{t['team_key']}-{t['box_name']}", t["vmid"], t.get("node") or node, t["ip"],
-              t["box_name"] in windows) for _k, t in sorted(targets.items())]
+              t["box_name"] in windows)
+             for _k, t in sorted(targets.items())
+             if t["box_name"] not in unmanaged]
     red = st.get("red") or {}
     engine_vmid = st.get("scoring_vm_id")
     ports = None
@@ -80,22 +86,29 @@ def spec(comp_dir):
             ports = {"daemon_port": str(sliver_ops.DAEMON_PORT),
                      "server": sorted({p["server"] for p in
                                        sliver_ops.transport_ports().values()})}
-    return {
+    out = {
+        "platform": platform,
+        "comp_dir": str(comp_dir),
         "engine": (engine_vmid, node),
         "boxes": boxes,
-        "vms": [(b[0], b[1], b[2]) for b in boxes]
-               + [("engine", engine_vmid, node),
-                  ("red01", red.get("vmid"), red.get("node") or node)],
+        "vms": ([] if platform == "gcp"
+                else [(b[0], b[1], b[2]) for b in boxes]
+                + [("engine", engine_vmid, node),
+                   ("red01", red.get("vmid"), red.get("node") or node)]),
         "red": {"ip": red.get("red_ip") or red.get("ip"), "ports": ports,
                 "ssh_key": str(config.ssh_key_path())} if red else None,
     }
+    if platform == "gcp":
+        from common.utils import load_users_config
+        from estate.engine_setup import engine_ctx
+        box_user = load_users_config(comp_dir)[0] if (comp_dir / "users.json").exists() else "ubuntu"
+        out["engine_ctx"] = engine_ctx(comp_dir)
+        out["box_user"] = box_user
+    return out
 
 
 def record(comp_dir):
     """Read the range's non-disk state and file it as this restore point's reference."""
-    from estate import state
-    if (state.read_flat(Path(comp_dir)) or {}).get("platform") == "gcp":
-        return None
     fp = capture(spec(comp_dir))
     _write(comp_dir, fp)
     return fp
@@ -105,13 +118,6 @@ def check(comp_dir):
     """Re-read and compare. [] means the range came back as it was left; anything else is
     field-by-field, in the form `path: at-snapshot=X after-rollback=Y`. Lines starting `note:`
     report what the instrument could not measure and never refuse a reset."""
-    from estate import state
-    if (state.read_flat(Path(comp_dir)) or {}).get("platform") == "gcp":
-        # The probes read PVE channels (VM configs, snapshot lists, guest-agent exec). On gcp
-        # the reset restores the machine images but there is no reading to compare, and
-        # capturing one would call the PVE API with the zone as a node.
-        return ["note: the behavioural fingerprint probes PVE channels only — on gcp the "
-                "reset restored the machine images, with no comparison available"]
     path = Path(comp_dir) / REFERENCE
     s = spec(comp_dir)
     if not path.exists():
@@ -232,15 +238,46 @@ def _agent_exec(node, vmid, script, windows=False, attempts=5, delay=8):
     return last
 
 
+def _ssh_probe_box(s, ip, windows, attempts=5, delay=8):
+    from common.ssh_ops import ssh_via_gateway
+    from common.windows_ops import ssh_windows
+    ectx = s["engine_ctx"]
+    user = s.get("box_user") or "ubuntu"
+    last = "unreachable:Timeout"
+    for attempt in range(max(1, attempts)):
+        try:
+            r = (ssh_windows(ectx, ip, _BOX_WINDOWS, user=user, timeout=60) if windows
+                 else ssh_via_gateway(ectx, ip, _BOX_LINUX, timeout=60, user=user))
+            if r.returncode == 0:
+                return (r.stdout or "") + (r.stderr or "")
+            last = f"unreachable:rc{r.returncode}"
+        except Exception as exc:                                # noqa: BLE001
+            last = "unreachable:" + type(exc).__name__
+        if attempt + 1 < attempts:
+            time.sleep(delay)
+    return last
+
+
 def _boxes(s):
     out = {}
-    for name, vmid, node, _ip, windows in s["boxes"]:
-        raw = _agent_exec(node, vmid, _BOX_WINDOWS if windows else _BOX_LINUX, windows)
+    gcp = s.get("platform") == "gcp"
+    for name, vmid, node, ip, windows in s["boxes"]:
+        raw = (_ssh_probe_box(s, ip, windows) if gcp
+               else _agent_exec(node, vmid, _BOX_WINDOWS if windows else _BOX_LINUX, windows))
         out[name] = raw if raw.startswith("unreachable:") else parse_ports(raw)
     return out
 
 
 def _engine(s):
+    if s.get("platform") == "gcp":
+        from common.ssh_ops import ssh_on_gateway
+        try:
+            r = ssh_on_gateway(s["engine_ctx"], f"sudo bash -c {json.dumps(_ENGINE_RULES)}",
+                               timeout=60)
+            raw = (r.stdout or "") + (r.stderr or "") if r.returncode == 0 else f"unreachable:rc{r.returncode}"
+        except Exception as exc:                                # noqa: BLE001
+            raw = "unreachable:" + type(exc).__name__
+        return {"rules": raw if raw.startswith("unreachable:") else parse_rules(raw)}
     vmid, node = s["engine"]
     raw = _agent_exec(node, vmid, _ENGINE_RULES)
     return {"rules": raw if raw.startswith("unreachable:") else parse_rules(raw)}
@@ -277,7 +314,12 @@ def parse_rules(raw):
     """iptables -S output, normalised: rule order inside a chain is the install order, so it is
     kept; the parent-chain hooks are collected because an unhooked chain is invisible traffic."""
     lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
-    return sorted(ln for ln in lines if ln.startswith(("-A", "-N")) or "RANGE-RED" in ln)
+    seen, ordered = set(), []
+    for ln in lines:
+        if (ln.startswith(("-A", "-N")) or "RANGE-RED" in ln) and ln not in seen:
+            seen.add(ln)
+            ordered.append(ln)
+    return ordered
 
 
 def parse_red_state(raw, transport_ports):

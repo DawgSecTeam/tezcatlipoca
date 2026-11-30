@@ -81,7 +81,7 @@ def _golden_vmids(placement):
 
 
 def record_placement_identities(comp_dir, placement, engine_mgmt_ip="", engine_mgmt_gw="",
-                                red01=None):
+                                red01=None, *, persist=True):
 # Write every identity this run will create once, so preflight/resume/verify/teardown cannot
 #     disagree about a vmid.
     placement["version"] = PLACEMENT_VERSION
@@ -92,7 +92,8 @@ def record_placement_identities(comp_dir, placement, engine_mgmt_ip="", engine_m
     placement["mgmt_bridge"] = mgmt_bridge_for(engine_record(placement))
     if red01 is not None:
         placement["red01"] = red01
-    write_placement(comp_dir, placement)
+    if persist:
+        write_placement(comp_dir, placement)
     return placement
 
 

@@ -123,7 +123,7 @@ def _resolve_engine_mgmt_ip(ctx, override):
     return ip
 
 
-def _record_placement_identities(ctx):
+def _record_placement_identities(ctx, *, persist=True):
 # Write every identity this run will create into the placement, before preflight reads it.
     from estate import config
     from multinode.placement_record import record_placement_identities
@@ -132,7 +132,8 @@ def _record_placement_identities(ctx):
         ctx.comp_dir, ctx.placement, ctx.engine_mgmt_ip, config.active().engine.mgmt_gw,
         red01=red01_ops.identity(
             ctx.comp_dir, ctx.engine_vmid, config.active().proxmox.node,
-            placement=ctx.placement))
+            placement=ctx.placement),
+        persist=persist)
 
 
 def prepare(comp_dir, num_teams=None, assume_yes=False, from_phase=1, scoring_vmid=None,
@@ -140,11 +141,10 @@ def prepare(comp_dir, num_teams=None, assume_yes=False, from_phase=1, scoring_vm
             team_identifiers=None, engine_mgmt_ip=None, platform=None):
 # Deliberately no write lock here: deploy() holds it across the whole run. The frozen
 # gate still runs here so a config-class freeze refuses before any estate mutation.
-# Preflight runs BEFORE the credential mint: aborting after minting leaves state with
-# creds no engine ever received — every login 401s until state is restored by hand.
+# Preflight and interactive confirmation run BEFORE any disk or credential mutation:
+# declining or failing preflight leaves the workspace untouched.
     ctx = DeployContext(comp_dir=comp_dir, from_phase=from_phase, assume_yes=assume_yes)
     from estate import state as estate_state
-    estate_state.clear_teardown_journal(comp_dir)
     resolve_engine_vmid(ctx, comp_dir, from_phase, scoring_vmid)
     # The engine lock is taken further down: placement must point the env at the engine's host first.
 
@@ -170,7 +170,7 @@ def prepare(comp_dir, num_teams=None, assume_yes=False, from_phase=1, scoring_vm
     if ctx.platform == providers.GCP and ctx.resuming:
         _reconcile_gcp_addresses(ctx)
     if ctx.placement:
-        _record_placement_identities(ctx)
+        _record_placement_identities(ctx, persist=False)
     # The banner above printed the pre-placement, pre-flag target; restate it now that it
     # is real (caught live: a canary dialed .244 while the banner said .252).
     from common.utils import env_summary
@@ -179,17 +179,22 @@ def prepare(comp_dir, num_teams=None, assume_yes=False, from_phase=1, scoring_vm
     # Gate 2 (gates.py): stale-estate refusal + capacity/collision preflight.
     run_range_gates(ctx, comp_dir, from_phase)
 
+    if not assume_yes and not ctx.resuming:
+        if not confirm_deploy(ctx.name, ctx.scenario, ctx.difficulty, ctx.teams, ctx.boxes):
+            print("  Deployment cancelled.")
+            return None
+
+    estate_state.clear_teardown_journal(comp_dir)
+    if ctx.placement:
+        from multinode.placement_record import write_placement
+        write_placement(comp_dir, ctx.placement)
+
     if not ctx.resuming:
         mint_competition_secrets(ctx)
 
     generate_stage_configs_and_hashes(ctx, comp_dir)
 
     build_estate_inputs(ctx, comp_dir)
-
-    if not assume_yes and not ctx.resuming:
-        if not confirm_deploy(ctx.name, ctx.scenario, ctx.difficulty, ctx.teams, ctx.boxes):
-            print("  Deployment cancelled.")
-            return None
 
     enumerate_deploy_targets(ctx, comp_dir)
 

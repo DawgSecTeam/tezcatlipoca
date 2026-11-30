@@ -14,18 +14,29 @@ from estate import config
 from estate import state as estate_state
 
 
-_WIN_DOMAIN_PS = (
-    "$cs = Get-WmiObject Win32_ComputerSystem; "
-    "'HOST=' + $env:COMPUTERNAME; "
-    "'ROLE=' + $cs.DomainRole; 'DOMAIN=' + $cs.Domain; 'PARTOF=' + $cs.PartOfDomain; "
-    "'MSID=' + (New-Object System.Security.Principal.NTAccount('Administrator'))"
-    ".Translate([System.Security.Principal.SecurityIdentifier]).AccountDomainSid.Value; "
-    "if ($cs.DomainRole -ge 4) { try { $d = Get-ADDomain -ErrorAction Stop; "
-    "'DSID=' + $d.DomainSID.Value; 'DNSROOT=' + $d.DNSRoot; "
-    "'SVC=' + [bool](Get-ADUser -Filter \"SamAccountName -eq 'svc-support'\" -ErrorAction Stop); "
-    "'PCS=' + ((Get-ADComputer -Filter * | Select-Object -ExpandProperty Name) -join ',') "
-    "} catch { 'ADERR=' + $_.Exception.Message } }"
-)
+def _win_domain_ps(expected_accounts=("svc-support",)):
+    accts = [str(a).replace("'", "''") for a in (expected_accounts or ("svc-support",))]
+    if accts == ["svc-support"]:
+        svc_expr = "[bool](Get-ADUser -Filter \"SamAccountName -eq 'svc-support'\" -ErrorAction Stop)"
+    else:
+        arr = ", ".join(f"'{a}'" for a in accts)
+        svc_expr = (f"[bool](@(@({arr}) | Where-Object {{ -not (Get-ADUser -Filter "
+                    f"\"SamAccountName -eq '$_'\" -ErrorAction SilentlyContinue) }}).Count -eq 0)")
+    return (
+        "$cs = Get-WmiObject Win32_ComputerSystem; "
+        "'HOST=' + $env:COMPUTERNAME; "
+        "'ROLE=' + $cs.DomainRole; 'DOMAIN=' + $cs.Domain; 'PARTOF=' + $cs.PartOfDomain; "
+        "'MSID=' + (New-Object System.Security.Principal.NTAccount('Administrator'))"
+        ".Translate([System.Security.Principal.SecurityIdentifier]).AccountDomainSid.Value; "
+        "if ($cs.DomainRole -ge 4) { try { $d = Get-ADDomain -ErrorAction Stop; "
+        "'DSID=' + $d.DomainSID.Value; 'DNSROOT=' + $d.DNSRoot; "
+        f"'SVC=' + {svc_expr}; "
+        "'PCS=' + ((Get-ADComputer -Filter * | Select-Object -ExpandProperty Name) -join ',') "
+        "} catch { 'ADERR=' + $_.Exception.Message } }"
+    )
+
+
+_WIN_DOMAIN_PS = _win_domain_ps()
 
 
 def _kv(out):
@@ -94,6 +105,18 @@ def check_domains(comp_dir, teams, boxes, ctx=None):
         print("  FAIL  no teams loaded — nothing to check domain roles against")
         return gate_fail("domains", "no teams loaded")
     dc_name = next((n for n, r in roles.items() if r == "dc"), None)
+    accts_path = comp_dir / "domain_accounts.json"
+    expected_accts = ["svc-support"]
+    if accts_path.exists():
+        try:
+            loaded = [a["username"] for a in json.loads(accts_path.read_text())
+                      if isinstance(a, dict) and a.get("username")]
+            if loaded:
+                expected_accts = loaded
+        except (OSError, ValueError):
+            pass
+    win_ps = _win_domain_ps(expected_accts)
+    acct_label = ", ".join(expected_accts)
     from common.targets import load_targets, target_nodes
     box_nodes = target_nodes(comp_dir)
     # The deploy's persisted plan, not last_octet: a platform whose box band is offset (gcp's
@@ -142,7 +165,7 @@ def check_domains(comp_dir, teams, boxes, ctx=None):
             # gcp has no PVE guest agent: the deploy key over sshd is the box's channel.
             if gcp:
                 try:
-                    r = ssh_windows(ctx, ip, _WIN_DOMAIN_PS, user=box_user, timeout=120)
+                    r = ssh_windows(ctx, ip, win_ps, user=box_user, timeout=120)
                     return {"kv": _kv(r.stdout), "err": r.stderr or "", "info": [],
                             "fail": ""}
                 except Exception as e:
@@ -151,7 +174,7 @@ def check_domains(comp_dir, teams, boxes, ctx=None):
                                     f"({str(e)[:80]})"}
             try:
                 _rc, out, err = guest_agent_exec_windows(job["node"], job["vmid"],
-                                                         _WIN_DOMAIN_PS,
+                                                         win_ps,
                                                          timeout=120)
                 return {"kv": _kv(out), "err": err or "", "info": [], "fail": ""}
             except Exception as e:
@@ -231,7 +254,7 @@ def check_domains(comp_dir, teams, boxes, ctx=None):
             domain_sids.setdefault(dsid, []).append(team_key)
             svc = kv.get("SVC", "").lower() == "true"
             print(f"  {'PASS' if svc else 'FAIL'}  {team_key}/{name}: {domain} "
-                  f"DomainSID {dsid}; svc-support {'present' if svc else 'MISSING'}")
+                  f"DomainSID {dsid}; {acct_label} {'present' if svc else 'MISSING'}")
             ok &= svc
         elif windows:
             joined = kv.get("PARTOF", "").lower() == "true" and kv.get("DOMAIN", "").lower() == domain

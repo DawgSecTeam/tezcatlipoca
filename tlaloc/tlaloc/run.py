@@ -154,6 +154,7 @@ class Loop:
                 self.recent.append("blue_hunting yes")
 
         executed = []
+        self.policy._cycle_impacts = set()
         if decision.chosen is not None:
             executed.append(self._run_candidate(decision, source=decision.source))
 
@@ -286,6 +287,10 @@ class Loop:
                     "access": candidate["params"].get("access"),
                     "detail": f"unavailable: {exc}"}
         self.recent.append(_short(candidate["effect"], candidate["params"], result))
+        if result.ok and candidate["effect"] in ("takedown", "block_port"):
+            p = candidate.get("params") or {}
+            self.policy.note_cycle_impact(
+                p.get("ip"), p.get("service") or str(p.get("port") or ""))
         return {"id": candidate["id"], "effect": candidate["effect"],
                 "params": candidate["params"], "ok": result.ok,
                 "access": (result.data or {}).get("access")

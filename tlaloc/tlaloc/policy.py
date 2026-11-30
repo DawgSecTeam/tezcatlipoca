@@ -157,14 +157,22 @@ class Policy:
         if pause and self._restored_recently(pause):
             clock = max(0.0, clock - pause)
             held = True
-        pct = min(max(clock / max(self.duration_sec / 60.0, 1.0), 0.0), 1.0)
+        dur_min = max(self.duration_sec / 60.0, 1.0)
+        pct = min(max(clock / dur_min, 0.0), 1.0)
         tier = tiers[0]
         for candidate in tiers:
-            if pct >= float(candidate.get("at_pct", 0)):
+            if candidate.get("at_min") is not None:
+                reached = clock >= float(candidate["at_min"])
+            else:
+                reached = pct >= float(candidate.get("at_pct", 0))
+            if reached:
                 tier = candidate
         out = dict(tier)
         out["held"] = held
-        out["at_min"] = round(float(out.get("at_pct", 0)) * (self.duration_sec / 60.0))
+        if out.get("at_min") is not None:
+            out["at_min"] = round(float(out["at_min"]))
+        else:
+            out["at_min"] = round(float(out.get("at_pct", 0)) * dur_min)
         return out
 
     def next_tier(self):
@@ -247,7 +255,25 @@ class Policy:
         cap = self.max_down_now()
         return "no cap" if cap == 0 else str(cap)
 
-    def can_impact(self, team):
+    def note_cycle_impact(self, ip, service=""):
+        """Update in-flight `(up, down)` counts inside a cycle so chained escalations and
+        extra-pressure plays cannot breach `min_standing` or `max_down`."""
+        if not ip:
+            return
+        seen = getattr(self, "_cycle_impacts", None)
+        if seen is None:
+            seen = set()
+            self._cycle_impacts = seen
+        key = (str(ip), _service_key(service) if service else "*")
+        if key in seen:
+            return
+        seen.add(key)
+        team = self.intel.team_of(ip)
+        up, down = self.counts.get(team, (None, None))
+        if up is not None and down is not None:
+            self.counts[team] = (max(0, up - 1), down + 1)
+
+    def can_impact(self, team, *, target_key=None):
         """The per-team pressure check every impact candidate obeys."""
         if self.teardown_active():
             return True, "final window — the board goes down"
@@ -257,6 +283,8 @@ class Policy:
             return False, (f"opening grace window — no service takedowns for another "
                            f"~{wait}min (red already owns the range; blue gets a "
                            f"discovery window)")
+        if target_key and target_key in getattr(self, "_cycle_impacts", ()):
+            return True, "upgrading same service within cycle"
         up, down = self.counts.get(team, (None, None))
         if up is None:
             return True, f"{team}: no scoreboard data yet — proceed"
@@ -659,7 +687,9 @@ class Policy:
                 raise PolicyError(f"{effect} is an unrecoverable takedown — locked until "
                                   f"the second half or the tier that unlocks it")
             if effect in ("takedown", "block_port"):
-                ok, why = self.can_impact(self.intel.team_of(ip))
+                svc = params.get("service") or str(params.get("port") or "")
+                tkey = (str(ip), _service_key(svc) if svc else "*")
+                ok, why = self.can_impact(self.intel.team_of(ip), target_key=tkey)
                 if not ok:
                     raise PolicyError(why)
         if effect == "takedown":

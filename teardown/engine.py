@@ -157,9 +157,10 @@ class TeardownEngine:
             red01_done = self._journal_done(plan).get("red01")
             vmid = next((v for v in (done_vmid, recorded, deployed) if v), None)
             if vmid:
-                from infra import red01
+                platform = providers.platform_from_state(self.ctx.comp_dir)
+                impl = providers.resolve(platform)
                 try:
-                    verdict = red01.occupant_verdict(
+                    verdict = impl.red01_occupant_verdict(
                         vmid, competition_name(self.ctx.comp_dir),
                         getattr(self.ctx.ownership, "run_id", None))
                 except Exception:            # noqa: BLE001 - unverifiable is not clean
@@ -167,13 +168,16 @@ class TeardownEngine:
                 if verdict == "ours":
                     problems.append("red01 is STILL PRESENT — it holds the agent's "
                                     "state and its C2 credentials")
-                elif verdict == "comp":
+                elif verdict == "comp" and platform == providers.PROXMOX:
+                    from infra import red01
                     notes.append(f"vmid {vmid} now holds another RUN of this competition's "
                                  f"red01 ({red01.occupant_label(vmid)}) — this run's is gone")
-                elif verdict == "foreign":
+                elif verdict == "foreign" and platform == providers.PROXMOX:
+                    from infra import red01
                     notes.append(f"vmid {vmid} now holds another competition's VM "
                                  f"({red01.occupant_label(vmid)}) — this range's red01 is gone")
-                elif verdict == "unmarked":
+                elif verdict == "unmarked" and platform == providers.PROXMOX:
+                    from infra import red01
                     problems.append(f"a VM occupies red01's vmid {vmid} with no ownership "
                                     f"tags ({red01.occupant_label(vmid)}) — it is not "
                                     f"proven gone")

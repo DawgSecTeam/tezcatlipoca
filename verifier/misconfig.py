@@ -56,6 +56,9 @@ def misconfig_via_guest_agent(comp_dir, box, verifiable):
 # SSH-dead fallback: the guest agent (virtio-serial, no network) reaches the box anyway.
 #     Returns the set of configs it CONFIRMED present (so the caller can record them as
 #     verified instead of leaving them "unreachable").
+    from estate import state as estate_state
+    if (estate_state.read_flat(comp_dir) or {}).get("platform") == "gcp":
+        return set()
     vmid = _target_vmid(comp_dir, box)
     if vmid is None:
         print("  (guest-agent fallback unavailable: could not resolve the box's vmid)")

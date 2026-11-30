@@ -140,3 +140,57 @@ def reclaim(comp, run_tag, *, node, nodes=None, allow_templates=False, log=print
     return {"destroyed": destroyed, "kept_templates": kept, "notes": notes,
             "bridges": bridges, "remaining": remaining, "scanned": len(vms),
             "nodes": nodes}
+
+
+def reclaim_gcp(comp, run_tag, *, allow_templates=False, log=print):
+    """Reclaim an orphaned GCP run by label/prefix proof (`tz-comp`, `tz-run`)."""
+    from common.constants import GOLDEN_TAG
+    from providers.gcp import compute, image_ops, instance_ops, naming, network_ops, pipeline
+    creds = compute.session()
+    prefix = naming.prefix(comp, run_tag)
+    destroyed, kept, notes = [], [], []
+    instances = list(compute.instances(creds))
+    images = list(compute.images(creds))
+    marks = list(compute.machine_images(creds))
+    scanned = len(instances) + len(images) + len(marks)
+
+    for info in instances:
+        if not naming.owned(info, comp, run_tag):
+            continue
+        role = (info.get("labels") or {}).get(naming.LABEL_ROLE) or "instance"
+        instance_ops.delete(creds, info["name"])
+        destroyed.append({"name": info["name"], "role": role})
+        log(f"  destroyed instance {info['name']} ({role})")
+
+    for info in marks:
+        if not naming.owned(info, comp, run_tag):
+            continue
+        image_ops.delete_machine_image(creds, info["name"])
+        destroyed.append({"name": info["name"], "role": "machine-image"})
+        log(f"  destroyed machine image {info['name']}")
+
+    for info in images:
+        if not naming.owned(info, comp, run_tag):
+            continue
+        role = (info.get("labels") or {}).get(naming.LABEL_ROLE) or "image"
+        if role in (GOLDEN_TAG, "engine-template") and not allow_templates:
+            kept.append({"name": info["name"], "role": role})
+            continue
+        image_ops.delete_image(creds, info["name"])
+        destroyed.append({"name": info["name"], "role": role})
+        log(f"  destroyed image {info['name']} ({role})")
+
+    for disk in compute.disks(creds):
+        if disk["name"].startswith(f"{prefix}-") and not disk.get("users"):
+            compute.delete_op(creds, disk["selfLink"])
+            destroyed.append({"name": disk["name"], "role": "disk"})
+            log(f"  destroyed orphan disk {disk['name']}")
+
+    if network_ops.delete_network(creds, prefix, log=log):
+        destroyed.append({"name": prefix, "role": "network"})
+
+    remaining = pipeline.standing_owned(comp, run_tag, full=allow_templates)
+    if not remaining:
+        retire_range(run_tag, log=log)
+    return {"destroyed": destroyed, "kept_templates": kept, "notes": notes,
+            "remaining": remaining, "scanned": scanned, "zone": compute.zone()}

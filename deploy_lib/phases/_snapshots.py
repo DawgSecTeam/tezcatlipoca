@@ -73,6 +73,10 @@ def snap_engine(ctx):
             if ctx.tf_ctx:
                 ctx.tf_ctx["scoring_engine_ip"] = ip
             ctx.save_state()
+        from common.ssh_ops import wait_for_http
+        if wait_for_http(f"http://{ctx.scoring_ip}/api/login", timeout=180) is False:
+            raise RuntimeError(
+                f"Quotient engine at {ctx.scoring_ip} did not come back on HTTP after snapshot")
 
 
 def snap_prepared(ctx):
@@ -103,10 +107,6 @@ def snap_prepared(ctx):
     if SNAP_READY not in _points(
             {"vm_name": "quotient-engine", "vmid": ctx.engine_vmid, "node": ctx.node}):
         snap_engine(ctx)
-    # The reading feeds a RESET, and the probes read PVE channels only (VM configs, snapshot
-    # lists, guest-agent exec) — on gcp recording it would only 500 on the zone-as-node
-    # (live 2026-11-29), so the reset there restores the machine images uncompared.
-    if (providers.platform_of_ctx(ctx) == providers.PROXMOX
-            and not (Path(ctx.comp_dir) / REFERENCE).exists()):
+    if not (Path(ctx.comp_dir) / REFERENCE).exists():
         record_fingerprint(ctx.comp_dir)
         print("  prepared      : restore point fingerprinted (boxes, engine, red01)")

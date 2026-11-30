@@ -98,6 +98,49 @@ def start_engine_clock(comp_dir, engine_ip=None):
     return cmd_start(SimpleNamespace(engine_ip=engine_ip, scoring_password=None), comp_dir)
 
 
+def _persist_state(comp_dir, state):
+    document = estate_state.EstateState.load(comp_dir)
+    document.absorb(state)
+    document.save()
+
+
+def _pause_red(comp_dir, state, label="FREEZE"):
+    red_ip = (state.get("red") or {}).get("red_ip")
+    if not red_ip:
+        return
+    from estate.config import ssh_key_path
+    from red import c3rberus_ops, tlaloc_ops
+    key = str(ssh_key_path())
+    try:
+        tlaloc_ops.hold_unit(key, red_ip)
+        state["red_loop_held"] = True
+        print(f"  {label}: tlaloc.service stopped and disabled on red01 ({red_ip})")
+    except Exception as e:                                   # noqa: BLE001
+        print(f"  {label} WARNING: could not stop tlaloc.service on {red_ip}: {e}")
+    if c3rberus_ops.selected(comp_dir):
+        try:
+            c3rberus_ops.end(comp_dir, ssh_key=key, red_ip=red_ip)
+            print(f"  {label}: c3rberus stopped on red01 ({red_ip})")
+        except Exception as e:                               # noqa: BLE001
+            print(f"  {label} WARNING: could not stop c3rberus on {red_ip}: {e}")
+
+
+def _start_c3rberus(comp_dir, state, label="START"):
+    from red import c3rberus_ops
+    if not c3rberus_ops.selected(comp_dir):
+        return 0
+    red_ip = (state.get("red") or {}).get("red_ip")
+    if not red_ip:
+        return 0
+    from estate.config import ssh_key_path
+    try:
+        c3rberus_ops.begin(comp_dir, ssh_key=str(ssh_key_path()), red_ip=red_ip)
+        return 0
+    except Exception as e:                                   # noqa: BLE001
+        print(f"  {label} WARNING: starting c3rberus failed ({e})")
+        return 1
+
+
 def cmd_start(args, comp_dir):
     state = load_state(comp_dir)
     base_url = engine_base(args, comp_dir)
@@ -118,6 +161,7 @@ def cmd_start(args, comp_dir):
         if summary:
             state["red_deployed"] = True
             state.pop("red_staged", None)
+            _persist_state(comp_dir, state)
             print(f"  START: implants deployed on {summary['red_ip']} — red is in the range")
 
     if eng.get("competition_started"):
@@ -157,13 +201,12 @@ def cmd_start(args, comp_dir):
                 state["injects_fingerprint"] = want
 
     held_red_rc = release_held_red(state)
-    rc = rc or held_red_rc
+    c3_rc = _start_c3rberus(comp_dir, state, label="START")
+    rc = rc or held_red_rc or c3_rc
 
     state["started"] = True
     state["engine_unpaused"] = True
-    document = estate_state.EstateState.load(comp_dir)
-    document.absorb(state)
-    document.save()
+    _persist_state(comp_dir, state)
     print(f"  Competition live at {base_url} — admin pages: /admin, /announcements, /injects")
     return rc
 
@@ -176,13 +219,22 @@ def cmd_freeze(args, comp_dir, pause):
     if r.status_code >= 400:
         # 400 on a toggle = the engine refusing a stale transition; confirm the state before failing.
         running = bool(engine_status(session, base_url).get("running"))
-        if running == (not pause):
-            print(f"  Engine already {'frozen' if pause else 'scoring'} — nothing to do.")
-            return 0
-        r.raise_for_status()
-    print(f"  {'FREEZE' if pause else 'RESUME'}: engine/pause={r.status_code} — "
-          f"rounds {'frozen' if pause else 'scoring again'}")
-    return 0
+        if running != (not pause):
+            r.raise_for_status()
+        print(f"  Engine already {'frozen' if pause else 'scoring'} — syncing red state.")
+    else:
+        print(f"  {'FREEZE' if pause else 'RESUME'}: engine/pause={r.status_code} — "
+              f"rounds {'frozen' if pause else 'scoring again'}")
+    rc = 0
+    if pause:
+        _pause_red(comp_dir, state, label="FREEZE")
+    else:
+        if state.get("red_deployed") or (state.get("red") or {}).get("red_ip"):
+            rc = release_held_red(state) or _start_c3rberus(comp_dir, state, label="RESUME")
+    state["engine_unpaused"] = not pause
+    if (estate_state.state_path(comp_dir)).exists():
+        _persist_state(comp_dir, state)
+    return rc
 
 
 def cmd_end(args, comp_dir):
@@ -192,12 +244,12 @@ def cmd_end(args, comp_dir):
     # end_event captures the scoreboard BEFORE pausing — a paused engine still answers the capture APIs.
     rc = end_event(base_url, session, comp_dir)
     if rc == 0:
+        _pause_red(comp_dir, state, label="END")
         # Never record `ended` on a failed capture — the panel must still show a live engine.
         state["ended"] = True
-        document = estate_state.EstateState.load(comp_dir)
-        document.absorb(state)
-        document.save()
-        print("  The competition is over — scoring is frozen at the last round. "
+        state["engine_unpaused"] = False
+        _persist_state(comp_dir, state)
+        print("  The competition is over — scoring and red services are stopped. "
               "The range stays up until teardown.")
     return rc
 

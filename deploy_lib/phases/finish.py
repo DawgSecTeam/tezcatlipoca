@@ -18,36 +18,50 @@ def connect_estate(ctx):
     ctx.scoring_ip = ctx.tf_ctx["scoring_engine_ip"]
 
 
-def write_credentials_file(ctx):
+def format_credentials_text(*, name, scoring_ip, admin_password, scoring_password=None,
+                            inject_password=None, teams=None, box_username="ubuntu",
+                            box_password="", box_creds=None, domain_creds=None,
+                            portal_up=False, portal_url="", packet_pw=False):
     cred_lines = [
-        f"# Credentials for {ctx.name} — generated {time.strftime('%Y-%m-%d %H:%M:%S')}",
-        f"Scoreboard:  http://{ctx.scoring_ip}",
-        f"admin  {ctx.admin_password}",
+        f"# Credentials for {name} — generated {time.strftime('%Y-%m-%d %H:%M:%S')}",
+        f"Scoreboard:  http://{scoring_ip}",
+        f"admin  {admin_password}",
     ]
-    portal = ctx.state
-    if portal.get("portal_up"):
-        cred_lines.append(f"Portal:  {portal.get('portal_url')}  (team + admin logins "
+    if portal_up:
+        cred_lines.append(f"Portal:  {portal_url}  (team + admin logins "
                           "above; team consoles open when an admin opens access)")
-    if ctx.scoring_password:
+    if scoring_password:
         cred_lines.append("# automation account: a SECOND admin for scheduled logins "
                           "(round-loop watchdog, unattended verify) — least privilege "
                           "and a separate audit trail")
-        cred_lines.append(f"scoring  {ctx.scoring_password}")
-    if ctx.packet_pw:
+        cred_lines.append(f"scoring  {scoring_password}")
+    if packet_pw:
         cred_lines.append("# box credentials below are the packet-published defaults "
                           "(passwords.json) — teams rotate them at minute zero")
-    if ctx.inject_password:
-        cred_lines.append(f"inject  {ctx.inject_password}")
-    for team_name, team_data in ctx.teams.items():
+    if inject_password:
+        cred_lines.append(f"inject  {inject_password}")
+    for team_name, team_data in (teams or {}).items():
         cred_lines.append(f"{team_name}  {team_data['password']}  (192.168.{team_data['identifier']}.0/24)")
-    cred_lines.append(f"box-login ({ctx.box_username})  {ctx.box_password}")
-    for user, pw in ctx.box_creds.items():
+    cred_lines.append(f"box-login ({box_username})  {box_password}")
+    for user, pw in (box_creds or {}).items():
         cred_lines.append(f"box-credlist-{user}  {pw}")
-    for user, pw in (ctx.domain_creds or {}).items():
+    for user, pw in (domain_creds or {}).items():
         cred_lines.append(f"box-credlist-domain-{user}  {pw}")
+    return "\n".join(cred_lines) + "\n"
+
+
+def write_credentials_file(ctx):
+    portal = ctx.state
+    text = format_credentials_text(
+        name=ctx.name, scoring_ip=ctx.scoring_ip, admin_password=ctx.admin_password,
+        scoring_password=ctx.scoring_password, inject_password=ctx.inject_password,
+        teams=ctx.teams, box_username=ctx.box_username, box_password=ctx.box_password,
+        box_creds=ctx.box_creds, domain_creds=ctx.domain_creds,
+        portal_up=bool(portal.get("portal_up")), portal_url=portal.get("portal_url") or "",
+        packet_pw=bool(ctx.packet_pw))
     cred_path = ctx.comp_dir / "credentials.txt"
     # operator/packet-facing file: 0600 at creation, same rule as teams.json and the state document
-    write_text_atomic(cred_path, "\n".join(cred_lines) + "\n")
+    write_text_atomic(cred_path, text)
 
 
 def print_live_summary(ctx):

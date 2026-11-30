@@ -80,11 +80,13 @@ fi
 iptables -P INPUT ACCEPT
 iptables -P OUTPUT ACCEPT
 
-# Flush existing rules
+# Flush existing rules across tables while policies remain ACCEPT
 iptables -F
 iptables -X
 iptables -t nat -F
 iptables -t mangle -F
+iptables -t raw -F 2>/dev/null || true
+iptables -t security -F 2>/dev/null || true
 
 if [ "$nuke" = true ]; then
   echo "[✓] Firewall is no longer"
@@ -142,24 +144,27 @@ if [ "$download_ports" = true ]; then
 
 fi
 
+# Drop invalid early (before allow/log rules)
+iptables -I INPUT 1 -m conntrack --ctstate INVALID -j DROP
+iptables -I OUTPUT 1 -m conntrack --ctstate INVALID -j DROP
+
+# Allow vertical intra-team subnet dynamically (detected from active 192.168.<id>.x NIC)
+TEAM_SUBNET=$(ip -4 -o addr show scope global 2>/dev/null | awk '{print $4}' | grep -E '^192\.168\.[0-9]+\.' | head -n1 | sed -E 's|\.[0-9]+/[0-9]+$|.0/24|')
+if [ -n "$TEAM_SUBNET" ]; then
+  iptables -A INPUT -s "$TEAM_SUBNET" -j ACCEPT
+  iptables -A OUTPUT -d "$TEAM_SUBNET" -j ACCEPT
+fi
+
 # --------------------------------------------------
-# Optional logging (rate limited)
+# Optional logging (rate limited, placed AFTER all allow rules)
 # --------------------------------------------------
 iptables -A INPUT -m limit --limit 5/min -j LOG --log-prefix "DROP_INPUT "
 iptables -A OUTPUT -m limit --limit 5/min -j LOG --log-prefix "DROP_OUTPUT "
 
-# Default deny
+# Default deny LAST so live SSH sessions are never locked out mid-apply
 iptables -P INPUT DROP
 iptables -P OUTPUT DROP
 iptables -P FORWARD DROP
-
-# Drop invalid early
-iptables -A INPUT -m conntrack --ctstate INVALID -j DROP
-iptables -A OUTPUT -m conntrack --ctstate INVALID -j DROP
-
-# Allow vertical
-iptables -A INPUT -s 192.168.111.0/24 -j ACCEPT
-iptables -A OUTPUT -s 192.168.111.0/24 -j ACCEPT
 
 #v6
 sysctl -w net.ipv6.conf.all.disable_ipv6=1

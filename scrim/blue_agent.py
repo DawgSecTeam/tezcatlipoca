@@ -90,22 +90,26 @@ def preflight_blue_models(args):
     seen = set()
     for n in range(1, args.teams + 1):
         base_url, blue_model = endpoints.blue_ep(args, n)
-        if base_url not in seen:
+        pair = (base_url, blue_model)
+        if pair not in seen:
             assert_model_served(base_url, blue_model)
-            seen.add(base_url)
+            seen.add(pair)
 
 
-# The blue kit real CDE defenders carry: the DawgSec quetzalcoatl repo on the LAN forgejo.
+# The blue kit real CDE defenders carry: configured via knobs.blue_kit_repo / TEZ_BLUE_KIT_REPO.
 # blue-kit/ (the engine's vendored subset) stages regardless — the clone is additive, and
-# a dead git host must degrade to the smaller kit, never abort staging.
-QUETZALCOATL_REPO = "http://10.0.0.132:3000/bossagent/quetzalcoatl.git"
+# a dead or unconfigured git host degrades cleanly to the vendored kit.
+QUETZALCOATL_REPO = ""
 
 
 def _stage_quetzalcoatl(wd):
+    from estate import config as estate_config
     dest = Path(wd) / "quetzalcoatl"
     if dest.exists():
         return True          # resume: the kit was staged by an earlier pass
-    url = os.environ.get("TEZ_BLUE_KIT_REPO", QUETZALCOATL_REPO)
+    url = (os.environ.get("TEZ_BLUE_KIT_REPO")
+           or estate_config.active().knobs.blue_kit_repo
+           or QUETZALCOATL_REPO)
     if not url:
         return False
     r = subprocess.run(["git", "clone", "--quiet", "--depth", "1", url, str(dest)],

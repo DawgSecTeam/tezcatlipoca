@@ -60,16 +60,23 @@ def mode_resync(targets, rctx):
             comp_dir / "teams.json",
             json.dumps({k: {"identifier": v["identifier"], "password": v["password"]}
                         for k, v in state.get("teams", {}).items()}))
-        credentials = [f"{k} {v['password']}" for k, v in state.get("teams", {}).items()]
-        credentials += [f"{name} {pw}" for name, pw in (state.get("box_creds") or {}).items()]
-        credentials += [f"box-login {state.get('box_password') or ''}",
-                        f"admin {state.get('admin_password') or ''}",
-                        f"scoring {state.get('scoring_password') or ''}",
-                        f"inject {state.get('inject_password') or ''}",
-                        f"postgres {state.get('postgres_password') or ''}",
-                        f"redis {state.get('redis_password') or ''}"]
-        config_ops.write_text_atomic(comp_dir / "credentials.txt",
-                                     "\n".join(credentials) + "\n")
+        from deploy_lib.phases.finish import format_credentials_text
+        box_u, _ = load_users_config(comp_dir)
+        cred_text = format_credentials_text(
+            name=rctx.name,
+            scoring_ip=ctx.get("scoring_engine_ip") or state.get("engine_mgmt_ip") or "",
+            admin_password=state.get("admin_password") or "",
+            scoring_password=state.get("scoring_password"),
+            inject_password=state.get("inject_password"),
+            teams=state.get("teams") or {},
+            box_username=box_u,
+            box_password=state.get("box_password") or "",
+            box_creds=state.get("box_creds") or {},
+            domain_creds=state.get("domain_creds"),
+            portal_up=bool(state.get("portal_up")),
+            portal_url=state.get("portal_url") or "",
+            packet_pw=(comp_dir / "passwords.json").exists())
+        config_ops.write_text_atomic(comp_dir / "credentials.txt", cred_text)
 
     box_password = state.get("box_password")
     if not box_password:

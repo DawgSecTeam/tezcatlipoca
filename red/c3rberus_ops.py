@@ -65,9 +65,15 @@ def extend_transport_map(ports):
 
 def repo_url(comp_dir):
     import os
-    return (compfile_lines(Path(comp_dir)).get("c3rberus_repo")
-            or os.environ.get("TEZ_C3RBERUS_REPO")
-            or "http://10.0.0.132:3000/hnasher1/c3rberus.git")
+    from estate import config
+    url = (compfile_lines(Path(comp_dir)).get("c3rberus_repo")
+           or os.environ.get("TEZ_C3RBERUS_REPO")
+           or config.active().knobs.c3rberus_repo)
+    if not url:
+        raise RuntimeError(
+            "c3rberus repo URL is unset — configure c3rberus_repo in Compfile or "
+            "knobs.c3rberus_repo / TEZ_C3RBERUS_REPO in your local profile")
+    return url
 
 
 def _ssh(ssh_key, red_ip, remote, *, runner=None, timeout=900, input=None, check=True):
@@ -93,9 +99,10 @@ def _ssh(ssh_key, red_ip, remote, *, runner=None, timeout=900, input=None, check
 
 
 def _api(ssh_key, red_ip, token, method, path, *, body=None, runner=None, timeout=120):
-    data = f"-H 'Content-Type: application/json' --data '{json.dumps(body)}' " if body else ""
+    data = (f"-H 'Content-Type: application/json' --data {shlex.quote(json.dumps(body))} "
+            if body else "")
     proc = _ssh(ssh_key, red_ip,
-                f"curl -sk -m {timeout - 5} -X {method} -H 'Authorization: Bearer {token}' "
+                f"curl -sk -m {timeout - 5} -X {method} -H {shlex.quote(f'Authorization: Bearer {token}')} "
                 f"{data}{API}{path}", runner=runner, timeout=timeout, check=False)
     try:
         return json.loads(proc.stdout)
@@ -194,18 +201,26 @@ def render_inventory(comp_dir, box_pw, *, red_ip, fetch_source=None):
                 # signature-mismatch on every fetch (run-4f784bed) — sign the NAT ip.
                 entry["fetch_source_ip"] = fetch_source
             if kind == "windows":
+                joined = roles.get(box["name"]) in ("dc", "member")
                 entry["connection"] = "winrm"
-                entry["domain"] = domain
-                entry["is_domain_joined"] = True
+                entry["is_domain_joined"] = joined
                 entry["is_domain_controller"] = roles.get(box["name"]) == "dc"
-                entry["domain_username"] = f"{netbios}\\Administrator"
-                entry["domain_password"] = box_pw
+                if joined:
+                    entry["domain"] = domain
+                    entry["domain_username"] = f"{netbios}\\Administrator"
+                    entry["domain_password"] = box_pw
             team_boxes.append(entry)
         out["teams"].append({"team_num": n, "name": tname, "boxes": team_boxes})
     return yaml.safe_dump(out, sort_keys=False)
 
 
 def render_env(comp_dir, box_pw, *, red_ip, scoring_pw):
+    box_user = "blueteam"
+    try:
+        box_user = json.loads((Path(comp_dir) / "users.json").read_text()).get(
+            "box_username", box_user)
+    except (OSError, ValueError):
+        pass
     lines = [
         "ENVIRONMENT=production", "DEV_MODE=False", "DB_DIR=./db",
         "USE_SCHEDULER=true", "CHECK_INTERVAL_MINUTES=5",
@@ -246,7 +261,7 @@ def render_env(comp_dir, box_pw, *, red_ip, scoring_pw):
         "RED_SCORING_ENABLED=true", "RED_SCORING_USERNAME=red_scoring",
         "RED_SCORING_DOMAIN=", f"RED_SCORING_PASSWORD={scoring_pw}",
         "DEFAULT_WINDOWS_USERNAME=.\\Administrator", f"DEFAULT_WINDOWS_PASSWORD={box_pw}",
-        "DEFAULT_LINUX_USERNAME=blueteam", f"DEFAULT_LINUX_PASSWORD={box_pw}",
+        f"DEFAULT_LINUX_USERNAME={box_user}", f"DEFAULT_LINUX_PASSWORD={box_pw}",
         "NXC_TIMEOUT=180",
         "CRED_REVALIDATION_INTERVAL_MINUTES=30",
         # keep the event pristine until the harness flips the first two at T0: boot
@@ -343,11 +358,10 @@ def _provision_linux_scoring(ssh_key, red_ip, inv_doc, box_pw, scoring_pw, *, ru
         "'red_scoring:x:0:0::/root:/bin/bash',L,flags=re.M);"
         "open('/etc/passwd','w').write(L)\"; "
         "usermod -s /bin/bash red_scoring 2>/dev/null; "
-        "printf 'red_scoring:%s\\n' | chpasswd; "
+        f"printf '%s\\n' {shlex.quote(f'red_scoring:{scoring_pw}')} | chpasswd; "
         "echo 'PermitRootLogin yes' > /etc/ssh/sshd_config.d/99-tez-scoring.conf; "
         "systemctl reload ssh 2>/dev/null || systemctl reload sshd; sleep 2; "
-        "[ \"$(id -u red_scoring)\" = 0 ] && echo TEZPROVOK"
-        % scoring_pw)
+        "[ \"$(id -u red_scoring)\" = 0 ] && echo TEZPROVOK")
     import re as _re
     for team in inv_doc["teams"]:
         for box in team["boxes"]:

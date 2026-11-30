@@ -23,9 +23,11 @@ def run_terminal_teardown(comp_dir, teams, boxes, name, *, env=None, full=True,
 
     # Multi-node: the placement record is authoritative — point the process config at the
     # engine's host and register the node routes before anything node-scoped runs.
-    placement = read_placement(comp_dir)
-    default_node = config.active().proxmox.node
-    placement_nodes = [default_node]
+    import providers
+    is_gcp = providers.platform_from_state(comp_dir) == providers.GCP
+    placement = None if is_gcp else read_placement(comp_dir)
+    default_node = "" if is_gcp else config.active().proxmox.node
+    placement_nodes = [] if is_gcp else [default_node]
     if placement:
         # node-scoped API paths need the PVE node NAME, not the record name (activate_placement
         # keys routes by PVE name): using the record name 500'd every path and made a finished

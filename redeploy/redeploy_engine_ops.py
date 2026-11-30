@@ -68,6 +68,10 @@ def _address_engine(comp_dir, state, teams, boxes, ctx):
 
 
 def engine_recovery(name, comp_dir, teams, boxes, state, assume_yes=False):
+    if (state.get("platform") or "proxmox") != "proxmox":
+        raise SystemExit(
+            f"  ERROR: --mode engine-recovery is Proxmox-only (platform is "
+            f"'{state.get('platform')}'); use --mode prepared or redeploy the range instead.")
     if not state.get("engine_template_vmid"):
         raise SystemExit(
             "  ERROR: the state document has no engine_template_vmid — this competition "
@@ -97,8 +101,10 @@ def engine_recovery(name, comp_dir, teams, boxes, state, assume_yes=False):
             _replace_engine(comp_dir, state, teams, boxes)
         ctx = pipeline_api.engine_ctx(comp_dir)
         forget_engine_host_key(ctx["scoring_engine_ip"])
-        wait_for_ssh(ctx["ssh_key_path"], ctx["vm_username"],
-                     ctx["scoring_engine_ip"], timeout=300)
+        if wait_for_ssh(ctx["ssh_key_path"], ctx["vm_username"],
+                        ctx["scoring_engine_ip"], timeout=300) is False:
+            raise RuntimeError(
+                f"Recovered engine at {ctx['scoring_engine_ip']} never accepted SSH within 300s")
         with timed(comp_dir, "recovery", "engine_network"):
             _address_engine(comp_dir, state, teams, boxes, ctx)
         if state.get("firewalls_bootstrapped"):
@@ -140,6 +146,18 @@ def engine_recovery(name, comp_dir, teams, boxes, state, assume_yes=False):
                         extra_credlists=({"domain": state["domain_creds"]}
                                          if state.get("domain_creds") else None))
         ensure_nat_forwarding(ctx)
+        if (state.get("remote_access") or {}).get("enabled"):
+            from net import remote_access_ops
+            placement, local_ids, _ = _identifiers(comp_dir, teams, boxes)
+            all_ids = [str(teams[k]["identifier"]) for k in sorted(teams)]
+            local_strs = [str(i) for i in local_ids]
+            sat_ids = [i for i in all_ids if i not in local_strs]
+            ra_rec = state["remote_access"]
+            remote_access_ops.enroll_engine_router(
+                ctx, ra_rec.get("comp_id") or competition_name(comp_dir), all_ids,
+                router_name=ra_rec.get("router_node") or "")
+            remote_access_ops.push_remote_access_firewall(
+                ctx, ctx["scoring_engine_ip"], local_strs, sat_ids)
 
     # The DB is empty, so phase 7's done-flags are stale — leaving them made the
     # --from-phase 8 re-seed skip every step; portal_up too, the new engine has no portal yet.

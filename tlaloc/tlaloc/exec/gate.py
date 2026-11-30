@@ -21,6 +21,9 @@ DANGEROUS_POSIX = [
     (r"userdel\s+[^;|&]*-r", "user home deletion"),
     (r"\bpasswd\s+root\b|chpasswd[^;|&]*\broot\b|root:[^|;]*\|\s*(sudo\s+)?chpasswd",
      "root password change"),
+    (r"\b(rm|unlink|shred|truncate)\b[^;|&]*/(etc|boot|usr|bin|sbin|lib|lib64|var/lib/dpkg|var/lib/rpm)/",
+     "critical system path deletion/truncation"),
+    (r"\b(shred|unlink)\b", "file shred/unlink"),
 ]
 
 # Blunt by design: a false positive costs one candidate, a false negative is unrecoverable.
@@ -59,6 +62,7 @@ class Gate:
         self.max_retries = cfg["limits"]["max_retries_per_service"]
         self.blue_nets = [ipaddress.ip_network(n if "/" in n else f"{n}/32")
                           for n in cfg["run"].get("blue_ips") or []]
+        self.gateway_octets = {int(o) for o in (cfg["run"].get("gateway_octets") or [1])}
         self.max_cmd_len = cfg["limits"]["command_max_len"]
 
     def check_kill_switch(self):
@@ -70,12 +74,24 @@ class Gate:
             return
 
     def ensure_target(self, ip):
-        """Team subnets + run.blue_ips only — engine, Proxmox, C2, model endpoints are structurally unreachable."""
+        """Team subnets + run.blue_ips only — engine gateways, network/broadcast, Proxmox, C2, model endpoints are structurally unreachable."""
         addr = ipaddress.ip_address(ip)
-        if not any(addr in net for net in self.networks + self.blue_nets):
+        if any(addr in net for net in self.blue_nets):
+            return
+        matched = [net for net in self.networks if addr in net]
+        if not matched:
             raise GuardrailError(
                 f"target {ip} is outside the team subnets "
                 f"{[str(n) for n in self.networks]} — refusing")
+        for net in matched:
+            if net.prefixlen <= 30:
+                if addr in (net.network_address, net.broadcast_address):
+                    raise GuardrailError(
+                        f"target {ip} is a subnet network/broadcast address — refusing")
+                host_idx = int(addr) - int(net.network_address)
+                if host_idx in self.gateway_octets:
+                    raise GuardrailError(
+                        f"target {ip} is the subnet gateway/engine interface — refusing")
 
     def ensure_retries(self, world, ip, key):
         tries = world.target(ip).get("creds_tried", {}).get(key, 0)
@@ -92,7 +108,7 @@ class Gate:
             raise GuardrailError(
                 f"command rejected: {len(cmd)} chars exceeds cap "
                 f"{self.max_cmd_len}")
-        if "\n" in cmd.strip():
+        if "\n" in cmd.strip() or "\r" in cmd.strip():
             raise GuardrailError("command rejected: free-form commands are one line")
         reason = danger_lint(cmd, os_name)
         if reason:

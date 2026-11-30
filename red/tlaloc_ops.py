@@ -116,11 +116,13 @@ def validate_red_block(block):
         problems.append({"field": "red.duration_min",
                          "problem": "must be a positive number of minutes"})
     tiers = ((block.get("ladder") or {}).get("tiers")) or []
+    dur_val = float(duration) if isinstance(duration, (int, float)) and duration > 0 else 150.0
     last = -1.0
     for tier in tiers:
         name = tier.get("name", "?")
         pct = tier.get("at_pct")
-        if pct is None and "at_min" not in tier:
+        at_min = tier.get("at_min")
+        if pct is None and at_min is None:
             problems.append({"field": f"red.ladder.tiers[{name}]",
                              "problem": "needs at_pct or at_min"})
             continue
@@ -133,6 +135,15 @@ def validate_red_block(block):
                                  "problem": "tiers must be sorted by time"})
             else:
                 last = float(pct)
+        elif at_min is not None:
+            if float(at_min) < 0:
+                problems.append({"field": f"red.ladder.tiers[{name}]",
+                                 "problem": "at_min must be >= 0"})
+            elif (float(at_min) / dur_val) < last:
+                problems.append({"field": f"red.ladder.tiers[{name}]",
+                                 "problem": "tiers must be sorted by time"})
+            else:
+                last = float(at_min) / dur_val
         unknown = [m for m in (tier.get("modes") or []) if m not in TAKEDOWN_MODES]
         if unknown:
             problems.append({"field": f"red.ladder.tiers[{name}]",
@@ -158,13 +169,16 @@ def tlaloc_config(comp_dir, block=None, *, comp_id=None, engine_ip=None,
     """The body of /etc/tlaloc/config.yaml — a diff against tlaloc's DEFAULTS."""
     block = block if block is not None else red_block(comp_dir)
     comp_dir = Path(comp_dir).resolve()
+    from estate import state as estate_state
+    platform = (estate_state.read_flat(comp_dir) or {}).get("platform") or "proxmox"
     cfg = {
         "run": {"comp": comp_id or competition_name(comp_dir),
                 "comp_dir": INTEL_DIR,
                 "state_dir": STATE_DIR,
                 "kill_file": f"{STATE_DIR}/KILL",
                 "dry_run": False,
-                "host_guard": True},
+                "host_guard": True,
+                **({"gateway_octets": [1, 2]} if platform == "gcp" else {})},
         "red": {k: v for k, v in block.items() if k in CONFIG_KEYS},
     }
     if "assume_breach" not in cfg["red"]:
@@ -500,10 +514,11 @@ def push_config(ssh_key, red_ip, config_text, *, runner=None, timeout=120):
 
 def push_llm_env(ssh_key, red_ip, api_key, *, runner=None, timeout=120):
     """The LLM key rides a separate root-owned env file the agent reads at start."""
-    remote = (f"sudo mkdir -p /etc/tlaloc && printf 'TLALOC_LLM_API_KEY=%s\\n' "
-              f"'{api_key}' | sudo tee /etc/tlaloc/env >/dev/null && "
-              f"sudo chmod 600 /etc/tlaloc/env")
-    proc = _ssh_run(ssh_key, red_ip, remote, runner=runner, timeout=timeout)
+    remote = ("sudo -n mkdir -p /etc/tlaloc && "
+              "sudo -n tee /etc/tlaloc/env >/dev/null && "
+              "sudo -n chmod 600 /etc/tlaloc/env")
+    proc = _ssh_run(ssh_key, red_ip, remote, runner=runner, timeout=timeout,
+                    input=f"TLALOC_LLM_API_KEY={api_key}\n")
     if getattr(proc, "returncode", 1) != 0:
         raise RuntimeError(f"pushing the LLM env file failed: {_tail(proc)}")
     return {"ok": True}

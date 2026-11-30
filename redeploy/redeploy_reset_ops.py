@@ -222,7 +222,9 @@ def mode_prepared(targets, rctx):
     estate_state.write_flat(comp_dir, state)
 
     pipeline_api.wait_for_boxes_ssh(ctx, targets, timeout=900)
-    wait_for_http(f"http://{ctx['scoring_engine_ip']}/api/login", timeout=180)
+    if wait_for_http(f"http://{ctx['scoring_engine_ip']}/api/login", timeout=180) is False:
+        raise RuntimeError(
+            f"Quotient did not come back on HTTP at {ctx['scoring_engine_ip']} after rollback")
     if red.get("red_ip"):
         # The rollback restored whatever unit enablement that snapshot carried. A prepared
         # range is unarmed by contract, so the reset holds red itself — otherwise the reboot it

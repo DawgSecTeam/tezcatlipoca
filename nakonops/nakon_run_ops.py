@@ -193,6 +193,11 @@ def run_nakon(key, scoring_user, scoring_ip, bundle, config_path, only=None, tim
                f"(the resume probes what actually planted)" if outcome_unknown else ""))
     except subprocess.TimeoutExpired:
         try:
+            proc.kill()
+            proc.wait(timeout=5)
+        except Exception:
+            pass
+        try:
             # Scoped to THIS run's staging path, so a concurrent run's deploy survives.
             subprocess.run(ssh_base + [f"sudo pkill -9 -f '{opt_dir}' || true"],
                            timeout=30)

@@ -89,6 +89,7 @@ CONFIG_CONTRACT = (
     "run.endgame_cycle_min",
     "run.error_halt_after",
     "run.focus_rotation_min",
+    "run.gateway_octets",
     "run.host_guard",
     "run.jitter_pct",
     "run.kill_file",

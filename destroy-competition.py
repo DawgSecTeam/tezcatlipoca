@@ -27,8 +27,10 @@ def load_destroyable_competitions():
         for p in sorted(comps_root().iterdir())
         if p.is_dir()
         and (p / "Compfile").exists()
-        and (p / "teams.json").exists()
-        and (p / "boxes.json").exists()
+        and (
+            ((p / "teams.json").exists() and (p / "boxes.json").exists())
+            or bool((estate_state.read_flat(p) or {}).get("run_id"))
+        )
     ]
 
 
@@ -36,6 +38,7 @@ def load_destroyable_competitions():
 def orphan_reclaim(args):
     from estate import config
     from teardown import orphan_ops
+    import providers
 
     if not (args.orphan_comp and args.orphan_run):
         print("  --orphan-comp and --orphan-run must be given together.")
@@ -45,6 +48,41 @@ def orphan_reclaim(args):
         print(f"  '{run_tag}' is not a run tag — pass the tag itself (run-<8hex>), "
               f"not the bare id.")
         return 1
+    platform = providers.platform_from_env(getattr(args, "platform", None), {})
+    if platform == providers.GCP:
+        providers.require_identity(providers.GCP)
+        print("─── Orphan reclaim (GCP) " + "─" * 37)
+        print(f"  Target      : {providers.endpoint_label(providers.GCP)}")
+        print(f"  Ownership   : tz-comp={args.orphan_comp} + tz-run={run_tag}")
+        print("  Templates   : " + ("destroyed too" if args.allow_templates
+                                    else "kept (--allow-templates to include)"))
+        print()
+        try:
+            orphan_ops.refuse_when_state_exists(args.orphan_comp, run_tag)
+            if not args.yes:
+                typed = input(f"  Type the run tag to confirm ({run_tag}): ").strip()
+                if typed != run_tag:
+                    print("Cancelled — nothing was destroyed.")
+                    return 0
+            result = orphan_ops.reclaim_gcp(args.orphan_comp, run_tag,
+                                            allow_templates=args.allow_templates)
+        except Refusal as r:
+            print(f"\n  REFUSED — {r}")
+            return 1
+        print("\n─── Result " + "─" * 52)
+        print(f"  scanned      : {result['scanned']} resource(s) in {result['zone']}")
+        for row in result["destroyed"]:
+            print(f"  destroyed    : {row['role']} {row['name']}")
+        for row in result["kept_templates"]:
+            print(f"  kept         : {row['role']} {row['name']} (pass --allow-templates)")
+        for note in result["notes"]:
+            print(f"  note         : {note}")
+        if result["remaining"]:
+            print(f"  NOT CLEAN    : still present: {result['remaining']} — re-run to retry")
+            return 1
+        print("  estate clean for this ownership set.")
+        return 0
+    config.require_proxmox_identity()
     # A orphaned range can span every node its deploy reached: reclaiming only the ambient
     # node left the satellite VMs and their jump behind, and reported a clean result.
     node = config.active().proxmox.node
@@ -134,18 +172,15 @@ def main():
     parser.add_argument("--allow-templates", action="store_true", dest="allow_templates",
                         help="orphan reclaim: also destroy this run's golden + engine-template "
                              "VMs (irreversible — there is no freeze record left to consult)")
+    parser.add_argument("--platform", choices=("proxmox", "gcp"), default=None,
+                        help="orphan reclaim: target platform (defaults to TEZ_PLATFORM or proxmox)")
     args = parser.parse_args()
-
-    # verify_clean reads the ambient estate identity. The orphan path walks PVE tags
-    # (proxmox only); a workspace teardown follows the platform its state records.
-    from estate import config
 
     print("=" * 64)
     print("  COMPETITION TEARDOWN")
     print("=" * 64)
 
     if args.orphan_comp or args.orphan_run:
-        config.require_proxmox_identity()
         sys.exit(orphan_reclaim(args))
 
     if args.comp_dir:
@@ -200,11 +235,20 @@ def main():
 
     if args.team:
         from teardown.team_ops import run_team_teardown
+        if frozen and not args.end_of_competition:
+            print(f"\n  REFUSED — '{competition}' is FROZEN (frozen_at={frozen.get('frozen_at')}); "
+                  f"pass --end-of-competition to modify a frozen event.")
+            sys.exit(1)
         print("─── Deleting team " + "─" * 46)
         print(f"  Competition : {name} ({competition})")
         print(f"  Team        : {args.team}")
         print("  Only this team's clones are touched; the engine, templates and other")
         print("  teams are never addressed.\n")
+        if not args.yes:
+            typed = input(f"  Type '{args.team}' to confirm deleting this team: ").strip()
+            if typed != args.team:
+                print("Cancelled — nothing was destroyed.")
+                return
         try:
             report = run_team_teardown(comp_dir, args.team, name=name, env={**os.environ})
         except Refusal as r:

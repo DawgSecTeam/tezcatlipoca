@@ -25,6 +25,7 @@ DEFAULTS = {
         "error_halt_after": 8,
         "host_guard": True,        # refuse the live loop off red01
         "blue_ips": [],            # extra IPs in scope (e.g. a human-blue laptop)
+        "gateway_octets": [1],     # non-target gateway octets per team /24 ([1, 2] on gcp)
     },
     "red": {                       # the ROE block — mirror of Compfile `red.*`
         "assume_breach": "full",   # full | light | off   (seed pipeline reads it)

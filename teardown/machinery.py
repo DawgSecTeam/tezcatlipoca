@@ -45,8 +45,7 @@ def load_ownership(comp_dir):
                    f"stamps one; a range without it predates 0.2.0 — remove it by hand on "
                    f"the node.")
     # The recorded platform decides what the loaded env must match: a gcp range's
-    # deployed_endpoint is the gcp:// label, never a PVE URL (live: gcp-acc's destroy
-    # refused against 10.0.0.150 for a range that lives in life-coach-509506).
+    # deployed_endpoint is the gcp:// label, never a PVE URL.
     import providers
     deployed = (deployed_state.get("deployed_endpoint") or "").rstrip("/")
     current = (providers.endpoint_label(providers.GCP)
@@ -164,11 +163,60 @@ _WINDOWS_LOG_PS = (
     "Format-List TimeCreated,Id,ProviderName,Message }")
 
 
+def _collect_gcp_box_logs(ctx, out_dir):
+    import json
+    from common.ssh_ops import ssh_via_gateway
+    from common.targets import frozen_roster
+    from common.utils import load_users_config
+    from common.windows_ops import is_windows_template, ssh_windows
+    from estate.engine_setup import engine_ctx
+
+    ectx = engine_ctx(ctx.comp_dir)
+    if not ectx.get("scoring_engine_ip"):
+        return []
+    box_user = load_users_config(ctx.comp_dir)[0] if (ctx.comp_dir / "users.json").exists() else "ubuntu"
+    win_boxes = {b["name"] for b in (ctx.boxes or []) if is_windows_template(b.get("template") or "")}
+    roster = (frozen_roster(ctx.comp_dir) or {}).get("targets") or {}
+    items = list(roster.values())
+    written = []
+
+    def _pull(t):
+        name = t.get("vm_name") or f"{t['team_key']}-{t['box_name']}"
+        vmid = int(t.get("vmid") or 0)
+        ip = t.get("ip") or ""
+        windows = t.get("box_name") in win_boxes
+        try:
+            if windows:
+                r = ssh_windows(ectx, ip, _WINDOWS_LOG_PS, user=box_user, timeout=120)
+            else:
+                r = ssh_via_gateway(ectx, ip, f"sudo -n bash -c {json.dumps(_LINUX_LOG_CMD)}",
+                                    timeout=120, user=box_user)
+            text = (r.stdout or "") + (("\n### stderr\n" + r.stderr) if r.stderr else "")
+            if r.returncode != 0 and not r.stdout:
+                text = f"log collection failed (rc {r.returncode})\n{r.stderr or ''}"
+        except Exception as exc:                             # noqa: BLE001
+            text = f"log collection failed: {type(exc).__name__}: {exc}"
+        dest = out_dir / f"{name}-{vmid}.log"
+        dest.write_text(text)
+        print(f"  logs        : {name} (unit {vmid}) -> {dest.name}")
+        return str(dest)
+
+    with ThreadPoolExecutor(max_workers=TEARDOWN_WORKERS) as pool:
+        for path in pool.map(_pull, items):
+            if path:
+                written.append(path)
+    return written
+
+
 def collect_box_logs(ctx, out_dir):
     """Last copy of every owned VM's logs: run before anything destructive; an unreadable box is recorded, never fatal."""
+    import providers
     from infra.guest_exec import guest_agent_exec_root, guest_agent_exec_windows
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+    comp_dir = getattr(ctx, "comp_dir", None)
+    if isinstance(comp_dir, (str, Path)) and providers.platform_from_state(comp_dir) == providers.GCP:
+        return _collect_gcp_box_logs(ctx, out_dir)
     written = []
     # An Alpine jump VM has no journalctl and its 180 s timeout would stall the whole
     # collection; the guest-agent channel is also independent, so collect concurrently.

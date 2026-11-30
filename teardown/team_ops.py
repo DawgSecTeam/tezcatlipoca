@@ -34,8 +34,43 @@ def _team_prefix(team_key, team):
     return team_key if team_key == "team1" else str(team["identifier"])
 
 
+def _destroy_gcp_team(document, ownership, team_key, team, log):
+    from providers.gcp import compute, instance_ops, naming
+    creds = compute.session()
+    prefix = naming.prefix(ownership.comp, ownership.run_id)
+    team_head = f"{prefix}-{_team_prefix(team_key, team)}-"
+    problems = []
+    for row in list(document.resources("team_box")):
+        name = row.get("name") or ""
+        if not name.startswith(team_head):
+            continue
+        info = compute.instance(creds, name)
+        if info is None:
+            document.forget("team_box", name=name)
+            continue
+        if not naming.owned(info, ownership.comp, ownership.run_id):
+            problems.append(f"{name}: not owned by this run (labels {info.get('labels')})")
+            continue
+        instance_ops.delete(creds, name)
+        document.forget("team_box", name=name)
+        log(f"  destroyed team_box {name}")
+    for info in compute.instances(creds):
+        if (info.get("name") or "").startswith(team_head) and naming.owned(
+                info, ownership.comp, ownership.run_id):
+            instance_ops.delete(creds, info["name"])
+            log(f"  swept team_box {info['name']}")
+    for disk in compute.disks(creds):
+        if (disk.get("name") or "").startswith(team_head) and not disk.get("users"):
+            compute.delete_op(creds, disk["selfLink"])
+            log(f"  destroyed orphan disk {disk['name']}")
+    document.save()
+    alive = [i["name"] for i in compute.instances(creds)
+             if (i.get("name") or "").startswith(team_head)
+             and naming.owned(i, ownership.comp, ownership.run_id)]
+    if alive:
+        problems.append(f"still in GCE: {', '.join(alive)}")
+    return problems
 def team_resources(document, team_key, team):
-# This team's clones and bridges from the recorded inventory, so the destroy cannot drift into another team.
     prefix = _team_prefix(team_key, team) + "-"
     vmids = {row["vmid"] for row in document.resources("team_box")
              if (row["name"] or "").startswith(prefix)}
@@ -124,57 +159,60 @@ def run_team_teardown(comp_dir, team_key, *, name=None, env=None, log=print):
         from common.utils import load_compfile
         name = load_compfile(comp_dir / "Compfile")[0]
 
-    placement = read_placement(comp_dir)
-    default_node = config.active().proxmox.node
-    nodes = [default_node]
-    team_nodes = None
-    if placement:
-        nodes = [record_of(placement, s["name"]).node for s in placement["satellites"]] + [default_node]
-        activate_placement(placement)
-        # Callers snapshot os.environ BEFORE activate_placement — see run_terminal_teardown.
-        env.update(config.proxmox_env())
-        if team_key in (placement.get("team_nodes") or {}):
-            team_nodes = {team_key: record_of(placement, placement["team_nodes"][team_key]).node}
-
+    is_gcp = (deployed_state.get("platform") or "proxmox") == "gcp"
     document = estate_state.EstateState.load(comp_dir)
-    vmids, bridges = team_resources(document, team_key, team)
-    if not vmids:
-        # A retry after a partial run: the clones are already gone and the inventory
-        # forgot them, but the team still owes its Quotient deactivation and conf refresh.
-        log(f"  Team '{team_key}': no clones left in the recorded inventory — finishing the "
-            f"deactivation and refresh only (re-run of an interrupted teardown).")
-
-    log(f"  Team '{team_key}' (identifier {identifier}): {len(vmids)} clone(s), "
-        f"{len(bridges)} bridge(s) — ownership run id '{ownership.run_id}'.")
-
-    log("  Hard-stopping the team's clones...")
-    pre_stop_windows_boxes({team_key: team}, boxes, default_node,
-                           team_nodes=team_nodes, ownership=ownership)
-
-    from estate import destroy as estate_destroy
     problems = []
-    _, refused, _, _ = estate_destroy.destroy_tier(document, "team_box", only=vmids, log=log)
-    problems += [f"{r['entry']['name']}: {r['reason']}" for r in refused]
-    if not problems and bridges:
-        _, refused, _, _ = estate_destroy.destroy_tier(document, "bridge", only=bridges, log=log)
-        problems += [f"{r['entry']['name']}: {r['reason']}" for r in refused]
-    document.save()
+    if is_gcp:
+        log(f"  Team '{team_key}' (identifier {identifier}, GCP) — ownership run id '{ownership.run_id}'.")
+        problems = _destroy_gcp_team(document, ownership, team_key, team, log)
+    else:
+        placement = read_placement(comp_dir)
+        default_node = config.active().proxmox.node
+        nodes = [default_node]
+        team_nodes = None
+        if placement:
+            nodes = [record_of(placement, s["name"]).node for s in placement["satellites"]] + [default_node]
+            activate_placement(placement)
+            # Callers snapshot os.environ BEFORE activate_placement — see run_terminal_teardown.
+            env.update(config.proxmox_env())
+            if team_key in (placement.get("team_nodes") or {}):
+                team_nodes = {team_key: record_of(placement, placement["team_nodes"][team_key]).node}
 
-    prefix = _team_prefix(team_key, team) + "-"
-    for node in ([team_nodes[team_key]] if team_nodes else nodes):
-        try:
-            from infra.client import proxmox_api
-            vms = proxmox_api("GET", f"/nodes/{node}/qemu")["data"]
-        except Exception as e:  # noqa: BLE001
-            problems.append(f"could not verify on {node}: {e}")
-            continue
-        # Tag-proof too: team1's VMs are named `team1-<box>` in EVERY competition, so a
-        # name match alone reported a concurrent range's box as this one's survivor.
-        alive = [v for v in vms if (v.get("name") or "").startswith(prefix)
-                 and set(ownership.tags) <= parse_vm_tags(v.get("tags"))]
-        if alive:
-            problems.append(f"still on {node}: " + ", ".join(
-                f"{v.get('name')} (vmid {v['vmid']})" for v in alive))
+        vmids, bridges = team_resources(document, team_key, team)
+        if not vmids:
+            log(f"  Team '{team_key}': no clones left in the recorded inventory — finishing the "
+                f"deactivation and refresh only (re-run of an interrupted teardown).")
+
+        log(f"  Team '{team_key}' (identifier {identifier}): {len(vmids)} clone(s), "
+            f"{len(bridges)} bridge(s) — ownership run id '{ownership.run_id}'.")
+
+        log("  Hard-stopping the team's clones...")
+        pre_stop_windows_boxes({team_key: team}, boxes, default_node,
+                               team_nodes=team_nodes, ownership=ownership)
+
+        from estate import destroy as estate_destroy
+        _, refused, _, _ = estate_destroy.destroy_tier(document, "team_box", only=vmids, log=log)
+        problems += [f"{r['entry']['name']}: {r['reason']}" for r in refused]
+        if not problems and bridges:
+            _, refused, _, _ = estate_destroy.destroy_tier(document, "bridge", only=bridges, log=log)
+            problems += [f"{r['entry']['name']}: {r['reason']}" for r in refused]
+        document.save()
+
+        prefix = _team_prefix(team_key, team) + "-"
+        for node in ([team_nodes[team_key]] if team_nodes else nodes):
+            try:
+                from infra.client import proxmox_api
+                vms = proxmox_api("GET", f"/nodes/{node}/qemu")["data"]
+            except Exception as e:  # noqa: BLE001
+                problems.append(f"could not verify on {node}: {e}")
+                continue
+            # Tag-proof too: team1's VMs are named `team1-<box>` in EVERY competition, so a
+            # name match alone reported a concurrent range's box as this one's survivor.
+            alive = [v for v in vms if (v.get("name") or "").startswith(prefix)
+                     and set(ownership.tags) <= parse_vm_tags(v.get("tags"))]
+            if alive:
+                problems.append(f"still on {node}: " + ", ".join(
+                    f"{v.get('name')} (vmid {v['vmid']})" for v in alive))
 
     if problems:
         return {"clean": False, "problems": problems}

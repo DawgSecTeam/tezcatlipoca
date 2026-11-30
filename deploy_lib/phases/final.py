@@ -80,6 +80,15 @@ def phase7_domains_and_final(ctx):
                            comp_dir=ctx.comp_dir)
         record_stage(ctx.state, final_machines, result, ctx.save_state, "final")
 
+    # Re-ensure scored Linux services and credlist users BEFORE the late account-mode pass
+    # and trail wipe: running fix_services_on_boxes in phase 8 clobbered `/etc/shadow` mode
+    # misconfigs (`chpasswd` resets `/etc/shadow` to 0640) and left post-wipe SSH/sudo logs.
+    from guests.service_fixup_ops import fix_services_on_boxes
+    if (ctx.comp_dir / "box_services.json").exists() and ctx.linux_targets:
+        with timed(ctx.comp_dir, 7, "reensure_services"):
+            fix_services_on_boxes(ctx.comp_dir, ctx.linux_targets, ctx.tf_ctx,
+                                  box_creds=ctx.box_creds)
+
     # The mysql final-stage plants rebuild the auth tables and take the credlist SQL accounts
     # fix_services created with them, failing the auth-based sql check on every team copy.
     reensure_mysql_credlist_users(ctx.comp_dir, ctx.linux_targets, ctx.tf_ctx, ctx.box_creds)
