@@ -181,7 +181,7 @@ def build_report(run_dir):
         L.append(f"Captured before the failure: "
                  f"{len(events)} red events, {len(snaps)} scoreboard snapshots.\n")
         return ("\n".join(L) + "\n",
-                {"score": score, "gates_failed": 0, "incomplete": incomplete,
+                {"score": None, "gates_failed": 0, "incomplete": incomplete,
                  "verdict": "INCOMPLETE", "no_event": False,
                  "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S")})
     if no_event:

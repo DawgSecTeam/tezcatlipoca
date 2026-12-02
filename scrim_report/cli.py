@@ -38,5 +38,6 @@ def main():
         }
         (run_dir / "verdict.json").write_text(json.dumps(verdict, indent=1))
         print(f"wrote {out} and verdict.json")
-    print(f"interaction score: {summary['score']} "
+    score_str = "n/a" if summary.get("score") is None else str(summary["score"])
+    print(f"interaction score: {score_str} "
           f"({summary['gates_failed']} gate(s) failed)")

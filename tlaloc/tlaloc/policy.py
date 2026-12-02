@@ -485,6 +485,7 @@ class Policy:
                                           BASE_SCORE["persist"] + score_bonus,
                                           "no persistence family standing on this box",
                                           cost="med", tag=f"persist {ip}"))
+        replant_bid = False
         if root and dead:
             family = self._family_of(dead[0])
             windows = bool((self.world.foothold(ip) or {}).get("windows"))
@@ -495,6 +496,7 @@ class Policy:
             # failure means the mechanism itself is broken here and the bid is spent.
             fails = self.world.failure_count("persist", ip)
             if fails < 2 and (not family or family in persist_families(windows)):
+                replant_bid = True
                 out.append(make_candidate("persist",
                                           {"ip": ip, "family": family or "auto",
                                            "force": "true"},
@@ -519,7 +521,7 @@ class Policy:
             need_breadth = (self._fresh_pressure_exists(team)
                             and (not self.max_down_now()
                                  or len(self._killed_services(team)) < self.max_down_now()))
-            if ok and modes and not dead:
+            if ok and modes and not replant_bid:
                 for service in self._pressure_targets(ctx, ip, up):
                     if service.get("down") or not service.get("scored"):
                         continue

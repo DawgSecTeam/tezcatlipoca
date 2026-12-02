@@ -103,3 +103,21 @@ class TeardownSeesTheScrimLock(unittest.TestCase):
         lock_ops.acquire_scrim_lock(self.comp)
         lock_ops._LOCKS.pop(str(lock_ops.scrim_lock_path(self.comp))).close()
         self.assertIsNone(lock_ops.lock_holder(self.comp))
+
+    def test_teardown_engine_refuses_when_another_process_holds_scrim_lock(self):
+        from types import SimpleNamespace
+        from infra.ownership import Refusal
+        from teardown.engine import TeardownEngine
+
+        ctx = SimpleNamespace(comp_dir=self.comp, ownership=SimpleNamespace(run_id="run-1"))
+        plan = SimpleNamespace(gates=[], steps=[])
+        engine = TeardownEngine(ctx, log=lambda *a: None, journal=False)
+        with mock.patch.object(lock_ops, "lock_holder",
+                               return_value={"pid": os.getpid() + 99999, "started": "2026-12-02"}):
+            with self.assertRaises(Refusal) as raised:
+                engine.execute(plan)
+            self.assertIn(str(os.getpid() + 99999), str(raised.exception))
+        # In-process teardown from the owning scrim itself is permitted.
+        with mock.patch.object(lock_ops, "lock_holder",
+                               return_value={"pid": os.getpid(), "started": "2026-12-02"}):
+            self.assertEqual(engine.execute(plan), [])

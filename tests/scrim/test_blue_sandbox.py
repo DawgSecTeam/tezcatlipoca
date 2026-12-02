@@ -48,20 +48,49 @@ class SandboxArgv(unittest.TestCase):
             data, wd = _tree(tmp)
             argv = blue_agent.sandbox_argv(wd, wd)
             i = argv.index("/etc/ssh")
-            self.assertEqual(argv[i - 2], "--bind")
+            self.assertEqual(argv[i - 2], "--ro-bind")
             overlay = Path(argv[i - 1])
             self.assertTrue((overlay / "ssh_config").is_file())
             self.assertTrue((overlay / "ssh_config.d").is_dir())
             # our uid must map to root inside, or the overlay reads as nobody again
             self.assertEqual(argv[argv.index("0") - 1], "--uid")
 
-    def test_ssh_and_red_state_are_masked(self):
+    def test_entire_home_is_masked_and_opencode_bin_exposed_ro(self):
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
             data, wd = _tree(tmp)
-            argv = blue_agent.sandbox_argv(wd, wd)
-            self.assertIn(str(Path.home() / ".ssh"), argv)
-            self.assertIn(str(Path.home() / ".tezcatlipoca"), argv)
+            fake_bin = Path.home() / ".opencode" / "bin" / "opencode"
+            with mock.patch.object(blue_agent.shutil, "which",
+                                   side_effect=lambda name: "/usr/bin/bwrap" if name == "bwrap" else str(fake_bin)):
+                argv = blue_agent.sandbox_argv(wd, wd)
+            home = str(Path.home().resolve())
+            self.assertIn(home, argv)
+            self.assertEqual(argv[argv.index(home) - 1], "--tmpfs")
+            bin_dir = str(fake_bin.resolve().parent)
+            i = argv.index(bin_dir)
+            self.assertEqual(argv[i - 1], "--ro-bind")
+            self.assertGreater(argv.index(str(wd)), argv.index(home))
+
+    def test_bwrap_live_hides_home_and_allows_workdir_jar_and_key(self):
+        import shutil
+        import subprocess
+        import tempfile
+        if not shutil.which("bwrap"):
+            self.skipTest("bwrap not installed")
+        with tempfile.TemporaryDirectory() as tmp:
+            data, wd = _tree(tmp)
+            (wd / ".scrim-key").write_text("KEY")
+            (wd / ".quotient.jar").write_text("COOKIE")
+            argv = blue_agent.sandbox_argv(wd, wd) + [
+                "bash", "-c",
+                f"test ! -e {Path.home() / '.ssh'} && "
+                f"test ! -e {Path.home() / 'dev'} && "
+                f"test -r {wd / '.scrim-key'} && "
+                f"echo ok >> {wd / '.quotient.jar'}"
+            ]
+            r = subprocess.run(argv, capture_output=True, text=True, timeout=15)
+            self.assertEqual(r.returncode, 0, f"stdout={r.stdout} stderr={r.stderr}")
+            self.assertIn("ok", (wd / ".quotient.jar").read_text())
 
     def test_the_switch_off_is_explicit(self):
         with mock.patch.dict(os.environ, {"TEZ_BLUE_SANDBOX": "0"}):

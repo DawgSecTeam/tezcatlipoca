@@ -63,6 +63,8 @@ class VerdictSaysIncomplete(unittest.TestCase):
             self.assertIn("INCOMPLETE", text)
             self.assertIn("team1", text)
             self.assertEqual(meta["incomplete"], ["team1"])
+            self.assertEqual(meta["verdict"], "INCOMPLETE")
+            self.assertIsNone(meta["score"])
 
     def test_a_complete_dump_is_untouched(self):
         with tempfile.TemporaryDirectory() as tmp:

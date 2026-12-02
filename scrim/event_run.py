@@ -7,12 +7,18 @@ from scrim import blue_watchdog
 from scrim import endpoints
 from scrim import evidence
 from scrim import red_c3rberus
+from scrim import red_link
 from scrim import red_watchdog
 from scrim import run_manifest
 from scrim import scoreboard_monitor
 from scrim import supervisor
 from scrim import teardown_stage
 from scrim.core import CYCLE_TIMEOUT, log
+
+
+def _resolved_blue_concurrency(args):
+    return max(1, int(getattr(args, "blue_concurrency", None)
+                      or os.environ.get("TEZ_BLUE_CONCURRENCY") or 1))
 
 
 def _endpoint_gates(args, teams=None):
@@ -23,8 +29,7 @@ def _endpoint_gates(args, teams=None):
     Default 1 keeps the old single-lock behaviour.
     """
     teams = args.teams if teams is None else teams
-    capacity = max(1, int(getattr(args, "blue_concurrency", None)
-                       or os.environ.get("TEZ_BLUE_CONCURRENCY") or 1))
+    capacity = _resolved_blue_concurrency(args)
     gates, shared = {}, {}
     for n in range(1, teams + 1):
         key = endpoints.blue_ep(args, n)
@@ -42,7 +47,7 @@ def stage_run(args, creds, t0):
     # (run-84c0e45d serialised both blues on one gateway lock, then both starved on one
     # model's stream drops).
     endpoint_locks, shared = _endpoint_gates(args)
-    capacity = max(1, int(getattr(args, "blue_concurrency", 1) or 1))
+    capacity = _resolved_blue_concurrency(args)
     for (url, model), count in shared.items():
         if count > capacity:
             log(f"blue: {count} teams share {model} @ {url} with {capacity} concurrent "
@@ -96,6 +101,12 @@ def run_event_and_finish(args, creds, t0):
         blue_agent.finalize_blue_narratives(args)
     except Exception as e:
         log(f"WARNING: blue narrative finalize failed: {e}")
+    # Signal red to end cleanly and flush report.md BEFORE capture/tar so collection neither
+    # races a live writer nor waits an entire cycle past the window.
+    try:
+        red_link.end_red_event(args)
+    except Exception as e:                                   # noqa: BLE001
+        log(f"WARNING: red event-end stop failed: {e}")
     run_manifest.record_phase(args.run_dir, args, "capture")
     # A capture that cannot reach the engine must not turn a finished event into a crash:
     # the harness marks the dump incomplete and the report says so (live: a destroyed

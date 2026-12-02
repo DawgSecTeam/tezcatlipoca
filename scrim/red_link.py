@@ -270,6 +270,28 @@ def start_red_director(args):
         f"(minutes) or check `journalctl -u {red_unit(args)}` for the real failure.")
 
 
+def end_red_event(args):
+    """Gracefully stop tlaloc at event end so it flushes report.md before collection/tar."""
+    try:
+        target, common, jump = _red_ssh_ctx(args)
+    except RuntimeError as e:
+        log(f"red event-end stop skipped — {e}")
+        return False
+    cmd = f"sudo -n systemctl stop {red_unit(args)}"
+    for extra in ([], (["-o", jump] if jump else [])):
+        try:
+            r = procs.run_tree(["ssh"] + common + extra +
+                               ["-o", "ConnectTimeout=10", target, cmd],
+                               timeout=120, check=False)
+        except subprocess.TimeoutExpired:
+            continue
+        if r.returncode == 0:
+            log("red director stopped at event end (report flushed cleanly)")
+            return True
+    log("WARNING: could not stop red director at event end — falling back to report wait")
+    return False
+
+
 def stop_red_director(args):
     """Quiet the range before the pre-T0 fire test, which a live loop races (its restore and
     red's next takedown flap the service the test needs to see down)."""

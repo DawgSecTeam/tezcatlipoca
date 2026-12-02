@@ -138,7 +138,7 @@ def _record_placement_identities(ctx, *, persist=True):
 
 def prepare(comp_dir, num_teams=None, assume_yes=False, from_phase=1, scoring_vmid=None,
             team_node=None, engine_node=None, force_from_phase=False, nodes_path=None,
-            team_identifiers=None, engine_mgmt_ip=None, platform=None):
+            team_identifiers=None, engine_mgmt_ip=None, platform=None, auto_block=False):
 # Deliberately no write lock here: deploy() holds it across the whole run. The frozen
 # gate still runs here so a config-class freeze refuses before any estate mutation.
 # Preflight and interactive confirmation run BEFORE any disk or credential mutation:
@@ -168,6 +168,27 @@ def prepare(comp_dir, num_teams=None, assume_yes=False, from_phase=1, scoring_vm
     load_competition_inputs(ctx, comp_dir)
 
     resolve_competition_teams(ctx, num_teams, from_phase, team_identifiers)
+
+    if auto_block and not team_identifiers and not ctx.resuming and ctx.platform == providers.PROXMOX:
+        from infra.client import cluster_vms_for, proxmox_api
+        from infra.collisions import _free_team_block
+        node = config.active().proxmox.node
+        vms = cluster_vms_for(node)
+        used = {int(vm["vmid"]) for vm in vms if vm.get("vmid") is not None}
+        bridges = {n.get("iface") for n in proxmox_api("GET", f"/nodes/{node}/network")["data"]}
+        current_ids = [int(t["identifier"]) for t in ctx.teams.values()]
+        collides = any(
+            f"vmbr{i}" in bridges or f"vmbrW{i}" in bridges
+            or bool({200 + i * 10 + b for b in range(len(ctx.boxes))} & used)
+            for i in current_ids)
+        if collides:
+            block = _free_team_block(used, len(ctx.boxes), len(ctx.teams),
+                                     existing_bridges=bridges)
+            if block:
+                spec = ",".join(str(i) for i in block)
+                print(f"  [auto-block] default team block {current_ids} collides — "
+                      f"selected --team-identifiers {spec}")
+                resolve_competition_teams(ctx, num_teams, from_phase, spec)
 
     apply_engine_placement(ctx, comp_dir, team_node, engine_node, nodes_path)
 

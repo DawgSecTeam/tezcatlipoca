@@ -1,6 +1,7 @@
 """Collision gates: what this deploy will create must not already exist as someone else's."""
 
 import os
+import re
 from dataclasses import dataclass
 
 from infra.client import proxmox_api
@@ -95,14 +96,14 @@ def expected_bridges(share, boxes):
     return bridges
 
 
-def _free_team_block(used_vmids, box_count, teams, taken):
-    """The first identifier block whose team vmids are all free (vm_id_for = 200+id*10+idx).
+def _free_team_block(used_vmids, box_count, teams, taken=(), existing_bridges=()):
+    """The first identifier block whose team vmids and bridges are all free."""
+    bridges = set(existing_bridges or ())
 
-    The default block collides with whatever else shares the node — workshop VMs sat on
-    1210/1212 and a fresh deploy could not start until an operator guessed 152/153.
-    """
     def free(ident):
         if ident in taken:
+            return False
+        if f"vmbr{ident}" in bridges or f"vmbrW{ident}" in bridges:
             return False
         return not ({200 + ident * 10 + i for i in range(box_count)} & used_vmids)
 
@@ -111,6 +112,35 @@ def _free_team_block(used_vmids, box_count, teams, taken):
         if all(free(i) for i in block):
             return block
     return None
+
+
+def suggest_allocations(share, plan, vms, existing_bridges=()):
+    """Suggest a free team identifier block and engine-band IP for this node."""
+    used = {int(vm["vmid"]) for vm in vms if vm.get("vmid") is not None}
+    taken = {int(t["identifier"]) for t in share.teams.values()}
+    block = _free_team_block(used, len(plan.boxes), len(share.teams),
+                             taken=taken, existing_bridges=existing_bridges)
+    free_ip = None
+    try:
+        free_ip, _ = select_engine_ip(vms)
+    except Exception:                                        # noqa: BLE001 - best effort
+        free_ip = None
+    return {"team_identifiers": block, "engine_mgmt_ip": free_ip}
+
+
+def _template_drift_note(node, vmid, expected_hash=None):
+    """Compare a kept template's stamped hash against expected_hash when available."""
+    if not expected_hash:
+        return "kept for reuse (rebuilt only on hash drift)"
+    try:
+        desc = (proxmox_api("GET", f"/nodes/{node}/qemu/{vmid}/config")
+                .get("data", {}).get("description") or "")
+    except Exception:                                        # noqa: BLE001 - best effort
+        return "kept for reuse (rebuilt only on hash drift)"
+    m = re.search(r"tezcatlipoca-m4\s+hash=([0-9a-f]+)", desc)
+    if m and m.group(1) == expected_hash:
+        return "kept for reuse (hash matches)"
+    return f"template hash drift — will rebuild (~50 min for the set)"
 
 
 def check_collisions(share, plan, vms):
@@ -134,9 +164,10 @@ def check_collisions(share, plan, vms):
         verdict, _ = ownership_verdict(node, slot.vmid, vm.get("tags"), plan.our_tags)
         if (slot.persistent_template or slot.template_slot) and vm.get("template") \
                 and own_tag in tags:
+            expected_hashes = getattr(plan, "expected_template_hashes", None) or {}
+            note = _template_drift_note(node, slot.vmid, expected_hashes.get(slot.label))
             print(f"  Preflight{share.label}: {slot.label} holds this competition's "
-                  f"template — kept for reuse (a deploy from a different ref "
-                  f"rebuilds it: ~50 min for the set)")
+                  f"template — {note}")
             continue
         if verdict == MARKER:
             print(f"  Preflight{share.label}: vmid {slot.vmid} is an interrupted clone of "
@@ -177,10 +208,10 @@ def check_collisions(share, plan, vms):
                       "vmid also means picking a different engine vmid.")
         suggestion = ""
         if not share.multi:
-            from common.targets import vm_id_for  # noqa: F401 — documents the formula
             used = {int(v) for v in vm_by_vmid}
             taken = {int(t["identifier"]) for t in share.teams.values()}
-            block = _free_team_block(used, len(plan.boxes), len(share.teams), taken)
+            block = _free_team_block(used, len(plan.boxes), len(share.teams),
+                                     taken=taken, existing_bridges=existing_bridges)
             if block:
                 suggestion = (f" Free team block here: --team-identifiers "
                               f"{','.join(str(i) for i in block)}.")

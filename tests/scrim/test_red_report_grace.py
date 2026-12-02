@@ -38,6 +38,22 @@ class ReportGrace(unittest.TestCase):
             self.assertTrue(red_link.await_red_report(
                 SimpleNamespace(cycle_timeout=600), grace=5))
 
+    def test_end_red_event_stops_tlaloc_before_capture(self):
+        from scrim import event_run
+        order = []
+        args = SimpleNamespace(run_dir="/tmp/fake", test_dir=None)
+        with mock.patch.object(event_run, "stage_run", lambda *a: order.append("run")), \
+                mock.patch.object(event_run.blue_agent, "finalize_blue_narratives", lambda *a: None), \
+                mock.patch.object(event_run.red_link, "end_red_event",
+                                  lambda *a: order.append("end_red") or True), \
+                mock.patch.object(event_run.run_manifest, "record_phase", lambda *a, **k: None), \
+                mock.patch.object(event_run.evidence, "stage_capture",
+                                  lambda *a: order.append("capture")), \
+                mock.patch.object(event_run.teardown_stage, "stage_teardown",
+                                  lambda *a: order.append("teardown")):
+            event_run.run_event_and_finish(args, {}, 0.0)
+        self.assertEqual(order, ["run", "end_red", "capture", "teardown"])
+
 
 if __name__ == "__main__":
     unittest.main()

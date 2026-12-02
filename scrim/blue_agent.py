@@ -148,6 +148,11 @@ def stage_blues(args, comp, run_dir, creds, t0):
         wd.mkdir(parents=True, exist_ok=True)
         (wd / "submissions").mkdir(exist_ok=True)
         key_copy = _stage_agent_key(wd, creds)
+        # Keep the team cookie jar inside the workdir: bwrap masks the run dir, so a jar
+        # under run_dir/.jars would break qlogin, myscore, score.py, and submit-inject.
+        jar_copy = Path(wd) / ".quotient.jar"
+        jar_copy.touch(exist_ok=True)
+        jar_copy.chmod(0o600)
         tid = creds[f"TEAM{n}_ID"]
         state = core.read_state(comp)
         credlist = credlist_literal(state.get("box_creds") or {})
@@ -155,7 +160,7 @@ def stage_blues(args, comp, run_dir, creds, t0):
             f"ENGINE_IP={creds['ENGINE_IP']}\nMY_TEAM=team{n}\nMY_PW={creds[f'TEAM{n}_PW']}\n"
             f"MY_TID={tid}\nBOX_PW={creds['BOX_PW']}\nINJECT_PW={creds['INJECT_PW']}\n"
             f"KEY_PATH={key_copy}\nVM_USER={creds['VM_USER']}\nBOX_USER={creds['BOX_USER']}\n"
-            f"JAR={quotient_api.jar_path(run_dir, f'team{n}')}\n"
+            f"JAR={jar_copy}\n"
             f"CREDLIST={credlist}\n")
         os.chmod(wd / "scrim.env", 0o600)
         for helper, body in (("mybox", blue_helpers.mybox_script(comp)), ("scorch", blue_helpers.scorch_script(comp)),
@@ -260,23 +265,35 @@ def sandbox_argv(wd, run_dir):
         raise RuntimeError(
             f"{SANDBOX_ENV} is not '0' but bwrap is not on PATH — refusing to run a blue "
             "cycle unsandboxed (install bubblewrap, or set " f"{SANDBOX_ENV}=0 deliberately)")
-    masks = [Path.home() / ".ssh", Path.home() / ".tezcatlipoca"]
+    home = Path.home().resolve()
+    wd_resolved = Path(wd).resolve()
+    # Mask the entire operator $HOME (hiding ~/dev, ~/tez-dashboard-data, ~/tez-run-archive,
+    # ~/.ssh, ~/.tezcatlipoca, etc.), plus any estate root living outside $HOME.
+    masks = [home]
     root = _data_root(run_dir, core.REPO)
-    if root is not None:
-        masks.append(root)
-    else:
-        # Not a runs/ tree (engine checked out by hand): mask the run dir's siblings,
-        # the engine tree and the comp dir the engine resolves against.
-        masks.extend([Path(run_dir).parent, Path(core.REPO), Path(core.REPO).parent])
+    extras = [root] if root is not None else [Path(run_dir).parent, Path(core.REPO), Path(core.REPO).parent]
+    for path in extras:
+        try:
+            resolved = Path(path).resolve()
+        except OSError:
+            resolved = Path(path)
+        if resolved != home and home not in resolved.parents:
+            masks.append(resolved)
     # --uid 0: our uid maps to root inside, so files we own read as root-owned (ssh's
     # config check) and the agent's own writes stay ours outside.
     argv = [bwrap, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc",
             "--tmpfs", "/tmp", "--uid", "0", "--gid", "0",
-            "--bind", str(_sandbox_etc_ssh(wd)), "/etc/ssh"]
+            "--ro-bind", str(_sandbox_etc_ssh(wd)), "/etc/ssh"]
     for mask in dict.fromkeys(masks):
-        if Path(mask) == Path(wd):
+        if Path(mask) == wd_resolved:
             continue
         argv += ["--tmpfs", str(mask)]
+    # Re-expose only the opencode binary directory read-only when it lives inside $HOME.
+    opencode_bin = shutil.which("opencode")
+    if opencode_bin:
+        bin_dir = Path(opencode_bin).resolve().parent
+        if bin_dir == home or home in bin_dir.parents:
+            argv += ["--ro-bind", str(bin_dir), str(bin_dir)]
     return argv + ["--bind", str(wd), str(wd), "--die-with-parent", "--"]
 
 

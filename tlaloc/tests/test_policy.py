@@ -606,3 +606,20 @@ def test_a_re_plant_retires_the_dead_instance_it_replaced(tmp_path):
                            "unit (sshd-alt.service) enabled")
     assert not ctx.world.dead_artifacts()
     assert not any(c["effect"] == "persist" for c in policy.candidates(ctx))
+
+
+def test_exhausted_replant_does_not_starve_takedown(tmp_path):
+    """When persist fails twice on a box with a dead artifact, re-plant is dropped and
+    scored-service takedown must still be bid instead of silencing the box forever."""
+    from tlaloc.state.world import artifact_key
+    ctx, policy = policy_for(tmp_path, hours=8.0)
+    ip = "192.168.1.10"
+    ctx.world.add_foothold(ip, "ubuntu", "boxpw-1", "root", escalation="sudo")
+    ctx.world.add_artifact(ip, "persist-systemd_unit",
+                           "unit (logrotate-guard.service) enabled")
+    ctx.world.set_dead_artifacts({artifact_key(ctx.world.artifacts(ip)[0])})
+    ctx.world.tally_failure("persist", ip)
+    ctx.world.tally_failure("persist", ip)
+    cands = [c for c in policy.candidates(ctx) if c["params"].get("ip") == ip]
+    assert not any(c["effect"] == "persist" for c in cands)
+    assert any(c["effect"] == "takedown" for c in cands)

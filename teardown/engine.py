@@ -1,5 +1,6 @@
 """TeardownEngine: gates → journal → steps → verify_clean()."""
 
+import os
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -55,6 +56,17 @@ class TeardownEngine:
         if journal.get("run_id") not in (None, self.ctx.ownership.run_id):
             self.log(f"  journal belongs to run {journal.get('run_id')} — starting fresh")
             journal = {"run_id": self.ctx.ownership.run_id, "done": {}}
+        if self.ctx.comp_dir:
+            from scrim import lock_ops
+            holder = lock_ops.lock_holder(self.ctx.comp_dir)
+            # In-process teardown from the owning scrim itself holds its own pid; refuse
+            # any other process so a concurrent destroy cannot erase a live event.
+            if holder and holder.get("pid") != os.getpid():
+                from infra.ownership import Refusal
+                raise Refusal(
+                    f"scrim lock held by pid {holder.get('pid')} (since {holder.get('started') or '?'})",
+                    "no active scrim holding this workspace",
+                    "wait for the scrim to finish or cancel its run before destroying the range")
         results = []
         for gate in plan.gates:
             gate(self.ctx)                      # raises Refusal — before ANY mutation

@@ -58,6 +58,9 @@ def build_parser():
                              "TEZ_TEAM_IDENTIFIERS and the saved/packet defaults. Each "
                              "concurrent range on a shared node needs its own non-overlapping "
                              "block (identifier 130 maps to team vmids 1500..1509).")
+    parser.add_argument("--auto-block", action="store_true", dest="auto_block",
+                        help="When --team-identifiers is not given and the default block collides "
+                             "with existing VMs or bridges, select the first free identifier block.")
     parser.add_argument("--engine-mgmt-ip", dest="engine_mgmt_ip", default=None,
                         help="Static management IP for THIS run's scoring engine, outranking "
                              "TEZ_ENGINE_MGMT_IP and the node catalog's per-node value. Each "
@@ -231,5 +234,6 @@ def main():
            scoring_vmid=args.scoring_vmid, team_node=args.team_node, engine_node=args.engine_node,
            force_from_phase=args.force_from_phase, nodes_path=args.nodes,
            team_identifiers=args.team_identifiers, engine_mgmt_ip=args.engine_mgmt_ip,
+           auto_block=args.auto_block,
            hold_start=args.hold_start, replant_goldens=args.replant_goldens,
            platform=args.platform)

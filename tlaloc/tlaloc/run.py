@@ -2,7 +2,9 @@
 
 import json
 import random
+import signal
 import socket
+import threading
 import time
 from pathlib import Path
 
@@ -46,8 +48,9 @@ class Loop:
         ctx.policy = self.policy
         self.decider = decider or ctx.decider
         self.reports_dir = reports_dir
-        # injectable so a smoke test skips the 4-min window; the cadence is production behaviour
-        self._sleeper = sleeper or time.sleep
+        self._stop = threading.Event()
+        # injectable so a smoke test skips the 4-min window; wait() wakes promptly on SIGTERM
+        self._sleeper = sleeper or self._stop.wait
         self.cycle = 0
         self.errors = 0
         self.unreachable = 0
@@ -415,50 +418,69 @@ class Loop:
                           boxes=len(seeded.get("boxes") or {}),
                           steps=seeded.get("steps"))
 
-        self.c2_probe()
-        while True:
-            if max_cycles is not None and self.cycle >= max_cycles:
-                break
-            if self.policy.event_over():
-                self.log.emit("event_end", cycle=self.cycle)
-                break
-            try:
-                outcome = self.step()
-                self.errors = 0
-            except GuardrailError:
-                self.log.emit("guardrail_halt", cycle=self.cycle)
-                raise
-            except Exception as exc:                 # a cycle bug must not kill the run
-                self.errors += 1
-                self.log.error("cycle", exc)
-                if self.errors >= int(self.ctx.cfg["run"]["error_halt_after"]):
-                    self.log.emit("halt_after_errors", cycle=self.cycle,
-                                  errors=self.errors)
+        prev_handlers = {}
+        if threading.current_thread() is threading.main_thread():
+            def _on_signal(_signum, _frame):
+                self._stop.set()
+            for sig in (signal.SIGTERM, signal.SIGINT):
+                prev_handlers[sig] = signal.getsignal(sig)
+                signal.signal(sig, _on_signal)
+
+        try:
+            self.c2_probe()
+            while True:
+                if self._stop.is_set():
+                    self.log.emit("event_end", cycle=self.cycle, reason="signal")
+                    break
+                if max_cycles is not None and self.cycle >= max_cycles:
+                    break
+                if self.policy.event_over():
+                    self.log.emit("event_end", cycle=self.cycle)
+                    break
+                try:
+                    outcome = self.step()
+                    self.errors = 0
+                except GuardrailError:
+                    self.log.emit("guardrail_halt", cycle=self.cycle)
+                    raise
+                except Exception as exc:                 # a cycle bug must not kill the run
+                    self.errors += 1
+                    self.log.error("cycle", exc)
+                    if self.errors >= int(self.ctx.cfg["run"]["error_halt_after"]):
+                        self.log.emit("halt_after_errors", cycle=self.cycle,
+                                      errors=self.errors)
+                        break
+                    self._sleeper(self._sleep_seconds())
+                    continue
+                if self._range_unreachable():
+                    self.unreachable += 1
+                    if self.unreachable >= int(self.ctx.cfg["limits"]["unreachable_halt_after"]):
+                        self.log.emit("halt_range_unreachable", cycle=self.cycle)
+                        break
+                else:
+                    self.unreachable = 0
+                if max_cycles is not None and self.cycle >= max_cycles:
+                    break
+                if self._stop.is_set():
+                    self.log.emit("event_end", cycle=self.cycle, reason="signal")
+                    break
+                if self.policy.event_over():
                     break
                 self._sleeper(self._sleep_seconds())
-                continue
-            if self._range_unreachable():
-                self.unreachable += 1
-                if self.unreachable >= int(self.ctx.cfg["limits"]["unreachable_halt_after"]):
-                    self.log.emit("halt_range_unreachable", cycle=self.cycle)
-                    break
-            else:
-                self.unreachable = 0
-            if max_cycles is not None and self.cycle >= max_cycles:
-                break
-            if self.policy.event_over():
-                break
-            self._sleeper(self._sleep_seconds())
 
-        paths = report_mod.write_artifacts(
-            self.reports_dir or self.ctx.cfg["run"]["state_dir"], self.world,
-            policy=self.policy, sensors=self.sensors, decisions=self.records,
-            out_dir=self.reports_dir, c2=self.ctx.c2,
-            comp_dir=self.ctx.cfg["run"].get("comp_dir"))
-        self.log.emit("run_end", cycle=self.cycle,
-                      duration_s=round(time.time() - started, 1), reports=paths)
-        return {"cycles": self.cycle, "reports": paths,
-                "summary": report_mod.summarize(self.world, self.policy, self.sensors)}
+            paths = report_mod.write_artifacts(
+                self.reports_dir or self.ctx.cfg["run"]["state_dir"], self.world,
+                policy=self.policy, sensors=self.sensors, decisions=self.records,
+                out_dir=self.reports_dir, c2=self.ctx.c2,
+                comp_dir=self.ctx.cfg["run"].get("comp_dir"))
+            self.log.emit("run_end", cycle=self.cycle,
+                          duration_s=round(time.time() - started, 1), reports=paths)
+            return {"cycles": self.cycle, "reports": paths,
+                    "stopped": self._stop.is_set(),
+                    "summary": report_mod.summarize(self.world, self.policy, self.sensors)}
+        finally:
+            for sig, handler in prev_handlers.items():
+                signal.signal(sig, handler)
 
     def _sleep_seconds(self):
         run = self.ctx.cfg["run"]

@@ -111,6 +111,16 @@ class CoTenancy(unittest.TestCase):
              mock.patch("infra.client.proxmox_api", side_effect=RuntimeError("nope")):
             self.assertIsNone(staging.check_co_tenancy(SimpleNamespace(), self._comp(tmp)))
 
+    def test_gcp_range_skips_pve_cotenancy_check(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+             mock.patch.dict(os.environ, {"TEZ_PROXMOX_NODE": "proxmox"}), \
+             mock.patch("infra.client.proxmox_api",
+                        side_effect=AssertionError("must not query PVE for GCP")):
+            comp = Path(tmp) / "comp"
+            comp.mkdir()
+            estate_state.write_flat(comp, {"run_id": "run-gcp", "platform": "gcp"})
+            self.assertIsNone(staging.check_co_tenancy(SimpleNamespace(), comp))
+
 
 class VerifyLogIsCollected(unittest.TestCase):
 
