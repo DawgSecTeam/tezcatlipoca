@@ -35,7 +35,8 @@ def apply_engine_placement(ctx, comp_dir, team_node, engine_node, nodes_path=Non
         # placement recorded by an old proxmox range never survives the platform gate.
         ctx.placement = None
         ctx.state["multi_node"] = False
-        acquire_engine_lock(ctx.engine_vmid)
+        run_id = ctx.state.get("run_id") or ctx.comp_name
+        acquire_engine_lock(ctx.engine_vmid, scope=f"{providers.platform_of_ctx(ctx)}-{run_id}")
         return
     ctx.placement, _engine_record = resolve_placement(
         comp_dir, ctx.engine_vmid, ctx.teams, ctx.boxes, ctx.comp_name,
