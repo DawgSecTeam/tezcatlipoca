@@ -29,6 +29,7 @@ class FakeGcp:
         self.disks = {}
         self.region_quotas = {"CPUS": 200, "E2_CPUS": 200,
                               "DISKS_TOTAL_GB": 4096, "IN_USE_ADDRESSES": 8}
+        self.machine_image_quota = 100
         self.calls = []
 
     # --- fake plumbing ---
@@ -57,7 +58,7 @@ class FakeGcp:
         if p == "":
             return {"quotas": [{"metric": "NETWORKS", "limit": 5, "usage": 1},
                                {"metric": "IMAGES", "limit": 100, "usage": 0},
-                               {"metric": "MACHINE_IMAGES", "limit": 100, "usage": 0}],
+                               {"metric": "MACHINE_IMAGES", "limit": self.machine_image_quota, "usage": 0}],
                     "defaultServiceAccount": "sa@t-proj.iam.gserviceaccount.com"}
         if p == f"regions/{self.region}":
             return {"quotas": [{"metric": metric, "limit": limit, "usage": 0}
@@ -103,6 +104,8 @@ class FakeGcp:
             return self.routes.get(name) or self._404(p)
         if p == f"regions/{self.region}/routers":
             return {"items": list(self.routers.values())}
+        if p.startswith(f"regions/{self.region}/routers/"):
+            return self.routers.get(p.rsplit("/", 1)[-1]) or self._404(p)
         if p == f"zones/{self.zone}/disks":
             return {"items": list(self.disks.values())}
         if p == f"zones/{self.zone}/instances":
@@ -119,13 +122,13 @@ class FakeGcp:
         data = data or {}
         if p == "global/networks":
             self.networks[data["name"]] = {
-                "name": data["name"],
+                **data,
                 "selfLink": f"https://compute.googleapis.com/compute/v1/projects/"
                             f"{self.project}/global/networks/{data['name']}"}
             return self._op()
         if p == f"regions/{self.region}/subnetworks":
             self.subnets[data["name"]] = {
-                "name": data["name"], "network": data["network"],
+                **data,
                 "selfLink": f"https://compute.googleapis.com/compute/v1/projects/"
                             f"{self.project}/regions/{self.region}/subnetworks/{data['name']}"}
             return self._op()
@@ -151,12 +154,14 @@ class FakeGcp:
             if p == f"regions/{self.region}/routers" and name in self.routers:
                 raise RuntimeError(f"GCP POST ... -> 409: alreadyExists: {name}")
             self.routers[name] = {
-                "name": name,
+                **self.routers.get(name, {}), **data, "name": name,
                 "selfLink": f"https://compute.googleapis.com/compute/v1/projects/"
                             f"{self.project}/regions/{self.region}/routers/{name}"}
             return self._op()
         if p == "global/machineImages":
-            self.machine_images[data["name"]] = {"name": data["name"], **data}
+            instance = self.instances.get(data["sourceInstance"].rsplit("/", 1)[-1], {})
+            self.machine_images[data["name"]] = {
+                **data, "status": "READY", "instanceProperties": dict(instance)}
             return self._op()
         if p == "global/images":
             self.images[data["name"]] = {"name": data["name"], "labels": data.get("labels") or {},
@@ -182,13 +187,11 @@ class FakeGcp:
                     nic["accessConfigs"] = access
                 nics.append(nic)
             info = {"name": data["name"], "labels": data["labels"], "status": "RUNNING",
+                    "machineType": data["machineType"], "metadata": data["metadata"],
                     "canIpForward": bool(data.get("canIpForward")),
                     "disks": [{"boot": True, "source": f"disk/{data['name']}"}],
                     "tags": data.get("tags") or {},
-                    "networkInterfaces": [
-                        {"networkIP": n["networkIP"],
-                         "accessConfigs": n.get("accessConfigs") or []}
-                        for i, n in enumerate(nics)]}
+                    "networkInterfaces": nics}
             self.instances[data["name"]] = info
             return self._op()
         raise AssertionError(f"unfake'd POST {p}")
@@ -228,6 +231,7 @@ class FakeGcp:
     def add_instance(self, name, comp, run="", role=None, unit=None, status="RUNNING"):
         self.instances[name] = {
             "name": name, "status": status,
+            "machineType": "e2-custom-2-2048",
             "labels": naming.labels(comp, run, role, unit),
             "networkInterfaces": [{"networkIP": "10.0.0.1", "accessConfigs": []}]}
         return self.instances[name]
@@ -472,10 +476,10 @@ class RestorePointsTest(GcpBase):
                                                            "vmid": 1010})
         self.assertEqual(marks, {"tz-base"})
 
-    def test_missing_instance_warns_not_raises(self):
-        ok = pipeline.restore_point_create(
-            self._ctx(), {"vm_name": "team1-web01", "vmid": 1010}, "tz-base")
-        self.assertFalse(ok)
+    def test_missing_instance_refuses_snapshot(self):
+        with self.assertRaisesRegex(RuntimeError, "does not exist"):
+            pipeline.restore_point_create(
+                self._ctx(), {"vm_name": "team1-web01", "vmid": 1010}, "tz-base")
 
 
 class DestroyEstateTest(GcpBase):
@@ -518,28 +522,32 @@ class DestroyEstateTest(GcpBase):
         pipeline.destroy_estate(doc.document, full=True, log=lines.append)
         self.assertNotIn("tz-c1-0e6474eb-golden-web01-img", self.fake.images)
         self.assertIn("tz-other-run-golden-web01-img", self.fake.images)
-        self.assertTrue(any("swept golden image" in ln for ln in lines))
+        self.assertTrue(any("swept image" in ln and "golden" in ln for ln in lines))
 
     def test_an_orphan_boot_disk_is_swept_and_an_attached_one_is_left(self):
         # A machine-image recreate leaves the previous boot disk behind under a suffixed
-        # name; no instance delete owns it, so the estate verified clean with four READY
-        # disks standing (live 2026-11-29, scrim-one-gcp full teardown).
+        # name; ownership labels (A1) gate deletion so unlabeled/foreign disks are never swept.
         comp, run = "c1", "run-0e6474eb"
         self.fake.add_disk("tz-c1-0e6474eb-quotient-engine-phzf")
+        self.fake.disks["tz-c1-0e6474eb-quotient-engine-phzf"]["labels"] = naming.labels(comp, run)
+        self.fake.add_disk("tz-c1-0e6474eb-unlabeled-foreign")
         self.fake.add_disk("tz-c1-0e6474eb-team1-web01", users=["some-instance"])
+        self.fake.disks["tz-c1-0e6474eb-team1-web01"]["labels"] = naming.labels(comp, run)
         self.fake.add_disk("tz-other-quotient-engine")
         doc = self._document_with_range(comp, run)
         lines = []
         pipeline.destroy_estate(doc.document, full=True, log=lines.append)
         self.assertNotIn("tz-c1-0e6474eb-quotient-engine-phzf", self.fake.disks)
+        self.assertIn("tz-c1-0e6474eb-unlabeled-foreign", self.fake.disks)
         self.assertIn("tz-c1-0e6474eb-team1-web01", self.fake.disks)
         self.assertIn("tz-other-quotient-engine", self.fake.disks)
         self.assertTrue(any("destroyed orphan disk" in ln for ln in lines))
 
     def test_standing_owned_flags_an_unattached_leftover_disk(self):
         self.fake.add_disk("tz-c1-0e6474eb-quotient-engine")
+        self.fake.disks["tz-c1-0e6474eb-quotient-engine"]["labels"] = naming.labels("c1", "run-0e6474eb")
         problems = pipeline.standing_owned("c1", "run-0e6474eb")
-        self.assertTrue(any("unattached leftover" in p for p in problems))
+        self.assertTrue(any("still carries this run's labels" in p for p in problems))
 
     def test_a_network_delete_sweeps_this_runs_firewalls_first(self):
         # GCP refuses to delete a network a firewall still references (live, gcp-acc's
@@ -547,23 +555,31 @@ class DestroyEstateTest(GcpBase):
         vpc = "tz-c1-0e6474eb"
         self.fake.networks[vpc] = {
             "name": vpc,
+            "description": "tezcatlipoca run-0e6474eb",
             "selfLink": "https://compute.googleapis.com/compute/v1/projects/"
                         "t-proj/global/networks/" + vpc}
         link = ("https://compute.googleapis.com/compute/v1/projects/"
                 "t-proj/global/firewalls/")
         self.fake.firewalls[vpc + "-fw-t101"] = {"name": vpc + "-fw-t101",
+                                                "network": self.fake.networks[vpc]["selfLink"],
                                                 "selfLink": link + vpc + "-fw-t101"}
         self.fake.firewalls[vpc + "-fw-red-mgmt"] = {"name": vpc + "-fw-red-mgmt",
+                                                   "network": self.fake.networks[vpc]["selfLink"],
                                                    "selfLink": link + vpc + "-fw-red-mgmt"}
         self.fake.firewalls["someone-else-fw"] = {"name": "someone-else-fw",
                                                  "selfLink": link + "someone-else-fw"}
+        foreign = vpc + "-fw-foreign"
+        self.fake.firewalls[foreign] = {"name": foreign, "selfLink": link + foreign,
+                                        "network": "projects/t-proj/global/networks/other"}
         deletions = []
         ok = network_ops.delete_network(
-            {"project_id": self.fake.project}, vpc, log=lambda m: deletions.append(m))
+            {"project_id": self.fake.project}, vpc, run_id="run-0e6474eb",
+            log=deletions.append)
         self.assertTrue(ok)
         self.assertNotIn(vpc + "-fw-t101", self.fake.firewalls)
         self.assertNotIn(vpc + "-fw-red-mgmt", self.fake.firewalls)
         self.assertIn("someone-else-fw", self.fake.firewalls)
+        self.assertIn(foreign, self.fake.firewalls)
         self.assertTrue(deletions[0].strip().endswith("destroyed firewall " + vpc + "-fw-t101"))
 
     def test_owned_resources_die_and_the_network_lasts_till_last(self):
@@ -658,13 +674,15 @@ class PreflightTest(GcpBase):
                                          Path(self.tmp.name), from_phase=1)
 
     def test_leftover_range_of_this_comp_refuses(self):
+        # A6: disjoint concurrent run_ids coexist, but an instance with no run label or
+        # colliding with our VPC prefix is refused.
         boxes = [{"name": "web01", "template": "base-ubuntu24.04-fix", "cpu": 1,
                   "memory_mb": 1024}]
-        self.fake.add_instance("tz-c1-0e6474eb-team1-web01", "c1", "run-old", unit=1010)
+        self.fake.add_instance("tz-c1-0e6474eb-team1-web01", "c1", "", unit=1010)
         with self.assertRaises(SystemExit) as caught:
             preflight.run_capacity_preflight(self._ctx(boxes, {"team1": {"identifier": 101}}),
                                              Path(self.tmp.name), from_phase=1)
-        self.assertIn("already has a gcp range standing", str(caught.exception))
+        self.assertIn("colliding gcp resource standing", str(caught.exception))
 
     def test_a_clean_lineup_passes_the_gates(self):
         boxes = [{"name": "web01", "template": "base-ubuntu24.04-fix", "cpu": 1,
@@ -681,6 +699,19 @@ class PreflightTest(GcpBase):
             preflight.run_capacity_preflight(self._ctx(boxes, teams),
                                              Path(self.tmp.name), from_phase=1)
         self.assertIn("gcp.max_engine_nics", str(caught.exception))
+
+    def test_four_vcpu_engine_refuses_five_nics_even_with_a_higher_config_limit(self):
+        self.config.activate({"gcp.max_engine_nics": 8})
+        teams = {f"team{i}": {"identifier": 100 + i} for i in range(1, 4)}
+        with self.assertRaisesRegex(SystemExit, "needs 5 network interfaces"):
+            preflight._nic_gate(self._ctx([], teams))
+
+    def test_machine_image_quota_counts_targets_before_roster_enumeration(self):
+        self.fake.machine_image_quota = 3
+        ctx = self._ctx(self._mixed_lineup()[:1], {"team1": {"identifier": 101}})
+        ctx.all_targets = []
+        with self.assertRaisesRegex(SystemExit, "MACHINE_IMAGES"):
+            preflight._quota_gate({}, ctx)
 
     def _mixed_lineup(self):
         # scrim-one-gcp's box sizes: 13 vCPUs across six boxes.
@@ -750,19 +781,29 @@ class ReclaimOursRefuseOthersTest(GcpBase):
 
     def test_reclaim_sweeps_this_runs_instances_and_leaves_others(self):
         import types
-        self.fake.add_instance("tz-c1-abc123-mine", "c1", "run-abc123", unit=1010)
+        self.fake.add_instance("tz-c1-abc123-mine", "c1", "run-abc123", role="golden-build", unit=1010)
         self.fake.add_instance("tz-c1-other12d-theirs", "c1", "run-other12d", unit=1020)
         ctx = types.SimpleNamespace(comp_name="c1", run_id="run-abc123")
         pipeline.reclaim_interrupted(ctx)
         self.assertNotIn("tz-c1-abc123-mine", self.fake.instances)
         self.assertIn("tz-c1-other12d-theirs", self.fake.instances)
 
+    def test_fresh_deploy_refuses_a_standing_range_of_its_own(self):
+        ctx = self._ctx(run="run-abc123")
+        name = "tz-c1-abc123-quotient-engine"
+        self.fake.add_instance(name, "c1", "run-abc123", role="engine")
+        with self.assertRaisesRegex(SystemExit, "resume or explicitly destroy"):
+            preflight._leftover_gate({}, ctx)
+        with self.assertRaisesRegex(RuntimeError, "deployed GCP instance"):
+            pipeline.reclaim_interrupted(ctx)
+        self.assertIn(name, self.fake.instances)
+
     def test_the_leftover_gate_reads_the_persisted_run_id(self):
         boxes = [{"name": "web01", "template": "base-ubuntu24.04-fix", "cpu": 1,
                   "memory_mb": 1024}]
         (Path(self.tmp.name) / "Compfile").write_text("name c1\nremote_access 0\n")
         # our own crash leftover (state's run id), another comp's machine standing
-        self.fake.add_instance("tz-c1-abc123-mine", "c1", "run-abc123", unit=1010)
+        self.fake.add_instance("tz-c1-abc123-mine", "c1", "run-abc123", role="golden-build", unit=1010)
         self.fake.add_instance("tz-c2-42424-a-live", "c2", "run-00042424", unit=1030)
         # run_capacity_preflight gates BEFORE the mint: ctx.run_id is empty, the
         # persisted previous_state carries it
@@ -771,13 +812,9 @@ class ReclaimOursRefuseOthersTest(GcpBase):
             ["instance tz-c1-abc123-mine (run abc123)"])
 
     def test_the_leftover_gate_refuses_a_standing_range_of_another_run(self):
-        boxes = [{"name": "web01", "template": "base-ubuntu24.04-fix", "cpu": 1,
-                  "memory_mb": 1024}]
+        # A6: disjoint concurrent run_ids of the same competition coexist cleanly on GCP.
         self.fake.add_instance("tz-c1-abcd1234-live", "c1", "run-abcd1234", unit=1030)
-        with self.assertRaises(SystemExit) as caught:
-            preflight._leftover_gate({}, self._ctx(run="run-x"))
-        self.assertIn("another run", str(caught.exception))
-        self.assertIn("tz-c1-abcd1234-live", str(caught.exception))
+        self.assertEqual(preflight._leftover_gate({}, self._ctx(run="run-9999")), [])
 
 
 class CreateEngineTest(GcpBase):
@@ -1035,15 +1072,52 @@ class ConvergeRuleTest(GcpBase):
 
 
 class ServiceAccountTest(GcpBase):
-    def test_create_injects_the_projects_default_service_account(self):
+    def test_create_does_not_inherit_the_projects_default_service_account(self):
         creds = {"client_email": "sa@t-proj.iam.gserviceaccount.com", "project_id": "t-proj"}
         instance_ops.create(creds, "i1", image="projects/x/global/images/y",
                             machine="e2-custom-1-1024", nics=[], labels={}, meta={})
         post = next(c for c in self.fake.calls
                     if c[0] == "POST" and c[1] == "zones/us-central1-a/instances")
-        self.assertEqual(post[2]["serviceAccounts"],
-                         [{"email": "sa@t-proj.iam.gserviceaccount.com",
-                           "scopes": ["https://www.googleapis.com/auth/cloud-platform"]}])
+        self.assertEqual(post[2]["serviceAccounts"], [])
+
+    def test_only_windows_bootstrap_gets_the_configured_guest_account(self):
+        account = "windows-guest@t-proj.iam.gserviceaccount.com"
+        self.config.activate({"gcp.windows_service_account": account})
+        creds = {"client_email": "sa@t-proj.iam.gserviceaccount.com", "project_id": "t-proj"}
+        instance_ops.create(creds, "windows", image="image", machine="e2-custom-2-2048",
+                            nics=[], labels={}, meta=instance_ops.metadata(windows_startup_ps1="script"))
+        post = next(c[2] for c in self.fake.calls
+                    if c[:2] == ("POST", "zones/us-central1-a/instances"))
+        self.assertEqual(post["serviceAccounts"][0]["email"], account)
+
+
+class ResumeIdentityTest(GcpBase):
+    def test_cli_checks_recorded_gcp_identity_before_resuming(self):
+        import os
+        from deploy_lib import cli
+        from estate import state as estate_state
+        comp = Path(self.tmp.name)
+        estate_state.write_flat(comp, {"platform": "gcp", "run_id": "run-0e6474eb"})
+        with patch.dict(os.environ, {"TEZ_PLATFORM": ""}), \
+             patch("sys.argv", ["deploy", "--comp-dir", str(comp), "--from-phase", "8"]), \
+             patch.object(cli, "select_named_competition", return_value=("c1", comp)), \
+             patch.object(cli, "deploy"), \
+             patch.object(estate_config, "require_gcp_identity") as identity:
+            cli.main()
+        identity.assert_called_once()
+
+    def test_placement_preserves_checkpoint_until_after_preflight(self):
+        from deploy_lib.context import DeployContext
+        from deploy_lib.placement import apply_engine_placement
+        from estate import state as estate_state
+        comp = Path(self.tmp.name)
+        estate_state.write_flat(comp, {"platform": "gcp", "run_id": "run-0e6474eb",
+                                       "last_phase": 8})
+        before = estate_state.state_path(comp).read_bytes()
+        ctx = DeployContext(comp_dir=comp, platform="gcp", state={"last_phase": 0})
+        with patch("deploy_lib.placement.acquire_engine_lock"):
+            apply_engine_placement(ctx, comp, None, None)
+        self.assertEqual(estate_state.state_path(comp).read_bytes(), before)
 
 
 class UnbootedGoldenTest(GcpBase):
@@ -1135,10 +1209,12 @@ class MachineImageMarkTest(GcpBase):
         # GCE refuses a duplicate machine image name; the second win02 re-plant died there
         # (live 2026-11-29) with the adopted instance's first tz-base mark still present.
         self.fake.machine_images["tz-c1-0e6474eb-golden-win02-tz-base"] = {
-            "name": "tz-c1-0e6474eb-golden-win02-tz-base"}
+            "name": "tz-c1-0e6474eb-golden-win02-tz-base",
+            "labels": naming.labels("c1", "run-0e6474eb")}
         image_ops.machine_image_mark(compute.session(),
                                      "tz-c1-0e6474eb-golden-win02-tz-base",
-                                     "tz-c1-0e6474eb-golden-win02", {},
+                                     "tz-c1-0e6474eb-golden-win02",
+                                     naming.labels("c1", "run-0e6474eb"),
                                      log=lambda *_: None)
         verbs = [(m, p) for m, p, _d in self.fake.calls if "machineImages" in p]
         self.assertEqual(verbs, [
@@ -1191,7 +1267,7 @@ class TeamBoxInventoryTest(GcpBase):
         from estate import state as estate_state
         comp = Path(self.tmp.name)
         existing = "tz-c1-0e6474eb-team1-web01"
-        self.fake.add_instance(existing, "c1", "run-0e6474eb", unit=1012)
+        self.fake.add_instance(existing, "c1", "run-0e6474eb", role="team_box", unit=1012)
         boxes = [
             ({"name": "web01", "template": "base-ubuntu24.04-fix", "cpu": 1,
               "memory_mb": 2048, "disk_gb": 15}, "192.168.101.5", 1012),
@@ -1234,6 +1310,19 @@ class Red01DepsTest(GcpBase):
 
 
 class RestorePointRollbackTest(RestorePointsTest):
+    def test_restore_is_retryable_after_instance_creation_fails(self):
+        name = "tz-c1-0e6474eb-team1-web01"
+        target = {"vm_name": "team1-web01", "vmid": 1010}
+        inst = self.fake.add_instance(name, "c1", "run-0e6474eb", role="team_box", unit=1010)
+        inst["networkInterfaces"][0]["subnetwork"] = "regions/us-central1/subnetworks/team"
+        pipeline.restore_point_create(self._ctx(), target, "tz-ready")
+        with patch.object(instance_ops, "create", side_effect=RuntimeError("transient error")):
+            with self.assertRaisesRegex(RuntimeError, "transient error"):
+                pipeline.restore_point_rollback(self._ctx(), target, "tz-ready")
+        self.assertNotIn(name, self.fake.instances)
+        pipeline.restore_point_rollback(self._ctx(), target, "tz-ready")
+        self.assertIn(name, self.fake.instances)
+
     def test_a_point_restores_by_recreating_the_instance(self):
         # A machine image cannot be restored in place: the spec is read off the live
         # instance, the instance is replaced from the image, and GCE re-assigns the
@@ -1336,6 +1425,9 @@ class RecreateBoxTest(GcpBase):
         comp = Path(self.tmp.name) / "c1"
         comp.mkdir()
         estate_state.write_flat(comp, {"comp_name": "c1", "run_id": "run-0e6474eb"})
+        from common.constants import GOLDEN_TAG
+        self.fake.add_image("tz-c1-0e6474eb-golden-web01-img", "c1", "run-0e6474eb",
+                            role=GOLDEN_TAG)
         self.fake.add_instance("tz-c1-0e6474eb-team1-web01", "c1", "run-0e6474eb",
                                role="team_box", unit=1010)
         target = {"box": {"name": "web01", "template": "base-ubuntu24.04-fix",

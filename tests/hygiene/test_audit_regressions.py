@@ -74,14 +74,14 @@ class GcpKeptTemplateAndVpcLifecycle(unittest.TestCase):
     """GCP --teams-only keeps custom images for cross-worktree adoption while reclaiming VPC quota."""
 
     def test_find_kept_template_image_matches_comp_role_and_hash(self):
-        from providers.gcp import image_ops
+        from providers.gcp import image_ops, naming
 
         imgs = [
             {"name": "tz-demo-aaaa1111-golden-web01", "status": "READY",
-             "labels": {"tz-comp": "demo", "tz-role": "golden",
+             "labels": {**naming.labels("demo", "run-aaaa1111", "golden"),
                         "tezcatlipoca-m4": image_ops.hash_value("deadbeef")}},
             {"name": "tz-demo-bbbb2222-golden-web01", "status": "READY",
-             "labels": {"tz-comp": "demo", "tz-role": "golden",
+             "labels": {**naming.labels("demo", "run-bbbb2222", "golden"),
                         "tezcatlipoca-m4": image_ops.hash_value("cafebabe")}},
         ]
         with mock.patch.object(image_ops.compute, "images", return_value=imgs):
@@ -109,6 +109,7 @@ class GcpKeptTemplateAndVpcLifecycle(unittest.TestCase):
 
             with mock.patch.object(pipeline.compute, "session", return_value={"project_id": "p"}), \
                     mock.patch.object(pipeline.compute, "instances", return_value=[]), \
+                    mock.patch.object(pipeline.compute, "images", return_value=[]), \
                     mock.patch.object(pipeline.compute, "disks", return_value=[]), \
                     mock.patch.object(pipeline.compute, "network", return_value=None), \
                     mock.patch.object(pipeline.image_ops, "list_marks", return_value=[]), \

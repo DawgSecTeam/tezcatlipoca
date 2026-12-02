@@ -27,6 +27,11 @@ def load_deployed_range(comp_dir):
             f"  ERROR: {state_path} was written by an older pipeline (this is "
             f"v{PIPELINE_VERSION}, with run ids) — redeploy can't safely drive that range. "
             f"Tear it down by hand and deploy fresh.")
+    if state.get("platform") == "gcp":
+        import providers
+        recorded = state.get("deployed_endpoint") or state.get("endpoint")
+        if recorded and recorded.rstrip("/") != providers.endpoint_label(providers.GCP):
+            raise SystemExit(f"  ERROR: this run was deployed to {recorded}. Load its GCP profile.")
     return teams, boxes, state, state_path
 
 

@@ -74,11 +74,14 @@ def image_hash(info):
 def find_kept_template_image(creds, comp_name, role, expected_hash, suffix=""):
     """A hash-matching template image kept by a prior `--teams-only` run of this competition."""
     from common.constants import comp_slug
-    from providers.gcp.naming import LABEL_COMP, LABEL_ROLE
+    from providers.gcp.naming import LABEL_COMP, LABEL_ROLE, LABEL_RUN, owned
     if not expected_hash:
         return None
     wanted = hash_value(expected_hash)
     for info in compute.images(creds, [(LABEL_COMP, comp_slug(comp_name)), (LABEL_ROLE, role)]):
+        run = (info.get("labels") or {}).get(LABEL_RUN)
+        if not owned(info, comp_name, run, role):
+            continue
         if suffix and not str(info.get("name") or "").endswith(suffix):
             continue
         if image_hash(info) == wanted and info.get("status") in (None, "READY"):
@@ -87,20 +90,12 @@ def find_kept_template_image(creds, comp_name, role, expected_hash, suffix=""):
 
 
 def adopt_kept_image(creds, target_name, candidate, labels, log=print):
-    """Materialize `target_name` from a kept image without booting a VM, retiring `candidate`
-    when no live instance of its originating run still stands."""
-    from providers.gcp.naming import LABEL_COMP, LABEL_RUN
+    """Copy a kept image into this run's ownership."""
     cand_name = candidate["name"]
-    created = create_from_image(
+    return create_from_image(
         creds, target_name,
         f"projects/{creds['project_id']}/global/images/{cand_name}",
         labels, log=log)
-    cand_labels = candidate.get("labels") or {}
-    cand_comp, cand_run = cand_labels.get(LABEL_COMP) or "", cand_labels.get(LABEL_RUN) or ""
-    if cand_name != target_name and cand_comp and cand_run:
-        if not compute.instances(creds, [(LABEL_COMP, cand_comp), (LABEL_RUN, cand_run)]):
-            delete_image(creds, cand_name)
-    return created
 
 
 def create_from_instance(creds, name, instance_info, labels, family=None, log=print):
@@ -155,7 +150,10 @@ def machine_image_mark(creds, name, instance_name, labels, log=print):
     lives under global/machineImages — the regional path is a frontend 404 (live-probed).
     """
     log(f"  snapshot  : {name}")
-    if compute.machine_image(creds, name):
+    existing = compute.machine_image(creds, name)
+    if existing is not None:
+        from providers.gcp import naming
+        naming.require_owned(existing, labels[naming.LABEL_COMP], labels[naming.LABEL_RUN])
         # The mark is this plant's PRE-plant restore point, so a re-plant refreshes it — and
         # GCE refuses the duplicate name outright (409 killed the second win02 re-plant live
         # 2026-11-29: the adopted instance's first mark still existed).
@@ -167,8 +165,10 @@ def machine_image_mark(creds, name, instance_name, labels, log=print):
     return name
 
 
-def list_marks(creds, labels):
-    return {mi["name"] for mi in compute.machine_images(creds, list(labels.items()))}
+def list_marks(creds, labels, *, ready_only=False):
+    return {mi["name"] for mi in compute.machine_images(creds, list(labels.items()))
+            if all((mi.get("labels") or {}).get(k) == v for k, v in labels.items())
+            and (not ready_only or mi.get("status") == "READY")}
 
 
 def delete_machine_image(creds, name):

@@ -67,20 +67,23 @@ def create(creds, name, *, image="", machine, nics, labels, disk_gb=0,
         body["sourceMachineImage"] = machine_image
     else:
         boot_source = {"sourceImage": image,
-                       **({"diskSizeGb": int(disk_gb)} if disk_gb else {})}
+                       **({"diskSizeGb": int(disk_gb)} if disk_gb else {}),
+                       **({"labels": dict(labels)} if labels else {})}
         body["disks"] = [{"boot": True, "autoDelete": True, "type": "PERSISTENT",
                           "initializeParams": boot_source}]
-    # The project's default compute SA on EVERY instance: without it the guest
-    # environment boots auth-dead (serial console: GCE metadata
-    # "instance/service-accounts/default/token" not defined) and never runs
-    # windows-startup-script-ps1, so a Windows box never gets sshd and the whole
-    # bake times out at wait_for_boxes_ssh.
-    sa = compute.default_service_account(creds)
-    if sa:
+    from estate import config
+    windows = any(item["key"] == "windows-startup-script-ps1"
+                  for item in body["metadata"].get("items", ()))
+    sa = config.active().gcp.windows_service_account if windows else ""
+    if sa and sa != compute.default_service_account(creds):
         body["serviceAccounts"] = [{
             "email": sa,
             "scopes": ["https://www.googleapis.com/auth/cloud-platform"],
         }]
+    elif sa:
+        raise RuntimeError("Configure a dedicated least-privilege Windows guest service account")
+    else:
+        body["serviceAccounts"] = []
     if can_ip_forward:
         # The engine is the range's router: the VPC default route's next hop must be
         # allowed to forward, or GCP drops every forwarded packet.

@@ -29,7 +29,7 @@ side never picks an implementation the driver did not record. The platform conce
 | team networks | `vmbr<id>` bridges, comment ownership | one VPC per run (name = `tz-<comp>-<run8>`), a subnet per team; `.1` is the VPC gateway and the engine holds `.2` (team box `last_octet` shifts `+1` on GCP across `common/targets.py` and `quotient/setup.py`) |
 | isolation / NAT | engine iptables on `FORWARD`/`POSTROUTING` | the same engine iptables (GCP's implied cross-subnet deny doubles it); egress via Cloud NAT |
 | ownership | PVE tags + clone marker; MARKER verdict for interrupted clones | labels `tz-comp`/`tz-run`/`tz-role`/`tz-unit` on every instance and image; creates are atomic, so the marker class has no analog |
-| engine mgmt address | static `10.0.0.x` on the flat L2 | the engine's reserved public IP, firewalled to `gcp.ingress_sources` (SSH + scoreboard) |
+| engine mgmt address | static `10.0.0.x` on the flat L2 | the engine's ephemeral public IP, firewalled to `gcp.ingress_sources` (SSH + scoreboard) |
 | templates | full clone → `qm template`, hash on the description | custom images from the stopped build VM, hash on a label (`tezcatlipoca-m4`) |
 | team boxes | linked clones of the golden | instances booting the golden image with a pinned `networkIP` per NIC |
 | restore points | disk-only `qm snapshot` (`tz-base`/`tz-ready`) | machine images of the stopped instance (taking one reboots the box; the restored state is disk-equivalent) |

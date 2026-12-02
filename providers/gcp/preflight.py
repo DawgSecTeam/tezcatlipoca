@@ -6,8 +6,8 @@ both engine/red01 bases, the leftover-range label sweep, the engine NIC ceiling,
 quota headroom, and the headscale contract.
 """
 
-from providers.gcp import compute
-from providers.gcp.naming import LABEL_COMP, LABEL_ROLE, LABEL_RUN
+from providers.gcp import compute, network_ops
+from providers.gcp.naming import LABEL_ROLE, LABEL_RUN
 from providers.gcp.client import gapi
 
 
@@ -17,15 +17,21 @@ def run_capacity_preflight(ctx, comp_dir, from_phase):
         creds = compute.session()
         _matrix_gate(ctx)
         _image_map_gate(creds, ctx)
-        _leftover_gate(creds, ctx)
+        _leftover_gate(creds, ctx, from_phase)
         _nic_gate(ctx)
         _quota_gate(creds, ctx)
+        network_ops._ops_sources()
         _headscale_gate(ctx)
         catalog_gate(comp_dir)
 
 
 def _matrix_gate(ctx):
+    from portal.portal_ops import portal_enabled
     problems = []
+    if getattr(ctx, "comp_dir", None) and portal_enabled(ctx.comp_dir):
+        problems.append(
+            "portal is enabled, but the workshop portal has no gcp path yet "
+            "(disable portal in the Compfile or deploy on proxmox)")
     for box in ctx.boxes:
         if box.get("in_path"):
             problems.append(
@@ -52,8 +58,14 @@ def _matrix_gate(ctx):
 
 def _image_map_gate(creds, ctx):
     from providers.gcp import image_ops
+    from common.windows_ops import is_windows_template
+    from estate import config
     wanted = {box["template"] for box in ctx.boxes} | {"engine-base", "red01-base"}
     missing = []
+    sa = config.active().gcp.windows_service_account
+    if sa and any(is_windows_template(box["template"]) for box in ctx.boxes):
+        if sa == compute.default_service_account(creds):
+            missing.append("  ERROR: gcp.windows_service_account must be a dedicated guest identity")
     for template in sorted(wanted):
         try:
             image_ops.resolve_base(creds, template)
@@ -63,41 +75,46 @@ def _image_map_gate(creds, ctx):
         raise SystemExit("\n".join(missing))
 
 
-def _leftover_gate(creds, ctx):
-    """A range of this competition already standing is a refusal, never reaped — EXCEPT
-    this run's own interrupted attempt (same comp, same run id), which phase 1 reclaims
-    the way the proxmox flow reclaims its interrupted clones: a comp dir keeps one run
-    id, so tz-run == ours is a crash leftover, not a live concurrent range."""
-    from common.constants import GOLDEN_TAG, comp_slug
+def _leftover_gate(creds, ctx, from_phase=1):
+    """Refuse live range replacement and names occupied by resources without ownership."""
+    from common.constants import GOLDEN_TAG
     from providers.gcp import naming
-    slug = comp_slug(ctx.comp_name)
     # The gates run BEFORE the secrets mint mints/reuses the run id, so the identity comes
     # from the same source the mint reads: the state document's persisted run id.
-    mine_hex = naming.run_hex((ctx.previous_state or {}).get("run_id")
-                              or getattr(ctx, "run_id", ""))
-    others, ours, kept = [], [], []
-    live_instances = compute.instances(creds, [(LABEL_COMP, slug)])
-    live_runs = {(i.get("labels") or {}).get(LABEL_RUN) for i in live_instances}
+    run_id = (ctx.previous_state or {}).get("run_id") or getattr(ctx, "run_id", "")
+    mine_hex = naming.run_hex(run_id)
+    my_prefix = naming.prefix(ctx.comp_name, run_id) if mine_hex else ""
+    collisions, ours, kept = [], [], []
+    live_instances = compute.instances(creds)
+    live_runs = {(i.get("labels") or {}).get(LABEL_RUN) for i in live_instances
+                 if naming.unproven(i, ctx.comp_name)}
     for info in live_instances:
-        run = (info.get("labels") or {}).get(LABEL_RUN) or "?"
-        (ours if run == mine_hex else others).append(f"instance {info['name']} (run {run})")
-    for info in (gapi(creds, "GET", "global/images",
-                     params={"filter": f"labels.{LABEL_COMP}={slug}",
-                             "maxResults": 500}).get("items") or []):
+        run = (info.get("labels") or {}).get(LABEL_RUN) or ""
+        if mine_hex and naming.owned(info, ctx.comp_name, run_id):
+            if from_phase == 1 and (info.get("labels") or {}).get(LABEL_ROLE) not in naming.BUILD_ROLES:
+                collisions.append(f"live instance {info['name']} (resume or explicitly destroy this range)")
+                continue
+            ours.append(f"instance {info['name']} (run {run})")
+        elif ((not run and naming.unproven(info, ctx.comp_name))
+              or (my_prefix and str(info.get("name") or "").startswith(f"{my_prefix}-"))):
+            collisions.append(f"instance {info['name']} (run {run or '?'})")
+    for info in compute.images(creds):
         labels = info.get("labels") or {}
-        run = labels.get(LABEL_RUN) or "?"
+        run = labels.get(LABEL_RUN) or ""
         role = labels.get(LABEL_ROLE) or ""
-        if run == mine_hex:
+        if mine_hex and naming.owned(info, ctx.comp_name, run_id):
             ours.append(f"image {info['name']} (run {run})")
-        elif role in (GOLDEN_TAG, "engine-template") and run not in live_runs:
+        elif ((not run and naming.unproven(info, ctx.comp_name))
+              or (my_prefix and str(info.get("name") or "").startswith(f"{my_prefix}-"))):
+            collisions.append(f"image {info['name']} (run {run or '?'})")
+        elif (role in (GOLDEN_TAG, "engine-template") and run not in live_runs
+              and naming.owned(info, ctx.comp_name, run)):
             kept.append(f"image {info['name']} (run {run})")
-        else:
-            others.append(f"image {info['name']} (run {run})")
-    if others:
+    if collisions:
         raise SystemExit(
-            f"  ERROR: this competition already has a gcp range standing (another run):\n      - "
-            + "\n      - ".join(others)
-            + "\n      A deploy never destroys a leftover range. Reclaim it with "
+            f"  ERROR: this competition has a colliding gcp resource standing:\n      - "
+            + "\n      - ".join(collisions)
+            + "\n      A deploy never destroys a colliding resource. Reclaim it with "
               f"destroy-competition.py (--comp-dir {ctx.comp_dir}), or resume the run "
               f"that owns it.")
     if kept:
@@ -116,14 +133,12 @@ def _nic_gate(ctx):
     teams = slot_team_identifiers(ctx)
     nics = 1 + len(teams) + (len(teams) if has_in_path_firewall(ctx) else 0) \
         + (1 if stages_red(ctx.comp_dir) else 0)
-    # The machineTypes API does not expose per-family NIC limits, so the configured
-    # ceiling is what preflight trusts; the create call refuses past the real one.
-    ceiling = int(config.active().get("gcp.max_engine_nics") or 8)
+    ceiling = min(4, int(config.active().get("gcp.max_engine_nics") or 4))
     if nics > ceiling:
         raise SystemExit(
             f"  ERROR: the engine needs {nics} network interfaces (mgmt + {len(teams)} "
             f"teams + red), but the gcp ceiling is {ceiling} (gcp.max_engine_nics). "
-            f"Raise the config value for a NIC-dense family, or shrink the range.")
+            f"The four-vCPU engine supports at most four vNICs.")
     return nics
 
 
@@ -141,7 +156,7 @@ def _quota_gate(creds, ctx):
         + (goldens + 3 + (1 if stages_red(ctx.comp_dir) else 0)) * 4
     disk_gb = sum(box.get("disk_gb") or 10 for box in ctx.boxes) * teams \
         + sum(box.get("disk_gb") or 10 for box in ctx.boxes) + 40 * (goldens + 3)
-    machine_images = (2 * len(ctx.all_targets)          # tz-base + tz-ready per box
+    machine_images = (2 * teams * goldens               # tz-base + tz-ready per box
                       + goldens                          # golden build pre-plant marks
                       + 2)                               # seed slack
     # Every instance here is e2-custom (instance_ops.machine_type), so E2_CPUS — the FAMILY

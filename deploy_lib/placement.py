@@ -35,7 +35,6 @@ def apply_engine_placement(ctx, comp_dir, team_node, engine_node, nodes_path=Non
         # placement recorded by an old proxmox range never survives the platform gate.
         ctx.placement = None
         ctx.state["multi_node"] = False
-        ctx.save_state()
         acquire_engine_lock(ctx.engine_vmid)
         return
     ctx.placement, _engine_record = resolve_placement(
@@ -50,5 +49,4 @@ def apply_engine_placement(ctx, comp_dir, team_node, engine_node, nodes_path=Non
         from common.utils import env_summary
         print(f"  Effective target: {env_summary()}")
     ctx.state["multi_node"] = bool(ctx.placement)
-    ctx.save_state()
     acquire_engine_lock(ctx.engine_vmid)

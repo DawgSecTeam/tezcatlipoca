@@ -15,11 +15,6 @@ def deploy(comp_dir, num_teams=None, assume_yes=False, from_phase=1, scoring_vmi
     # competitions on one node keep their own engine. hold_start likewise lives in the
     # state file (the argument only mints it), so a resume of a held deploy stays held.
     acquire_deploy_lock(comp_dir)
-    if replant_goldens:
-        from engine.template_freeze import clear_golden_plant_checkpoints
-        clear_golden_plant_checkpoints(comp_dir)
-        print("  --replant-goldens: golden plant checkpoints cleared")
-
     ctx = prepare(comp_dir, num_teams=num_teams, assume_yes=assume_yes, from_phase=from_phase,
                   scoring_vmid=scoring_vmid, team_node=team_node, engine_node=engine_node,
                   force_from_phase=force_from_phase, nodes_path=nodes_path,
@@ -27,6 +22,11 @@ def deploy(comp_dir, num_teams=None, assume_yes=False, from_phase=1, scoring_vmi
                   platform=platform)
     if ctx is None:
         return
+
+    if replant_goldens:
+        from engine.template_freeze import clear_golden_plant_checkpoints
+        clear_golden_plant_checkpoints(comp_dir)
+        print("  --replant-goldens: golden plant checkpoints cleared")
 
     if hold_start and not ctx.state.get("hold_start"):
         ctx.state["hold_start"] = True

@@ -37,12 +37,6 @@ def load_competition_spec(ctx, comp_dir):
 #     boxes. Known-broken templates only warn — the competition may predate the fix, and
 #     the deploy still has to be able to refuse later on its own terms.
     ctx.name, ctx.scenario, ctx.difficulty = load_compfile(comp_dir / "Compfile")
-    # A comp dir that arrived by git (stage_author authoring, manual copy, fresh clone)
-    # lacks compile-packet's gitignored secret layer; without it the machine list has
-    # no packet-promised decoy/local accounts and the harness's pre-T0 verify --packet
-    # aborts the run (caught live, scrim-reset). Compile-on-demand here.
-    from config.packet_ops import ensure_packet_secrets
-    ensure_packet_secrets(comp_dir)
     ctx.box_username, ctx.credlist_usernames = load_users_config(comp_dir)
     # nakon --jobs pass-through (M1.2): per-machine work is atomic in nakon's runner, so N
     # machines plant concurrently with each machine's step order (disruptive last) intact.
@@ -95,4 +89,10 @@ def load_competition_inputs(ctx, comp_dir):
     # competition. Also makes redeploy deterministic (no re-minted secret drifting from
     # the packet).
     ctx.packet_pw = load_packet_passwords(comp_dir)
+    if ctx.packet_pw is None:
+        import json
+        from config.packet_ops import missing_packet_secret_files
+        _, pending = missing_packet_secret_files(comp_dir)
+        if "passwords.json" in pending:
+            ctx.packet_pw = json.loads(pending["passwords.json"])
     ctx.packet_credlists = (ctx.packet_pw or {}).get("credlists") or {}

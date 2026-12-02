@@ -485,12 +485,12 @@ def packet_secret_files(p):
     return files
 
 
-def ensure_packet_secrets(comp_dir):
+def missing_packet_secret_files(comp_dir):
 # compile-packet's outputs are 0600 gitignored, so a comp dir that arrived by git deploys
 # without them and verify --packet aborts. Re-emits ONLY the secret files packet_source promises.
-    compfile = comp_dir / "Compfile"
+    compfile = Path(comp_dir) / "Compfile"
     if not compfile.exists():
-        return []
+        return None, {}
     source = None
     for line in compfile.read_text().splitlines():
         parts = line.split(None, 1)
@@ -498,8 +498,8 @@ def ensure_packet_secrets(comp_dir):
             source = parts[1].strip()
             break
     if not source:
-        return []
-    profile_path = resolve_packet_source(source, comp_dir=comp_dir)
+        return None, {}
+    profile_path = resolve_packet_source(source, comp_dir=compfile.parent)
     if profile_path is None:
         raise SystemExit(
             f"  ERROR: {compfile} declares packet_source {source!r}, which resolves "
@@ -507,21 +507,24 @@ def ensure_packet_secrets(comp_dir):
             "packet's secret layer (passwords.json, box_baseline.json, "
             "domain_accounts.json).")
     missing = [n for n in ("passwords.json", "box_baseline.json", "domain_accounts.json")
-               if not (comp_dir / n).exists()]
+               if not (compfile.parent / n).exists()]
     if not missing:
-        return []
+        return source, {}
     p = load_profile(profile_path)
     errors = validate_profile(p)
     if errors:
         raise SystemExit("  ERROR: packet profile failed validation:\n" +
                          "\n".join(f"    - {e}" for e in errors))
     files = packet_secret_files(p)
+    return source, {name: files[name] for name in missing if name in files}
+
+
+def ensure_packet_secrets(comp_dir):
+    source, files = missing_packet_secret_files(comp_dir)
     wrote = []
-    for name in missing:
-        if name not in files:
-            continue
-        path = comp_dir / name
-        path.write_text(files[name] + ("" if files[name].endswith("\n") else "\n"))
+    for name, content in files.items():
+        path = Path(comp_dir) / name
+        path.write_text(content + ("" if content.endswith("\n") else "\n"))
         path.chmod(0o600)
         wrote.append(name)
     if wrote:

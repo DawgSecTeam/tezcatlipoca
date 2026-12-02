@@ -16,8 +16,8 @@ _NAME_MAX = 63
 
 
 def run_hex(run_id):
-    return "".join(c for c in str(run_id or "").lower().removeprefix("run-")
-                   if c in "0123456789abcdef")[:8]
+    value = str(run_id or "").lower().removeprefix("run-")
+    return value if re.fullmatch(r"[0-9a-f]{1,8}", value) else ""
 
 
 def _clean(name):
@@ -100,6 +100,7 @@ LABEL_ROLE = "tz-role"
 # The roster's positional unit (the proxmox 'vmid') rides the name AND this label, so
 # resume guards can answer "is the recorded unit live?" without a vmid-shaped API.
 LABEL_UNIT = "tz-unit"
+BUILD_ROLES = {"engine-build", "golden-build"}
 
 _ALL = object()
 
@@ -116,20 +117,29 @@ def labels(comp_name, run_id, role=None, unit=None):
     return values
 
 
-def owned(info, comp_name, run_id=None, role=_ALL):
+def owned(info, comp_name, run_id=None, role=_ALL, *, allow_any_run=False):
     """True when a listed resource's own labels prove this run's ownership.
 
+    Fails closed when `run_id` is empty unless `allow_any_run=True` is passed explicitly.
     `role=_ALL` accepts a role-free match (the clone sweep); a role narrows it
     (template reclaims), mirroring infra.ownership's expectations.
     """
     found = info.get("labels") or {}
     if found.get(LABEL_COMP) != comp_slug(comp_name) or found.get(LABEL_RANGE) != "1":
         return False
-    if run_id and found.get(LABEL_RUN) != run_hex(run_id):
+    if not run_id:
+        if not allow_any_run:
+            return False
+    elif not run_hex(run_id) or found.get(LABEL_RUN) != run_hex(run_id):
         return False
     if role is not _ALL and found.get(LABEL_ROLE) != role:
         return False
     return True
+
+
+def require_owned(info, comp_name, run_id, role=_ALL):
+    if not owned(info, comp_name, run_id, role):
+        raise RuntimeError(f"{info.get('name', 'Resource')} lacks this run's ownership labels")
 
 
 def unproven(info, comp_name):

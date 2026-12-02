@@ -146,6 +146,8 @@ def reclaim_gcp(comp, run_tag, *, allow_templates=False, log=print):
     """Reclaim an orphaned GCP run by label/prefix proof (`tz-comp`, `tz-run`)."""
     from common.constants import GOLDEN_TAG
     from providers.gcp import compute, image_ops, instance_ops, naming, network_ops, pipeline
+    if not naming.run_hex(run_tag):
+        raise RuntimeError("GCP orphan reclaim requires a valid run ID")
     creds = compute.session()
     prefix = naming.prefix(comp, run_tag)
     destroyed, kept, notes = [], [], []
@@ -181,12 +183,12 @@ def reclaim_gcp(comp, run_tag, *, allow_templates=False, log=print):
         log(f"  destroyed image {info['name']} ({role})")
 
     for disk in compute.disks(creds):
-        if disk["name"].startswith(f"{prefix}-") and not disk.get("users"):
+        if naming.owned(disk, comp, run_tag) and not disk.get("users"):
             compute.delete_op(creds, disk["selfLink"])
             destroyed.append({"name": disk["name"], "role": "disk"})
             log(f"  destroyed orphan disk {disk['name']}")
 
-    if network_ops.delete_network(creds, prefix, log=log):
+    if network_ops.delete_network(creds, prefix, run_id=run_tag, log=log):
         destroyed.append({"name": prefix, "role": "network"})
 
     remaining = pipeline.standing_owned(comp, run_tag, full=allow_templates)

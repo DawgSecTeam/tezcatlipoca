@@ -47,7 +47,8 @@ def load_ownership(comp_dir):
     # The recorded platform decides what the loaded env must match: a gcp range's
     # deployed_endpoint is the gcp:// label, never a PVE URL.
     import providers
-    deployed = (deployed_state.get("deployed_endpoint") or "").rstrip("/")
+    deployed = (deployed_state.get("deployed_endpoint") or deployed_state.get("endpoint")
+                or "").rstrip("/")
     current = (providers.endpoint_label(providers.GCP)
                if (deployed_state.get("platform") or providers.PROXMOX) == providers.GCP
                else config.active().proxmox.endpoint.rstrip("/"))

@@ -110,7 +110,6 @@ def resolve_competition_teams(ctx, num_teams, from_phase, team_identifiers=None)
             "scoring_vm_id": ctx.engine_vmid,
             "run_id": ctx.run_id,
         })
-        ctx.save_state()
         print(f"  Resuming from phase {from_phase} "
               f"({ctx.number_of_teams} team(s), last completed phase {ctx.state.get('last_phase')})")
     else:

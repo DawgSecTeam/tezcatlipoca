@@ -152,10 +152,15 @@ def prepare(comp_dir, num_teams=None, assume_yes=False, from_phase=1, scoring_vm
 
     load_prior_deploy_state(ctx, comp_dir, from_phase)
     ctx.platform = providers.platform_from_env(platform, ctx.previous_state)
+    recorded = ctx.previous_state.get("platform") or providers.PROXMOX
+    if ctx.previous_state.get("run_id") and ctx.platform != recorded:
+        raise SystemExit(f"  ERROR: this workspace records a {recorded} run. "
+                         f"Use a fresh workspace to deploy on {ctx.platform}.")
+    if ctx.platform == providers.GCP and from_phase > 2:
+        from infra.gates import check_stale_estate_state
+        check_stale_estate_state(comp_dir, ctx.comp_name, ctx.previous_state,
+                                 ctx.engine_vmid, from_phase=2)
     ctx.state["platform"] = ctx.platform
-    # The flag path must reach env_summary and driver children exactly like the
-    # queue's TEZ_PLATFORM handoff does (the ambient env cannot undo it).
-    os.environ["TEZ_PLATFORM"] = ctx.platform
     # Gate 1 (gates.py): refuse an unsound resume before anything else keys on it.
     check_resume_gates(comp_dir, ctx.state_path, ctx.previous_state, from_phase,
                        force=force_from_phase)
@@ -184,6 +189,8 @@ def prepare(comp_dir, num_teams=None, assume_yes=False, from_phase=1, scoring_vm
             print("  Deployment cancelled.")
             return None
 
+    from config.packet_ops import ensure_packet_secrets
+    ensure_packet_secrets(comp_dir)
     estate_state.clear_teardown_journal(comp_dir)
     if ctx.placement:
         from multinode.placement_record import write_placement

@@ -20,6 +20,7 @@ import hashlib
 import json
 import re
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from common import utils
@@ -74,14 +75,12 @@ def _instance_name(prefix, target):
 # ---- phase 1 ----
 
 def reclaim_interrupted(ctx):
-    """This same run's crash leftovers: everything carrying our full ownership set that a
-    failed attempt created and never recorded (instances only — an interrupted run's
-    IMAGES carry the right hash stamps and are its resume-usable state, exactly like the
-    proxmox kept-template reuse). Anything of another run is not touched here; the
-    preflight already refused over it."""
+    """This same run's crash leftovers (instances only; images carry hash stamps)."""
     creds = _creds()
     ours = [i for i in compute.instances(creds)
             if naming.owned(i, ctx.comp_name, ctx.run_id)]
+    if any(i["labels"].get(naming.LABEL_ROLE) not in naming.BUILD_ROLES for i in ours):
+        raise RuntimeError("A deployed GCP instance is standing. Resume or destroy the range first.")
     if not ours:
         print("  Reclaim: nothing of this run left standing")
         return
@@ -93,34 +92,31 @@ def reclaim_interrupted(ctx):
 # ---- phase 2: the engine template image ----
 
 def engine_template(ctx):
+    from deploy_lib.phases._estate import has_in_path_firewall, slot_team_identifiers
+    from common.utils import compfile_value, stages_red
+    from engine import template_freeze
     from engine.engine_bootstrap_ops import bootstrap_scoring_engine
     from engine.engine_identity_ops import clean_engine_for_template, stamp_engine_build
-    from engine import template_freeze
     from estate import config
-    from common.utils import compfile_value, stages_red
-    from deploy_lib.phases._estate import has_in_path_firewall, slot_team_identifiers
 
     creds = _creds()
     prefix = _prefix(ctx)
-    # The build VM lives on this run's OWN mgmt subnet (behind the same ingress rule the
-    # engine gets), so the VPC must exist before the template does — create_estate later
-    # re-runs ensure_network and finds it all standing.
     network_ops.ensure_network(ctx.document(), comp_name=ctx.comp_name, run_id=ctx.run_id,
                                team_identifiers=slot_team_identifiers(ctx),
                                in_path=has_in_path_firewall(ctx), red=stages_red(ctx.comp_dir))
     name = naming.image_name(prefix, "engine")
     base = image_ops.resolve_base(creds, "engine-base")
     quotient_ref = compfile_value(ctx.comp_dir / "Compfile", "quotient_ref")
-    # The PVE hash key is the base template's vmid; gcp's base identity is the resolved
-    # image URL, normalized to an int so the SAME freeze machinery drives drift.
     base_key = int.from_bytes(hashlib.sha256(base.encode()).digest()[:8], "big")
     engine_inputs = template_freeze.engine_hash_inputs(base_key, quotient_ref,
-                                                        bootstrap_scoring_engine,
-                                                        platform=PLATFORM)
+                                                       bootstrap_scoring_engine,
+                                                       platform=PLATFORM)
     engine_hash = template_freeze.hash_from_inputs(engine_inputs)
     stored = template_freeze.load_template_hashes(ctx.comp_dir)
 
     existing = compute.image(creds, name)
+    if existing is not None:
+        naming.require_owned(existing, ctx.comp_name, ctx.run_id, "engine-template")
     rebuild = True
     if existing is not None:
         if image_ops.image_hash(existing) == image_ops.hash_value(engine_hash):
@@ -146,7 +142,10 @@ def engine_template(ctx):
             print("  Engine image hash differs — rebuilding...")
             image_ops.delete_image(creds, name)
         vm_name = f"{prefix}-enginebuild"
-        instance_ops.delete(creds, vm_name)
+        old_build = compute.instance(creds, vm_name)
+        if old_build is not None:
+            naming.require_owned(old_build, ctx.comp_name, ctx.run_id, "engine-build")
+            instance_ops.delete(creds, vm_name)
         username = config.active().engine.username
         build = instance_ops.create(
             creds, vm_name, image=base,
@@ -215,11 +214,12 @@ def create_estate(ctx):
     engine_name = _instance_name(prefix, {"vm_name": "quotient-engine"})
     engine_image = naming.image_name(prefix, "engine")
     username = config.active().engine.username
-    if compute.instance(creds, engine_name) is None:
+    engine = compute.instance(creds, engine_name)
+    if engine is not None:
+        naming.require_owned(engine, ctx.comp_name, ctx.run_id, "engine")
+    else:
         nics = [instance_ops.nic(net["mgmt_subnet"], MGMT_ENGINE_IP,
                                  external="EPHEMERAL")]
-        # The VCP owns each subnet's .1 (the gateway); the engine holds .2 per team and
-        # the range's default VPC ROUTE points at it, so it stays the router.
         for identifier in teams:
             nics.append(instance_ops.nic(naming.subnet_name(prefix, "t", identifier),
                                          utils.engine_team_gateway(identifier, PLATFORM)))
@@ -234,18 +234,13 @@ def create_estate(ctx):
             image=f"projects/{creds['project_id']}/global/images/{engine_image}",
             machine=instance_ops.machine_type(4, 8192), nics=nics,
             labels=ownership_labels(ctx.comp_name, ctx.run_id, "engine",
-                                     unit=ctx.engine_vmid),
+                                    unit=ctx.engine_vmid),
             disk_gb=40, network_tags=(network_ops.ENGINE_TAG,),
-            can_ip_forward=True,   # the range's router: the VPC default route lands here
+            can_ip_forward=True,
             meta=instance_ops.metadata(username, _ssh_public_key()))
-        document.record("engine", compute.zone(), engine_name, vmid=ctx.engine_vmid)
-        document.save()
-    # Outside the create branch: an ADOPTED engine must still converge its route —
-    # the via-engine default is team-tag-scoped now, and adopt-not-rescope left a
-    # stale scope steering red01's egress into the un-MASQUERADE'd engine path.
+    document.record("engine", compute.zone(), engine_name, vmid=ctx.engine_vmid)
+    document.save()
     network_ops.ensure_engine_route(creds, prefix, engine_name, teams)
-    # The engine's PUBLIC ip is the run's mgmt address (firewalled to ingress_sources)
-    # and the address every later tool records as the scoring engine.
     primary = instance_ops.primary_nic_info(creds, engine_name)
     if not primary["public"]:
         raise RuntimeError("the engine's external IP is missing — the mgmt NIC create failed")
@@ -253,8 +248,6 @@ def create_estate(ctx):
     ctx.state["engine_mgmt_ip"] = primary["public"]
     document.section("identity")["engine_mgmt_ip"] = primary["public"]
     ctx.save_state()
-    # The netplan pins NICs by MAC in create order (mgmt first); the netplan's index 0
-    # is the FIRST TEAM NIC, so handler MACs start after NIC0, as on proxmox.
     ctx.engine_nic_macs = instance_ops.nic_macs(creds, engine_name)
     print(f"  Engine: {engine_name} at {primary['public']} (mgmt)")
 
@@ -290,6 +283,7 @@ def build_golden_sets(ctx, stored, coverage_recorder):
         digest = (ctx.golden_hashes or {}).get(box) or ""
         existing = compute.image(creds, image)
         if existing is not None:
+            naming.require_owned(existing, ctx.comp_name, ctx.run_id, GOLDEN_TAG)
             if image_ops.image_hash(existing) == image_ops.hash_value(digest):
                 print(f"  Golden {box}: image hash matches — reusing {image}")
                 golden_ids[box] = target["vmid"]
@@ -383,6 +377,7 @@ def _build_one_golden(ctx, creds, prefix, target, machine, by_box, coverage_reco
             network_tags=(naming.team_tag(identifier),))
         print(f"  Golden {box}: instance {machine} from {base}")
     else:
+        naming.require_owned(info, ctx.comp_name, ctx.run_id, "golden-build")
         print(f"  Golden {box}: adopting the staged instance {machine} (re-planting)")
         instance_ops.start(creds, machine)
     # Windows goldens spend 5-15 min in sysprep specialize before first logon, and
@@ -460,7 +455,9 @@ def _apply_targets(ctx, targets):
             raise SystemExit(f"  ERROR: unmanaged box {box['name']} has no gcp path — the "
                              f"platform matrix refuses this lineup")
         name = _instance_name(prefix, target)
-        if compute.instance(creds, name) is not None:
+        info = compute.instance(creds, name)
+        if info is not None:
+            naming.require_owned(info, ctx.comp_name, ctx.run_id, "team_box")
             document.record("team_box", compute.zone(), name, vmid=target["vmid"])
             continue
         golden_image = naming.image_name(prefix, "golden", box["name"])
@@ -488,18 +485,20 @@ def _apply_targets(ctx, targets):
 
 
 def recreate_box(ctx, target):
-    """Replace one team box from its golden image (the redeploy rebuild rung).
-
-    The deploy's own creator builds the replacement, so a rebuild is the box a deploy would
-    have produced; a Windows box then waits for its startup script's marker, which the
-    deploy's later phases normally do for the whole range at once.
-    """
+    from common.constants import GOLDEN_TAG
     from common.windows_ops import is_windows_template
     from golden.golden_ops import windows_plan_features
     creds = _creds()
-    name = _instance_name(_prefix(ctx), target)
-    if compute.instance(creds, name) is not None:
-        # The blast-radius rule: force-stop before deleting, never a graceful shutdown.
+    prefix = _prefix(ctx)
+    name = _instance_name(prefix, target)
+    golden = naming.image_name(prefix, "golden", target["box"]["name"])
+    image = compute.image(creds, golden)
+    if image is None or image.get("status") != "READY":
+        raise RuntimeError(f"Golden image {golden} is unavailable")
+    naming.require_owned(image, ctx.comp_name, ctx.run_id, GOLDEN_TAG)
+    info = compute.instance(creds, name)
+    if info is not None:
+        naming.require_owned(info, ctx.comp_name, ctx.run_id, "team_box")
         instance_ops.stop(creds, name)
         instance_ops.delete(creds, name)
     _apply_targets(ctx, [target])
@@ -508,17 +507,14 @@ def recreate_box(ctx, target):
                           features=windows_plan_features(ctx.comp_dir, target["box"]["name"]))
 
 
-def windows_startup_script(features, admin_password):    # The gcp Windows boot channel: the GCE guest environment runs
+def windows_startup_script(features, admin_password):
+    # The gcp Windows boot channel: the GCE guest environment runs
     # windows-startup-script-ps1 as SYSTEM at EVERY boot, so the script must be
-    # idempotent and marker-guarded the way a resume is. The body mirrors the proxmox
-    # bootstrap_windows_box contract (defender off, RDP on, firewall profiles on,
-    # plan features) minus the transport-specific pieces (static IP re-assign, QEMU-GA).
+    # idempotent and marker-guarded the way a resume is.
     feature_block = ""
     reboot_line = ""
     if features:
         feature_list = ", ".join(f"'{f}'" for f in features)
-        # A feature install can hit ERROR_SHARING_VIOLATION (0x80070020) while setup
-        # holds the file; that is transient, so retry it (the proxmox block, verbatim).
         feature_block = f"""
 $featureOk = $false
 for ($attempt = 0; $attempt -lt 3 -and -not $featureOk; $attempt++) {{
@@ -532,8 +528,6 @@ for ($attempt = 0; $attempt -lt 3 -and -not $featureOk; $attempt++) {{
   }}
 }}
 if (-not $featureOk) {{ throw 'Install-WindowsFeature failed after 3 attempts' }}"""
-        # Features stay InstallPending until a real restart: the marker is WITHHELD and
-        # the box reboots; the next boot's script finds nothing pending and writes it.
         reboot_line = "\nif ($reboot) { Restart-Computer -Force }"
     if _SAFE_PW_RE.fullmatch(str(admin_password)):
         pw_preamble = ""
@@ -548,10 +542,6 @@ if (-not $featureOk) {{ throw 'Install-WindowsFeature failed after 3 attempts' }
 $ErrorActionPreference = 'Stop'
 {pw_preamble}$marker = 'C:\\ProgramData\\tezcatlipoca\\bootstrap.done'
 try {{
-  # The header is literally `Metadata-Flavor`; a hashtable key goes out verbatim, and the
-  # metadata server answers 403 without the hyphen. The old spelling silently produced a
-  # box with sshd and a marker but NO deploy key, so every key auth was refused (live gcp
-  # golden, 2026-11-28).
   $sshKeys = $null
   for ($i = 0; $i -lt 3 -and -not $sshKeys; $i++) {{
     try {{
@@ -568,12 +558,15 @@ try {{
   foreach ($line in ($sshKeys -split "`n" | Where-Object {{ $_.Trim() }})) {{
     $u, $keyType = ($line -split ':', 2)
     $u = $u.Trim()
-    If (-not (Get-LocalUser -Name $u -ErrorAction SilentlyContinue)) {{
-      net user $u {pw_single} /add /y | Out-Null
-    }} Else {{
-      net user $u {pw_single} /y | Out-Null
+    If (-not (Test-Path $marker)) {{
+      If (-not (Get-LocalUser -Name $u -ErrorAction SilentlyContinue)) {{
+        net user $u {pw_single} /add /y | Out-Null
+      }} Else {{
+        net user $u {pw_single} /y | Out-Null
+      }}
+      if ($LASTEXITCODE -ne 0) {{ throw "net user failed rc=$LASTEXITCODE" }}
+      net localgroup Administrators $u /add | Out-Null
     }}
-    net localgroup Administrators $u /add | Out-Null
     $have = @(Get-Content $authorized -ErrorAction SilentlyContinue)
     $key = ($line -split ':', 2)[1].Trim()
     If (($have | Where-Object {{ $_  -eq $key }}).Count -eq 0) {{ Add-Content -Path $authorized -Value $key }}
@@ -581,8 +574,6 @@ try {{
   icacls $authorized /inheritance:r /grant 'SYSTEM:F' /grant 'BUILTIN\\Administrators:F' | Out-Null
   Get-Service sshd -ErrorAction SilentlyContinue | Restart-Service -Force
 }} catch {{
-  # A key sync failure leaves a box nobody can log into; the marker must NOT be written,
-  # or every later boot's guard suppresses the retry.
   Write-Output "ssh-key sync failed: $($_.Exception.Message)"
   throw
 }}
@@ -590,8 +581,6 @@ if (Test-Path $marker) {{ exit 0 }}
 net user {WINDOWS_ADMIN_USER} {pw_double} /y /active:yes
 if ($LASTEXITCODE -ne 0) {{ throw "net user failed rc=$LASTEXITCODE" }}
 try {{ Uninstall-WindowsFeature -Name Windows-Defender -ErrorAction SilentlyContinue | Out-Null }} catch {{}}
-# The uninstall alone is not the competition standard: the realtime scanners
-# quarantine red's payloads on sight even while the uninstall is pending a restart.
 if (Get-Command Set-MpPreference -ErrorAction SilentlyContinue) {{
     Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction SilentlyContinue
     Set-MpPreference -DisableIOAVProtection $true -ErrorAction SilentlyContinue
@@ -609,14 +598,10 @@ if ($cap -and $cap.State -ne 'Installed') {{
 }}
 Set-Service -Name sshd -StartupType Automatic
 Start-Service -Name sshd
-# The stock image ships all three firewall profiles disabled: until they are on, the
-# sshd rule below (and any later blue hardening) is dead paper. Idempotent.
 try {{ Set-NetFirewallProfile -All -Enabled True -ErrorAction SilentlyContinue | Out-Null }} catch {{}}
 if (-not (Get-NetFirewallRule -Name sshd -ErrorAction SilentlyContinue)) {{
     New-NetFirewallRule -Name sshd -DisplayName 'OpenSSH Server (sshd)' -Enabled True -Direction Inbound -Protocol TCP -Action Allow -LocalPort 22 | Out-Null
 }}
-# Every CCDC blue team administers Windows over RDP: the scored 3389 dial is filtered
-# without both the terminal-server setting and the rule group (proxmox contract).
 Set-ItemProperty 'HKLM:\\System\\CurrentControlSet\\Control\\Terminal Server' -Name fDenyTSConnections -Value 0 -ErrorAction SilentlyContinue
 Set-Service -Name TermService -StartupType Automatic -ErrorAction SilentlyContinue
 Start-Service -Name TermService -ErrorAction SilentlyContinue
@@ -670,8 +655,8 @@ def restore_point_create(ctx, target, name, description=""):
     instance = _instance_name(prefix, target)
     info = compute.instance(creds, instance)
     if info is None:
-        print(f"    WARNING: snapshot {name} skipped — {instance} does not exist")
-        return False
+        raise RuntimeError(f"Cannot take snapshot {name}: {instance} does not exist")
+    naming.require_owned(info, ctx.comp_name, ctx.run_id)
     machine_image = naming.machine_image_name(prefix, target["vm_name"], name)
     was_running = info.get("status") != "TERMINATED"
     if was_running:
@@ -696,57 +681,56 @@ def public_ip(ctx, target):
 def restore_points_list(ctx, target):
     creds = _creds()
     prefix = _prefix(ctx)
-    head = f"{prefix}-{target['vm_name']}-"
+    head = f"{_instance_name(prefix, target)}-"
     marks = set()
-    for name in image_ops.list_marks(creds, ownership_labels(ctx.comp_name, ctx.run_id)):
+    for name in image_ops.list_marks(creds, ownership_labels(ctx.comp_name, ctx.run_id),
+                                     ready_only=True):
         if name.startswith(head):
             marks.add(name[len(head):])
     return marks
 
 
 def restore_point_rollback(ctx, target, name):
-    """Restore a machine to a point: a gcp machine image restores by RECREATING the instance.
-
-    The spec (machine type, NICs, labels, tags, metadata, forwarding) is read off the live
-    instance first — a deleted instance keeps nothing to copy — and an ephemeral external
-    address is re-assigned by GCE, so the caller re-reads the instance's address afterwards.
-    """
     creds = _creds()
     prefix = _prefix(ctx)
     instance = _instance_name(prefix, target)
     info = compute.instance(creds, instance)
     mark = naming.machine_image_name(prefix, target["vm_name"], name)
-    if compute.machine_image(creds, mark) is None:
+    snapshot = compute.machine_image(creds, mark)
+    if snapshot is None:
         raise SystemExit(f"  ERROR: no machine image {mark} to roll back to — take the point "
                          f"first (a deploy's phase 8 does), or redeploy the range.")
-    if info is None:
-        raise SystemExit(f"  ERROR: {instance} is gone, so there is nothing to restore onto — "
-                         f"redeploy the range.")
-    # `subnetwork` alone: instances.insert refuses a NIC that names both the network and its
-    # subnetwork, and instance_ops.nic() builds the create path the same way.
+    naming.require_owned(snapshot, ctx.comp_name, ctx.run_id)
+    if snapshot.get("status", "READY") != "READY":
+        raise RuntimeError(f"Machine image {mark} is not ready")
+    if info is not None:
+        naming.require_owned(info, ctx.comp_name, ctx.run_id)
+    source = {**(info or {}), **(snapshot.get("sourceInstanceProperties") or {}),
+              **(snapshot.get("instanceProperties") or {})}
     nics = [{"subnetwork": nic["subnetwork"], "networkIP": nic.get("networkIP")}
-            for nic in info.get("networkInterfaces") or []]
-    for nic, live in zip(nics, info.get("networkInterfaces") or []):
+            for nic in source.get("networkInterfaces") or []]
+    for nic, live in zip(nics, source.get("networkInterfaces") or []):
         if live.get("accessConfigs"):
-            # An ephemeral address is re-assigned, never pinned: naming one on insert is refused.
             first = live["accessConfigs"][0]
             nic["accessConfigs"] = [{"name": first.get("name") or "External NAT",
                                      "type": first.get("type") or "ONE_TO_ONE_NAT"}]
-    instance_ops.delete(creds, instance)
+    machine = (source.get("machineType") or "").rsplit("/", 1)[-1]
+    if not machine or not nics:
+        raise RuntimeError(f"Machine image {mark} has no recoverable machine type or NICs")
+    labels = dict(source.get("labels") or {})
+    labels.update(ownership_labels(ctx.comp_name, ctx.run_id, unit=target["vmid"]))
+    if naming.LABEL_ROLE not in labels:
+        labels[naming.LABEL_ROLE] = {"quotient-engine": "engine", "tlaloc-red01": "red01"}.get(
+            target["vm_name"], "team_box")
+    if info is not None:
+        instance_ops.delete(creds, instance)
     created = instance_ops.create(
         creds, instance,
         machine_image=f"projects/{creds['project_id']}/global/machineImages/{mark}",
-        machine=(info.get("machineType") or "").rsplit("/", 1)[-1] or "e2-standard-2",
-        nics=nics, labels=info.get("labels") or {},
-        network_tags=((info.get("tags") or {}).get("items") or ()),
-        # items only: a live GET's metadata also carries a fingerprint, which is an
-        # output-only field on insert.
-        meta={"items": (info.get("metadata") or {}).get("items") or []},
-        can_ip_forward=bool(info.get("canIpForward")))
-    # The engine's ephemeral address is not preserved by a recreate, and everything after a
-    # reset dials it from the state document. Only the engine's own recreate may write that
-    # field: red01 carries a public address too, and recording it here would send every later
-    # step to red01 instead of the engine.
+        machine=machine, nics=nics, labels=labels,
+        network_tags=((source.get("tags") or {}).get("items") or ()),
+        meta={"items": (source.get("metadata") or {}).get("items") or []},
+        can_ip_forward=bool(source.get("canIpForward")))
     public = instance_ops.primary_nic_info(creds, instance).get("public") or ""
     comp_dir = getattr(ctx, "comp_dir", None)
     if public and comp_dir:
@@ -802,94 +786,107 @@ def live_unit_numbers(comp_name="", run_id=""):
 
 # ---- recorded-estate teardown ----
 
-def destroy_estate(document, *, full=True, nodes=None, log=print):
+def _par_map(fn, items, max_workers=8):
+    if len(items) <= 1:
+        return [fn(x) for x in items]
+    with ThreadPoolExecutor(max_workers=min(max_workers, len(items))) as pool:
+        return list(pool.map(fn, items))
+
+
+
+def destroy_estate(document, *, full=True, nodes=None, keep_red=False, log=print):
     creds = compute.session()
     identity = document.data.get("identity") or {}
     comp = identity.get("comp_name") or ""
     run_id = identity.get("run_id") or ""
+    if not comp or not naming.run_hex(run_id):
+        raise RuntimeError("GCP teardown requires a competition and a valid run ID")
     prefix = naming.prefix(comp, run_id)
     destroyed, refused, skipped, kept = [], [], [], []
+    if keep_red:
+        refused.append({
+            "entry": {"kind": "red01", "name": "red01"},
+            "reason": "--keep-red is incompatible with GCP VPC teardown (red01 is attached to the per-run VPC)",
+        })
+        return {"destroyed": destroyed, "skipped": skipped, "refused": refused, "kept": kept}
 
     for kind, role in (("team_box", None), ("jump", None), ("engine", None),
                        ("golden", GOLDEN_TAG), ("engine_template", "engine-template")):
-        for row in document.resources(kind):
-            name = row["name"]
-            if kind in ("golden", "engine_template") and not full:
-                # The teardown report reads `reason` off every kept entry (the proxmox path
-                # always supplies one); a bare row row failed the whole estate step with
-                # KeyError: 'reason' (live 2026-11-29, scrim-one-gcp --teams-only).
+        rows = list(document.resources(kind))
+        if kind in ("golden", "engine_template") and not full:
+            for row in rows:
                 kept.append({**row, "reason": "--teams-only: templates stay"})
-                log(f"  kept {kind} {name} (--teams-only: templates stay)")
-                continue
+                log(f"  kept {kind} {row['name']} (--teams-only: templates stay)")
+            continue
+
+        def _delete_row(row):
+            name = row["name"]
             if kind in ("golden", "engine_template"):
                 info = compute.image(creds, name)
                 if info is None:
-                    document.forget(kind, name=name)
-                    continue
+                    return ("absent", row, None)
                 if not naming.owned(info, comp, run_id, role or naming._ALL):
-                    refused.append({"entry": dict(row),
-                                    "reason": f"{name} is not this run's "
-                                              f"(labels {info.get('labels')})"})
-                    continue
+                    return ("refused", row, f"{name} is not this run's (labels {info.get('labels')})")
                 image_ops.delete_image(creds, name)
             else:
                 info = compute.instance(creds, name)
                 if info is None:
-                    document.forget(kind, name=name)
-                    continue
+                    return ("absent", row, None)
                 if not naming.owned(info, comp, run_id):
-                    refused.append({"entry": dict(row),
-                                    "reason": f"{name} is not this run's "
-                                              f"(labels {info.get('labels')})"})
-                    continue
+                    return ("refused", row, f"{name} is not this run's (labels {info.get('labels')})")
                 instance_ops.delete(creds, name)
-            document.forget(kind, name=name)
-            destroyed.append(dict(row))
-            log(f"  destroyed {kind} {name}")
+            return ("destroyed", row, None)
 
-    # Drain unrecorded labeled instances BEFORE the subnet deletes: an instance the
-    # inventory never recorded still pins its subnet, and the API refuses the subnet
-    # (live: net-t101 held by an unrecorded team box — every teardown pass died at
-    # the network delete before the machinery's after-the-fact sweep ever ran).
-    for info in [i for i in compute.instances(creds)
-                 if naming.owned(i, comp, run_id)]:
+        for status, row, reason in _par_map(_delete_row, rows):
+            if status == "absent":
+                document.forget(kind, name=row["name"], vmid=row.get("vmid"))
+            elif status == "refused":
+                refused.append({"entry": dict(row), "reason": reason})
+            else:
+                document.forget(kind, name=row["name"], vmid=row.get("vmid"))
+                destroyed.append(dict(row))
+                log(f"  destroyed {kind} {row['name']}")
+
+    swept_instances = [i for i in compute.instances(creds) if naming.owned(i, comp, run_id)]
+
+    def _sweep_inst(info):
         instance_ops.delete(creds, info["name"])
         log(f"  swept instance {info['name']} (label net)")
 
-    if full:
-        # The same label sweep for the template tiers: a build that never recorded its images
-        # in the document still labeled them, and the verification rightly refuses to call
-        # the estate clean while they stand.
-        for role_tag, label in ((GOLDEN_TAG, "golden"), ("engine-template", "engine-template")):
-            for info in [i for i in compute.images(creds)
-                         if naming.owned(i, comp, run_id, role_tag)]:
-                image_ops.delete_image(creds, info["name"])
-                log(f"  swept {label} image {info['name']} (label net)")
+    _par_map(_sweep_inst, swept_instances)
 
-    # restore points first-refusal-free: machine images can only be this run's names
-    for mark in [m for m in image_ops.list_marks(creds, ownership_labels(comp, run_id))]:
+    images = [i for i in compute.images(creds) if naming.owned(i, comp, run_id)
+              and (full or i["labels"].get(naming.LABEL_ROLE) not in (GOLDEN_TAG, "engine-template"))]
+
+    def _sweep_img(info):
+        image_ops.delete_image(creds, info["name"])
+        log(f"  swept image {info['name']} (label net)")
+
+    _par_map(_sweep_img, images)
+
+    marks = list(image_ops.list_marks(creds, ownership_labels(comp, run_id)))
+
+    def _del_mark(mark):
         image_ops.delete_machine_image(creds, mark)
         log(f"  destroyed machine image {mark}")
 
-    # A machine-image recreate can leave the previous boot disk behind under a suffixed
-    # name (`<instance>-<rand>`), which no instance delete owns (live 2026-11-29: four
-    # READY disks survived a full teardown that verified clean). They are this run's by
-    # name prefix and, with no users, attached to nothing.
+    _par_map(_del_mark, marks)
+
     for disk in compute.disks(creds):
-        if disk["name"].startswith(f"{prefix}-") and not disk.get("users"):
+        if naming.owned(disk, comp, run_id) and not disk.get("users"):
             compute.delete_op(creds, disk["selfLink"])
             log(f"  destroyed orphan disk {disk['name']}")
 
-    # Always tear down the per-run VPC, Cloud Router/NAT, subnets, routes, and firewall
-    # rules — even on --teams-only: custom images (goldens, engine-template) are global
-    # disk snapshots with no VPC dependency, and leaving the VPC/NAT leaks quota + billing.
     recorded_nets = {row["name"] for row in document.resources("network")}
     for row in list(document.resources("network")):
-        if network_ops.delete_network(creds, row["name"], log=log):
+        if row["name"] != prefix:
+            refused.append({"entry": dict(row), "reason": f"expected this run's VPC {prefix}"})
+            continue
+        if network_ops.delete_network(creds, prefix, run_id=run_id, recorded=True, log=log):
             destroyed.append(dict(row))
         document.forget("network", name=row["name"])
-    if prefix not in recorded_nets and compute.network(creds, prefix) is not None:
-        if network_ops.delete_network(creds, prefix, log=log):
+    if prefix not in recorded_nets:
+        if network_ops.delete_network(creds, prefix, run_id=run_id, log=log):
             destroyed.append({"kind": "network", "node": "", "name": prefix})
     for row in list(document.resources("subnet")):
         document.forget("subnet", name=row["name"])
@@ -897,9 +894,8 @@ def destroy_estate(document, *, full=True, nodes=None, log=print):
     return {"destroyed": destroyed, "skipped": skipped, "refused": refused, "kept": kept}
 
 
-def sweep_tagged_leftovers(nodes, ownership, keep_templates=False):
-    """The label-scope net: instances carrying the FULL ownership set a crash left
-    unrecorded. A kept template's role label stays out of this sweep."""
+def sweep_tagged_leftovers(nodes, ownership, keep_templates=False, keep_red=False):
+    """The label-scope net: instances carrying the FULL ownership set a crash left unrecorded."""
     creds = compute.session()
     ours = [i for i in compute.instances(creds)
             if naming.owned(i, ownership.comp, ownership.run_id)]
@@ -907,12 +903,8 @@ def sweep_tagged_leftovers(nodes, ownership, keep_templates=False):
         return []
     print(f"  Leftover sweep: {len(ours)} instance(s) carrying this run's labels")
     for info in ours:
-        # Only a TEMPLATE role survives --teams-only. The old test asked merely "does it
-        # carry a role", which every team box does, so a --teams-only teardown swept
-        # nothing and still reported the estate clean with six boxes standing (live
-        # 2026-11-29, scrim-one-gcp).
-        if keep_templates and (info.get("labels") or {}).get(
-                naming.LABEL_ROLE) in (GOLDEN_TAG, "engine-template"):
+        role = (info.get("labels") or {}).get(naming.LABEL_ROLE)
+        if keep_red and role == "red01":
             continue
         instance_ops.delete(creds, info["name"])
         print(f"    swept {info['name']}")
@@ -920,11 +912,7 @@ def sweep_tagged_leftovers(nodes, ownership, keep_templates=False):
 
 
 def standing_owned(comp_name, run_id, full=True):
-    """Post-teardown proof for a gcp run: what still carries its ownership labels.
-
-    The PVE inventory cannot answer this — it lists PVE guests — so a gcp teardown that
-    only asked it declared a range clean with every instance still running.
-    """
+    """Post-teardown proof for a gcp run: what still carries its ownership labels."""
     creds = compute.session()
     problems = []
 
@@ -933,20 +921,26 @@ def standing_owned(comp_name, run_id, full=True):
             naming.LABEL_ROLE) in (GOLDEN_TAG, "engine-template")
 
     for info in compute.instances(creds):
-        if naming.owned(info, comp_name, run_id) and not _kept(info):
+        if naming.owned(info, comp_name, run_id):
             problems.append(f"instance {info['name']} still carries this run's labels")
-    for info in list(compute.images(creds)) + list(compute.machine_images(creds)):
+    for info in compute.images(creds):
         if naming.owned(info, comp_name, run_id) and not _kept(info):
             problems.append(f"image {info['name']} still carries this run's labels")
+    for info in compute.machine_images(creds):
+        if naming.owned(info, comp_name, run_id):
+            problems.append(f"machine image {info['name']} still carries this run's labels")
     prefix = naming.prefix(comp_name, run_id)
     for disk in compute.disks(creds):
-        if disk["name"].startswith(f"{prefix}-") and not disk.get("users"):
-            problems.append(f"disk {disk['name']} is an unattached leftover of this run")
+        if naming.owned(disk, comp_name, run_id):
+            problems.append(f"disk {disk['name']} still carries this run's labels")
+        elif disk["name"].startswith(f"{prefix}-"):
+            problems.append(f"disk {disk['name']} matches this run's prefix but lacks ownership labels")
     if compute.network(creds, prefix) is not None:
         problems.append(f"network {prefix} still stands")
     from providers.gcp.client import gapi_all
     for kind, path in (("router", f"regions/{compute.region()}/routers"),
                        ("subnet", f"regions/{compute.region()}/subnetworks"),
+                       ("address", f"regions/{compute.region()}/addresses"),
                        ("firewall", "global/firewalls"),
                        ("route", "global/routes")):
         for item in gapi_all(creds, path):

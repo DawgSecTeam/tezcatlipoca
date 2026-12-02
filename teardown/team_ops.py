@@ -46,13 +46,13 @@ def _destroy_gcp_team(document, ownership, team_key, team, log):
             continue
         info = compute.instance(creds, name)
         if info is None:
-            document.forget("team_box", name=name)
+            document.forget("team_box", name=name, vmid=row.get("vmid"))
             continue
         if not naming.owned(info, ownership.comp, ownership.run_id):
             problems.append(f"{name}: not owned by this run (labels {info.get('labels')})")
             continue
         instance_ops.delete(creds, name)
-        document.forget("team_box", name=name)
+        document.forget("team_box", name=name, vmid=row.get("vmid"))
         log(f"  destroyed team_box {name}")
     for info in compute.instances(creds):
         if (info.get("name") or "").startswith(team_head) and naming.owned(
@@ -60,7 +60,9 @@ def _destroy_gcp_team(document, ownership, team_key, team, log):
             instance_ops.delete(creds, info["name"])
             log(f"  swept team_box {info['name']}")
     for disk in compute.disks(creds):
-        if (disk.get("name") or "").startswith(team_head) and not disk.get("users"):
+        if ((disk.get("name") or "").startswith(team_head)
+                and naming.owned(disk, ownership.comp, ownership.run_id)
+                and not disk.get("users")):
             compute.delete_op(creds, disk["selfLink"])
             log(f"  destroyed orphan disk {disk['name']}")
     document.save()
@@ -69,6 +71,9 @@ def _destroy_gcp_team(document, ownership, team_key, team, log):
              and naming.owned(i, ownership.comp, ownership.run_id)]
     if alive:
         problems.append(f"still in GCE: {', '.join(alive)}")
+    for disk in compute.disks(creds):
+        if disk["name"].startswith(team_head):
+            problems.append(f"disk {disk['name']} still stands")
     return problems
 def team_resources(document, team_key, team):
     prefix = _team_prefix(team_key, team) + "-"

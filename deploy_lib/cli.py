@@ -9,7 +9,6 @@ from config.config_prompts import _prompt_difficulty, collect_boxes, collect_use
 from config.config_ops import load_previous_competitions
 from common.comp_paths import resolve_comp_dir
 from common.utils import valid_comp_name
-from estate import config
 from estate import state as estate_state
 
 from deploy_lib.runner import deploy
@@ -204,15 +203,13 @@ def select_interactive_competition():
 
 def main():
     args = build_parser().parse_args()
+    import providers
 
-    # every lifecycle path (teardown's verify_clean) reads the ambient estate identity a nodes.json-only deploy lacks; --plan-only runs none, so it is exempt
-    if not args.plan_only:
-        import providers
-        platform = providers.platform_from_env(args.platform)
-        if platform == providers.GCP:
-            config.require_gcp_identity()
-        else:
-            config.require_proxmox_identity()
+    named = args.competition or args.comp_dir
+    if named and not args.plan_only:
+        name = _checked_comp_name(args.competition or Path(args.comp_dir).name)
+        prior = estate_state.load_flat(resolve_comp_dir(name, args.comp_dir))
+        providers.require_identity(providers.platform_from_env(args.platform, prior))
 
     print("Tezcatlipoca - CTF Range Deployment")
     print("=" * 40)
@@ -225,6 +222,10 @@ def main():
     if args.plan_only:
         print_plan(comp_name, comp_dir)
         return
+
+    if not named:
+        providers.require_identity(providers.platform_from_env(
+            args.platform, estate_state.load_flat(comp_dir)))
 
     deploy(comp_dir, num_teams=args.teams, assume_yes=args.yes, from_phase=args.from_phase,
            scoring_vmid=args.scoring_vmid, team_node=args.team_node, engine_node=args.engine_node,

@@ -78,13 +78,15 @@ with the default block (start value in `collect_teams()`, `config/config_ops.py`
 [environment-facts.md § vmid occupancy](environment-facts.md#vmid-occupancy).
 
 The Google Cloud platform adds a `[gcp]` section (same precedence rules; env names
-`TEZ_GCP_ZONE`, `TEZ_GCP_CREDENTIALS_PATH`, `TEZ_GCP_INGRESS_SOURCES`, `TEZ_GCP_MAX_ENGINE_NICS`):
+`TEZ_GCP_ZONE`, `TEZ_GCP_CREDENTIALS_PATH`, `TEZ_GCP_INGRESS_SOURCES`, `TEZ_GCP_MAX_ENGINE_NICS`,
+`TEZ_GCP_WINDOWS_SERVICE_ACCOUNT`):
 `zone` (one zone per range — everything the run creates lives inside it), `credentials_path`
 (the service-account key, relative paths against the checkout root; the run queue materializes
 its per-run copy and points this at it), `ingress_sources` (the operator egress CIDRs allowed
 onto the engine's SSH + scoreboard — the engine's public IP is the run's management address, so
-the preflight refuses without it), `max_engine_nics` (the configured NIC ceiling, since the
-machineTypes API does not expose per-family limits — the create call asserts the real one), and
+the preflight refuses without it), `max_engine_nics` (an optional lower ceiling for the four-vNIC
+engine), `windows_service_account` (optional dedicated guest identity for Windows images that
+require one, with only the IAM permissions the guest needs), and
 `[gcp.image_map]`: every `boxes.json` template name plus the engine and red01 bases →
 `{ project, image }`, where a family resolves to its newest non-deprecated build. GCP stock
 image families (which exist today): `ubuntu-2404-lts-amd64`, `debian-13`, `windows-2025`,
