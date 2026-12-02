@@ -36,8 +36,16 @@ INTERNAL_ENV = {
     # Overrides where infra/reservations.py keeps the cross-process slot ledger (tests point it
     # at tmp_path; an operator may want it on shared storage).
     "TEZ_SLOT_LEDGER": "infra/reservations.py ledger location override",
+    # Scrim-side operational switches, not deploy config: the dashboard copies the engine
+    # env (TEZ_ENGINE_ENV_FILE) into every run worktree, so these travel with the run.
+    "TEZ_BLUE_CONCURRENCY": "scrim/cli.py default for --blue-concurrency (worktree .env)",
+    "TEZ_BLUE_SANDBOX": "scrim/blue_agent.py opt-out: '0' runs a cycle unsandboxed",
+    "TEZ_ALLOW_COTENANT": "scrim/staging.py deliberate shared-node override for an event",
     # Standard XDG variable, read for the same default.
     "XDG_STATE_HOME": "infra/reservations.py ledger location default",
+    # A scratch bench harness kept with its findings, not a config surface: nobody deploys
+    # from it, and its cap is the run's own argument, not a range setting.
+    "BENCH_CAP": ".night4/cycle_bench.py cycle timeout",
     # tests/conftest.py sets it before any test import; drivers skip .env when it is set
     # so the offline suite cannot inherit the developer's live estate identity.
     "TEZ_TEST_OFFLINE": "tests/conftest.py -> driver .env guard",

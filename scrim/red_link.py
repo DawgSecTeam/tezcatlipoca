@@ -13,8 +13,9 @@ from scrim.core import log
 # A canonical document smaller than this is a stub (the collector writes one when it finds
 # nothing), never a narrative.
 STUB_MAX_BYTES = 1024
-# Red writes its report seconds after the harness stops its clock; pulling without
-# this grace races that gap and records a present red as "unreachable".
+# Red writes its report when ITS clock ends, at the next cycle boundary — so the wait
+# must outlast one cycle, not a fixed 90 s: with a 600 s cap the report landed after
+# collection had given up and RED-TEAM.md was recorded absent (live: run-166a1729).
 RED_REPORT_GRACE_SEC = 90
 RED_REPORT_POLL_SEC = 10
 
@@ -123,7 +124,15 @@ def pull_red_snapshot(args, tag=None):
     return bool(got)
 
 
-def await_red_report(args, grace=RED_REPORT_GRACE_SEC, interval=RED_REPORT_POLL_SEC):
+def report_grace(args, cap=None):
+    """How long to wait for the report: one cycle past the window, never under 90 s."""
+    cap = cap or getattr(args, "cycle_timeout", None) or core.CYCLE_TIMEOUT
+    return max(RED_REPORT_GRACE_SEC, int(cap) + 120)
+
+
+def await_red_report(args, grace=None, interval=RED_REPORT_POLL_SEC):
+    if grace is None:
+        grace = report_grace(args)
     deadline = time.time() + max(0, grace)
     while True:
         if _red_report_names(args):

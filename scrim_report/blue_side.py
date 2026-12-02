@@ -37,6 +37,52 @@ def down_windows(snaps):
     return out
 
 
+def restores(down):
+    """Every scoreboard-confirmed restore instant (the end of a down window)."""
+    if not down:
+        return []
+    return sorted(up for d in down.values() for (_, up, _) in d.get("windows") or [])
+
+
+def reactions_after_restores(down, timeline, window_s=900):
+    """Takedowns within `window_s` of a restore, matched greedily (one take, one restore).
+
+    red_side only counts a re-kill of the same service, which tlaloc never does — the gate
+    read 0 where red plainly reacted (run-d9fcfb56: restore at 03:11:27, another service
+    taken 6 s later). No name join: event labels and pin names differ ("dc01 ADDS" vs
+    "dc01-ldap").
+    """
+    if not down or not timeline:
+        return 0
+    takes = sorted(tp for tp, *_ in timeline)
+    used = set()
+    matched = 0
+    for up in restores(down):
+        for i, tp in enumerate(takes):
+            if i in used or tp < up or tp > up + window_s:
+                continue
+            used.add(i)
+            matched += 1
+            break
+    return matched
+
+
+def pins_down_without_a_takedown(down, timeline, slack_s=300):
+    """Scored pins down with no booked takedown near it — reported, not yet gated."""
+    if not down:
+        return []
+    takes = [(tp, (svc or "").lower()) for tp, _host, svc, _mode in timeline]
+    out = []
+    for team, d in sorted(down.items()):
+        for down_at, up_at, svc in d.get("windows") or []:
+            key = svc.lower()
+            near = [tp for tp, name in takes
+                    if abs(tp - down_at) <= slack_s and (not name or name in key or key in name)]
+            if not near:
+                out.append((team, svc, down_at, up_at))
+    return out
+
+
 def blue_metrics(run_dir):
     m = {"cycles_rc0": 0, "cycles_total": 0, "manual_rc0": 0, "timeouts": 0,
          "window_cuts": 0, "injects": 0,

@@ -602,7 +602,12 @@ def test_auto_walks_the_order_and_a_forced_re_plant_adds_a_family(tmp_path):
                                 "force": "true"}, ctx)
     assert again.ok and again.data["family"] == "systemd_unit"
     assert again.data["names"]["unit"] != NAMES["unit"]
-    assert len(ctx.world.artifacts(IP)) == 3
+    # the dead instance it replaced is retired, not kept: a lingering dead key kept
+    # re-bidding a re-plant every cycle (live: eight in ten minutes)
+    kinds = [a["kind"] for a in ctx.world.artifacts(IP)]
+    assert kinds.count("persist-systemd_unit") == 1
+    assert "persist-profile" in kinds
+    assert not ctx.world.dead_artifacts()
 
 
 # --- restore-table completeness ----------------------------------------------

@@ -10,6 +10,11 @@ from scrim_report import red_side
 from scrim_report import timefmt
 
 
+# A snapshot series must see the event from its start; one that begins long after T0 cannot
+# judge restorations at all (run-14f621e3 started at T+139).
+SNAPSHOT_GRACE_S = 60
+
+
 def injects_due(final, t0, duration_min):
     opens = []
     for inj in (final or {}).get("injects") or []:
@@ -36,7 +41,19 @@ def build_report(run_dir):
     down = blue_side.down_windows(snaps)
     bm = blue_side.blue_metrics(run_dir)
 
+    # No T0 means no event: the harness's phase list has no `event` entry, so red and blue
+    # never shared a clock. The report still renders (a crash here would hide the stall and
+    # pressure numbers the gates doc asks for), but nothing is scored — see the verdict.
+    no_event = t0 is None
+    run_meta = loaders.load_run(run_dir)
+    duration_min = float(run_meta.get("duration_min") or 0)
+    cal = gate_table.calibrate(duration_min, None, teams=len(teams) or 1)
     no_scoreboard = not snaps
+    # A snapshot series that starts long after T0 cannot see the first kill or the first
+    # restore: run-14f621e3's began at T+139, hiding a T+0 kill and a T+113 restore, and the
+    # run was scored "parallel monologues" with interaction 0 while red logged one restore.
+    t0_plus_first = snaps[0][0] if snaps else None
+    coverage_bad = bool(snaps) and t0_plus_first is not None and t0_plus_first > SNAPSHOT_GRACE_S
     if down:
         restorations = sum(d["restorations"] for d in down.values())
         ttrs = [t for d in down.values() for t in d["ttrs_min"]]
@@ -50,8 +67,17 @@ def build_report(run_dir):
     empty_room = (bm["cycles_rc0"] == 0 and restorations == 0
                   and rm["blue_restore_events"] == 0)
     evictions = rm["evictions"]   # only red's own health checks count; blue prose is not evidence
-    score = (restorations + rm["restore_reactions"] + evictions
-             + bm["injects"] + bm["eradication"])
+    # A restore-reaction is any takedown inside the window after a restore (see
+    # blue_side.reactions_after_restores for why the same-service rule never fires).
+    answered = blue_side.reactions_after_restores(down, rm["timeline"])
+    reactions = max(rm["restore_reactions"], answered)
+    # Tactics that cannot change a scored service are attempts, not breadth: `escalate`
+    # self-documents as "changes no file", and rotate_credlist/lockout only count when they
+    # moved a pin (which the takedown timeline already books).
+    UNSCORED_TACTICS = {"escalate", "rotate_credlist", "lockout"}
+    scored_tactics = [t for t in rm["distinct_tactics"] if t not in UNSCORED_TACTICS]
+    unattributed = blue_side.pins_down_without_a_takedown(down, rm["timeline"])
+    score = (restorations + reactions + evictions + bm["injects"] + bm["eradication"])
     # Per-run gate calibration:
     # - max_simultaneous_down judges against red's own max_concurrent_down_end pacing
     #   cap (run.json pacing), further capped at the scored services the comp lets
@@ -63,6 +89,7 @@ def build_report(run_dir):
     pacing = loaders.load_pacing(run_dir)
     max_sim_threshold = int(pacing.get("max_concurrent_down_end") or 4)
     final = loaders.load_final_scoreboard(run_dir)
+    incomplete = sorted((final or {}).get("capture_incomplete") or [])
     downable = [sum(1 for r in rows if not red_side.is_access_service(r.get("service")))
                 for rows in ((final or {}).get("services") or {}).values() if rows]
     if downable:
@@ -83,21 +110,30 @@ def build_report(run_dir):
     # An inject cannot be answered before it opens, so a run that offered one and
     # demanded two failed blue for a structural impossibility (live run-0637d642:
     # 4 published, 1 opened inside the 20-minute window, gate asked for 2).
-    duration_min = float(loaders.load_run(run_dir).get("duration_min") or 0)
     if injects_threshold is not None and duration_min:
         due = injects_due(final, t0, duration_min)
         if due is not None:
             injects_threshold = min(injects_threshold, due) if due else None
     windows_boxes = bool(host_labels.windows_octets(run_dir))
+    cadence_gates = ("cycles_rc0", "restorations", "injects", "notebook_entries", "timeouts")
+    window_short = cal["affordable"] is False
+    drop = set()
+    if window_short:
+        # The window cannot afford two cycles, so a cadence gate is arithmetic, not coaching.
+        # It becomes n/a and one explicit `window_affordable` gate fails with the numbers.
+        drop.update(cadence_gates)
+    if coverage_bad:
+        drop.add("restorations")   # no T0 snapshot: the series cannot prove a restoration
     gate_rows = {"red": [k for k in gate_table.GATES["red"]
                          if k[0] != "windows_footholds" or windows_boxes],
                  "blue": [k for k in gate_table.GATES["blue"]
-                          if k[0] != "injects" or injects_threshold is not None]}
+                          if (k[0] != "injects" or injects_threshold is not None)
+                          and k[0] not in drop]}
     gates = gate_table.evaluate(
         {"takedowns": rm["takedowns"],
          "min_team_takedowns": rm["min_team_takedowns"],
-         "restore_reactions": rm["restore_reactions"],
-         "distinct_tactics": len(rm["distinct_tactics"]),
+         "restore_reactions": reactions,
+         "distinct_tactics": len(scored_tactics),
          "windows_footholds": rm["windows_footholds"], "max_simultaneous_down": max_sim,
          "stalls": len(rm["stalls"]), "evictions": evictions},
         {"cycles_rc0": bm["cycles_rc0"], "restorations": restorations,
@@ -112,6 +148,20 @@ def build_report(run_dir):
         gates.append(("blue", "injects", "n/a (comp ships none)", "-", "n/a", ">="))
     if not windows_boxes:
         gates.append(("red", "windows_footholds", "n/a (no Windows boxes)", "-", "n/a", ">="))
+    if window_short:
+        for key in cadence_gates:
+            if key in ("injects",) and injects_threshold is None:
+                continue
+            gates.append(("blue", key, f"n/a (window affords {cal['cycles']} cycle(s))",
+                          "-", "n/a", ">="))
+        gates.append(("blue", "window_affordable", cal["cycles"], 2, "FAIL", ">="))
+    if coverage_bad:
+        gates.append(("blue", "restorations", f"n/a (first snapshot T+{t0_plus_first:.0f}s)",
+                      "-", "n/a", ">="))
+        gates.append(("blue", "snapshot_coverage", f"T+{t0_plus_first:.0f}s",
+                      f"<= T+{SNAPSHOT_GRACE_S}s", "FAIL", "<="))
+    if no_event:
+        gates = [(sec, key, val, thr, "n/a", op) for sec, key, val, thr, _v, op in gates]
     gates_failed = [r for r in gates if r[4] == "FAIL"]
 
     L = []
@@ -121,7 +171,24 @@ def build_report(run_dir):
              f"{len(events)} red events"
              + (f", {len(snaps)} scoreboard snapshots" if snaps else "") + ".\n")
     L.append("## Verdict\n")
-    if empty_room:
+    if incomplete:
+        # The dump says the engine was unreachable at capture: a score computed from it
+        # would read as a bad game, not a bad measurement.
+        verdict = (f"**INCOMPLETE — engine unreachable at capture** ({', '.join(incomplete)}). "
+                   f"The event ran; the final scoreboard, injects and services could not be "
+                   f"read, so this file cannot judge it. Partial score would be {score}.")
+        L.append(f"{verdict}\n")
+        L.append(f"Captured before the failure: "
+                 f"{len(events)} red events, {len(snaps)} scoreboard snapshots.\n")
+        return ("\n".join(L) + "\n",
+                {"score": score, "gates_failed": 0, "incomplete": incomplete,
+                 "verdict": "INCOMPLETE", "no_event": False,
+                 "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S")})
+    if no_event:
+        verdict = ("**FAILED RUN — no event (no T0 recorded).** The harness never reached its "
+                   "event phase, so no window existed in which red and blue could interact. "
+                   "The numbers below are context, not a score.")
+    elif empty_room:
         verdict = ("**NO INTERACTION — blue never engaged** (0 successful cycles, no "
                    "restorations, no blue_restore events). Red ran against an empty room; "
                    "per the reporting rule this is not a red success, whatever the numbers say.")
@@ -129,6 +196,14 @@ def build_report(run_dir):
         verdict = ("**FAILED RUN — interaction score 0: parallel monologues.** "
                    "Red and blue never touched the same game. No matter how good "
                    "red's log looks, this run taught nobody anything.")
+    elif window_short:
+        verdict = (f"**NOT READY — window too short to grade blue** (interaction score "
+                   f"{score}). {cal['note']}: the cadence gates need two cycles and this "
+                   f"window affords {cal['cycles']}. Red's gates still applied.")
+    elif coverage_bad:
+        verdict = (f"**NOT READY — scoreboard coverage gap** (interaction score {score}). "
+                   f"The first snapshot is T+{t0_plus_first:.0f}s, so restorations from T0 "
+                   f"are invisible; the restoration gates are n/a rather than failed.")
     elif gates_failed:
         verdict = (f"**NOT READY — interaction score {score}, "
                    f"{len(gates_failed)} gate(s) failed** (see Gates below).")
@@ -137,8 +212,10 @@ def build_report(run_dir):
     L.append(f"{verdict}\n")
     L.append(f"Interaction score components: restorations {restorations}"
              + (" (inferred from re-kills; no scoreboard series)" if no_scoreboard else "")
-             + f", red restore-reactions {rm['restore_reactions']}, "
-             f"evictions {evictions}, "
+             + f", red restore-reactions {reactions}"
+             + (f" ({rm['restore_reactions']} re-kills + {answered} answered restores)"
+                if answered != rm["restore_reactions"] else "")
+             + f", evictions {evictions}, "
              f"injects {bm['injects']}, eradication {bm['eradication']}.\n")
 
     L.append("## Red\n")
@@ -161,15 +238,18 @@ def build_report(run_dir):
         L.append(f"- takedown spread: **{top_n / len(rm['timeline']) * 100:.0f}%** on one "
                  f"target ({top_host}, {top_n} of {len(rm['timeline'])}) — informational; "
                  f"rotation health")
-    L.append(f"- distinct tactics (excl. health_check): **{len(rm['distinct_tactics'])}** "
-             f"({', '.join(rm['distinct_tactics']) or 'none'})")
+    L.append(f"- distinct tactics (excl. health_check): **{len(scored_tactics)}** "
+             f"({', '.join(scored_tactics) or 'none'})"
+             + (f" — attempted but not scored: {', '.join(t for t in rm['distinct_tactics'] if t in UNSCORED_TACTICS)}"
+                if [t for t in rm['distinct_tactics'] if t in UNSCORED_TACTICS] else ""))
     L.append(f"- initial access: **{len(rm['initial_access'])}** technique(s) "
              f"({', '.join(rm['initial_access']) or 'none'})")
     L.append(f"- targets touched: {', '.join(rm['targets']) or 'none'}")
-    L.append(f"- restore-reactions (re-kill after a blue restore, or >=15 min after the "
-             f"prior kill): **{rm['restore_reactions']}**"
+    L.append(f"- restore-reactions (re-kill, or any takedown within 15 min of a restore): "
+             f"**{reactions}**"
              + (f"; explicit blue_restore events: {rm['blue_restore_events']}"
-                if rm["blue_restore_events"] else ""))
+                if rm["blue_restore_events"] else "")
+             + (f" ({answered} answered a scoreboard restore)" if answered else ""))
     L.append(f"- Windows footholds: **{rm['windows_footholds']}**")
     L.append(f"- stalls >=10 min without a successful new action: **{len(rm['stalls'])}**")
     for a, b, gap in rm["stalls"]:
@@ -231,6 +311,26 @@ def build_report(run_dir):
         L.append("## Run alerts\n")
         L.append("- none\n")
 
+    L.append("## Calibration\n")
+    L.append(f"- window: {cal['note'] or 'unknown'}"
+             + (f" — affords **{cal['cycles']}** cycle(s) per lane"
+                if cal["cycles"] is not None else ""))
+    if window_short:
+        L.append(f"- **window_affordable: FAIL** — the cadence gates need two cycles and "
+                 f"this window affords {cal['cycles']}; they are reported n/a, not failed.")
+    if coverage_bad:
+        L.append(f"- **snapshot_coverage: FAIL** — the first scoreboard snapshot is "
+                 f"T+{t0_plus_first:.0f}s (grace {SNAPSHOT_GRACE_S}s), so restorations from "
+                 f"T0 are invisible to this report.")
+    if unattributed:
+        L.append(f"- pins down with no booked takedown: **{len(unattributed)}** "
+                 f"(reported, not yet gated — the event's service label and the scoreboard "
+                 f"pin name do not share a vocabulary):")
+        for team, svc, down_at, up_at in unattributed[:12]:
+            L.append(f"  - {team} {svc} @ {timefmt.fmt_t(down_at)} (up {timefmt.fmt_t(up_at)})")
+    if not L[-1].startswith("-"):
+        L.append("- nothing to report")
+    L.append("")
     L.append("## Gates (docs/rehearsal-gates.md)\n")
     L.append("| side | gate | value | threshold | verdict |")
     L.append("|---|---|---|---|---|")
@@ -243,4 +343,23 @@ def build_report(run_dir):
                  "down-minutes, time-to-restore, max-simultaneous-down and true "
                  "restoration counts are unavailable; red-side numbers are the "
                  "reliable record.\n")
-    return "\n".join(L) + "\n", {"score": score, "gates_failed": len(gates_failed)}
+    status = ("FAILED RUN" if no_event else "GREEN" if verdict.startswith("**GREEN")
+              else "NO INTERACTION" if verdict.startswith("**NO INTERACTION")
+              else "FAILED RUN" if verdict.startswith("**FAILED RUN")
+              else "NOT READY")
+    return "\n".join(L) + "\n", {
+        # A set with no event is not scored: the number would describe a rehearsal that never
+        # happened (the render still prints context, the summary must not carry a score).
+        "score": None if no_event else score,
+        "gates_failed": len(gates_failed), "verdict": status,
+        "gates": {"pass": sum(1 for r in gates if r[4] == "PASS"),
+                  "fail": len(gates_failed),
+                  "na": sum(1 for r in gates if r[4] == "n/a")},
+        "calibration": cal,
+        "no_event": no_event,
+        "coverage": {"first_snapshot_t_plus": t0_plus_first,
+                     "grace_s": SNAPSHOT_GRACE_S, "gap": coverage_bad},
+        "unattributed_down": [{"team": t, "service": s_, "down_at": d, "up_at": u}
+                              for t, s_, d, u in unattributed],
+        "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+    }

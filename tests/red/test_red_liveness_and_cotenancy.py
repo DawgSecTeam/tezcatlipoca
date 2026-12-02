@@ -76,7 +76,7 @@ class CoTenancy(unittest.TestCase):
         estate_state.write_flat(comp, {"run_id": run_id})
         return comp
 
-    def test_another_range_on_the_same_node_is_reported(self):
+    def test_another_range_on_the_same_node_is_refused(self):
         vms = [
             {"node": "proxmox", "status": "running", "tags": "tezcatlipoca;comp-comp;run-ours"},
             {"node": "proxmox", "status": "running", "tags": "tezcatlipoca;comp-comp;run-other"},
@@ -85,17 +85,31 @@ class CoTenancy(unittest.TestCase):
             {"node": "elsewhere", "status": "running", "tags": "tezcatlipoca;comp-comp;run-fourth"},
         ]
         with tempfile.TemporaryDirectory() as tmp, \
-             mock.patch.dict(os.environ, {"TEZ_PROXMOX_NODE": "proxmox"}), \
+             mock.patch.dict(os.environ, {"TEZ_PROXMOX_NODE": "proxmox"},
+                             clear=False), \
              mock.patch("infra.client.proxmox_api", return_value={"data": vms}):
-            others = staging.warn_co_tenancy(SimpleNamespace(), self._comp(tmp))
-        self.assertEqual(others, {"run-other": 2})
+            os.environ.pop("TEZ_ALLOW_COTENANT", None)
+            with self.assertRaises(SystemExit) as raised:
+                staging.check_co_tenancy(SimpleNamespace(), self._comp(tmp))
+        self.assertIn("run-other", str(raised.exception))
+        self.assertIn("TEZ_ALLOW_COTENANT", str(raised.exception))
+
+    def test_the_override_proceeds_with_the_warning(self):
+        vms = [{"node": "proxmox", "status": "running",
+                "tags": "tezcatlipoca;comp-comp;run-other"}]
+        with tempfile.TemporaryDirectory() as tmp, \
+             mock.patch.dict(os.environ, {"TEZ_PROXMOX_NODE": "proxmox",
+                                          "TEZ_ALLOW_COTENANT": "1"}), \
+             mock.patch("infra.client.proxmox_api", return_value={"data": vms}):
+            others = staging.check_co_tenancy(SimpleNamespace(), self._comp(tmp))
+        self.assertEqual(others, {"run-other": 1})
 
 
     def test_an_unreadable_api_does_not_break_the_deploy(self):
         with tempfile.TemporaryDirectory() as tmp, \
              mock.patch.dict(os.environ, {"TEZ_PROXMOX_NODE": "proxmox"}), \
              mock.patch("infra.client.proxmox_api", side_effect=RuntimeError("nope")):
-            self.assertIsNone(staging.warn_co_tenancy(SimpleNamespace(), self._comp(tmp)))
+            self.assertIsNone(staging.check_co_tenancy(SimpleNamespace(), self._comp(tmp)))
 
 
 class VerifyLogIsCollected(unittest.TestCase):

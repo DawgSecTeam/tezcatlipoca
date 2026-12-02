@@ -1,8 +1,10 @@
 """Range-level flock: one scrim per resolved competition workspace."""
 
 import fcntl
+import json
 import os
 import re
+import time
 from pathlib import Path
 
 
@@ -13,6 +15,36 @@ def scrim_lock_path(comp):
     """The lock file for a resolved competition workspace."""
     slug = re.sub(r"[^A-Za-z0-9._-]", "_", str(Path(comp).resolve()))
     return Path.home() / ".tezcatlipoca" / "locks" / f"scrim-{slug}.lock"
+
+
+def lock_holder(comp):
+    """Who holds this workspace's scrim lock, or None when it is free.
+
+    The lock is the range's only in-flight marker that outlives a process table: a
+    manually-run scrim holds it, and the dashboard's run store does not know about that
+    one. Teardown tests it before touching anything (live: another session's destroy
+    erased a range whose scrim was 20 minutes into its event, run-f44496fd).
+    """
+    lock_path = scrim_lock_path(comp)
+    if not lock_path.exists():
+        return None
+    try:
+        fh = open(lock_path, "a+")
+    except OSError:
+        return None
+    try:
+        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        fh.seek(0)
+        text = (fh.read() or "").strip()
+        fh.close()
+        try:
+            return json.loads(text) if text else {"pid": "?"}
+        except ValueError:
+            return {"pid": text or "?"}
+    fcntl.flock(fh, fcntl.LOCK_UN)
+    fh.close()
+    return None
 
 
 def acquire_scrim_lock(comp):
@@ -38,15 +70,22 @@ def acquire_scrim_lock(comp):
         fh.seek(0)
         holder = (fh.read() or "").strip()
         fh.close()
+        try:
+            info = json.loads(holder) if holder else {}
+        except ValueError:
+            info = {"pid": holder}          # a pre-JSON lock file still names its holder
         raise SystemExit(
             f"  ERROR: another scrim of this range is already running — {lock_path.name}"
-            + (f" held by {holder}" if holder else "")
+            + (f" (pid {info.get('pid')}, since {info.get('started') or '?'})"
+               if info else "")
             + ". Two scrims of one range collide on the fire test, on red01, and on the "
               "Quotient team sessions. Wait for it (find it with "
               "pgrep -f run-agent-scrim.py), or scrim a different range."
         )
     fh.seek(0)
     fh.truncate()
-    fh.write(f"pid {os.getpid()} — {Path(comp).resolve()}")
+    # JSON so a refusal can name the holder precisely (teardown reads this to refuse).
+    fh.write(json.dumps({"pid": os.getpid(), "started": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                         "comp": str(Path(comp).resolve())}))
     fh.flush()
     _LOCKS[str(lock_path)] = fh

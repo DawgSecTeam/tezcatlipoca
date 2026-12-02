@@ -64,6 +64,10 @@ def main():
     p.add_argument("--duration-min", type=int, default=90)
     # A real incident cycle costs 20-30 min on the club's endpoint (docs/rehearsal-gates.md), so
     # the 600 s knob cuts every cycle before it can log, restore or submit. Per-run override.
+    p.add_argument("--blue-concurrency", dest="blue_concurrency", type=int, default=None,
+                   help="how many blue cycles may run at once against one endpoint+model "
+                        "(a backend serving N sessions concurrently wants N; default 1 "
+                        "serialises them, which is what a llama.cpp slot needs)")
     p.add_argument("--cycle-timeout", dest="cycle_timeout", type=int, default=None,
                    help="seconds per blue cycle (default: knobs.cycle_timeout, 600)")
     p.add_argument("--blue-model", default="k2", help="gateway model for blue agents")
@@ -117,6 +121,11 @@ def main():
                         "use for known-benign drift, never as a habit")
     args = p.parse_args()
     args.blue_base_url = args.blue_base_url or args.llm_base_url
+    # The standing value lives in the engine env the dashboard copies into every worktree
+    # (.env), so a backend's session count is config, not a flag on each submit — and it
+    # works without restarting the dashboard to forward the argument.
+    args.blue_concurrency = int(args.blue_concurrency
+                                or os.environ.get("TEZ_BLUE_CONCURRENCY") or 1)
 
     for nm in (args.competition, args.new):
         if nm and not valid_comp_name(nm):
@@ -191,7 +200,7 @@ def main():
         run_dir = Path(args.run_dir)
         test_dir = Path(args.test_dir or args.run_dir)
     creds = staging.creds_from_files(comp)
-    staging.warn_co_tenancy(args, comp)
+    staging.check_co_tenancy(args, comp)
     creds["RUN_DIR"] = args.run_dir
     log(f"engine {creds['ENGINE_IP']}, teams {[(k, v['identifier']) for k, v in json.loads((comp / 'teams.json').read_text()).items()]}")
 

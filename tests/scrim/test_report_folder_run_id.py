@@ -70,7 +70,7 @@ def test_the_cli_follows_the_folder_the_deploy_renamed(tmp_path, monkeypatch):
     monkeypatch.setattr(staging, "creds_from_files",
                         lambda c: {"ENGINE_IP": "x", "TEAM1_ID": "105", "KEY_PATH": "k",
                                    "VM_USER": "u"})
-    monkeypatch.setattr(staging, "warn_co_tenancy", lambda *a: None)
+    monkeypatch.setattr(staging, "check_co_tenancy", lambda *a: None)
     monkeypatch.setattr(fire_test, "stage_verify", lambda *a: None)
     monkeypatch.setattr(blue_agent, "preflight_blue_models", lambda *a: None)
     monkeypatch.setattr(blue_agent, "stage_blues", lambda *a: None)

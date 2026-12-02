@@ -9,6 +9,8 @@ from ..exec import winexec
 from .base import Result, can_root
 
 TIMEOUT = 90
+# Paths per timestomp round trip: keeps one PowerShell command well under the 8191-char cap.
+TIMESTOMP_CHUNK = 10
 
 SLEEP_CMD_BODY = "ping -n 600 127.0.0.1 >nul"
 SLEEP_CMDLINE = winexec.ps("Start-Sleep 600")
@@ -89,7 +91,12 @@ def _planted_paths(ctx, ip):
     for artifact in ctx.world.artifacts(ip):
         paths.update(artifact.get("paths") or [])
         paths.update(_WIN_PATH_RE.findall(artifact.get("detail") or ""))
-    return sorted(paths)
+    # The artifact path list also names non-file locations (registry:<key>, service:<name>,
+    # task:<name>, wmi:<consumer>). timestomp and hide stamp bytes on disk, and a chunk of
+    # pure pseudo-paths found nothing (live: run-466d351c's seed).
+    return sorted(p for p in paths
+                  if (len(p) > 2 and p[1] == ":" and p[2] == "\\")
+                  or p.startswith("\\\\"))
 
 
 def _array(paths):
@@ -328,24 +335,31 @@ def timestomp(ctx, ip, fh, names):
     paths = _planted_paths(ctx, ip)
     if not paths:
         return Result(False, f"timestomp on {ip}: nothing planted to stamp")
-    ps = ("$r = (Get-Item $env:SystemRoot).CreationTime; $n = 0; "
-          f"foreach ($p in @({_array(paths)})) {{ "
-          "$i = Get-Item -Force $p -ErrorAction SilentlyContinue; "
-          "if ($i) { Write-Output ('TS|' + $p + '|' + $i.CreationTime.Ticks "
-          "+ '|' + $i.LastWriteTime.Ticks + '|' + $i.LastAccessTime.Ticks); "
-          "$i.CreationTime = $r; $i.LastWriteTime = $r; $i.LastAccessTime = $r; "
-          "$n++ } }; "
-          "if ($n -gt 0) { exit 0 } else { exit 1 }")
-    rc, out, err = _send(ctx, ip, fh, ps)
     stamped = []
-    for line in (out or "").splitlines():
-        if not line.startswith("TS|"):
+    failure = None
+    # A full plant is 40+ paths, and one script carrying all of them crossed Windows'
+    # 8191-char command line (live twice: "The command line is too long"). Chunk it.
+    for start in range(0, len(paths), TIMESTOMP_CHUNK):
+        chunk = paths[start:start + TIMESTOMP_CHUNK]
+        ps = ("$r = (Get-Item $env:SystemRoot).CreationTime; $n = 0; "
+              f"foreach ($p in @({_array(chunk)})) {{ "
+              "$i = Get-Item -Force $p -ErrorAction SilentlyContinue; "
+              "if ($i) { Write-Output ('TS|' + $p + '|' + $i.CreationTime.Ticks "
+              "+ '|' + $i.LastWriteTime.Ticks + '|' + $i.LastAccessTime.Ticks); "
+              "$i.CreationTime = $r; $i.LastWriteTime = $r; $i.LastAccessTime = $r; "
+              "$n++ } }; "
+              "if ($n -gt 0) { exit 0 } else { exit 1 }")
+        rc, out, err = _send(ctx, ip, fh, ps)
+        got = [line.split("|")[1:] for line in (out or "").splitlines()
+               if line.startswith("TS|") and len(line.split("|")) == 5]
+        if rc != 0 and not got:
+            # Blue deleting a planted file is not a broken family: only a run that
+            # stamped nothing at all is a failure.
+            failure = failure or f"timestomp on {ip}: {_why(rc, out, err)}"
             continue
-        parts = line.split("|")
-        if len(parts) == 5:
-            stamped.append(parts[1:])
-    if rc != 0 or not stamped:
-        return Result(False, f"timestomp on {ip}: {_why(rc, out, err)}")
+        stamped.extend(got)
+    if not stamped:
+        return Result(False, failure or f"timestomp on {ip}: nothing stamped")
     recipe = []
     for path, created, written, accessed in stamped:
         recipe.append(f"(Get-Item '{path}').CreationTime = [datetime]::new({created})")

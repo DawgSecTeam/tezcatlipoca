@@ -15,6 +15,11 @@ _UNIT_RE = re.compile(r"\(([\w.@-]+\.(?:service|timer|task))\)")
 _ID_RE = re.compile(r"id=(\S+)")
 
 
+def _artifact_family(artifact):
+    """The persist family of an artifact, matching policy._family_of."""
+    return artifact.get("family") or (artifact.get("kind") or "").removeprefix("persist-")
+
+
 def artifact_key(artifact):
     detail = artifact.get("detail") or ""
     m = _UNIT_RE.search(detail) or _ID_RE.search(detail)
@@ -242,9 +247,30 @@ class World:
                "paths": list(paths or []), "planted_at": now_iso(),
                "last_ok": now_iso()}
         rec.update(tags)
+        if (kind or "").startswith("persist-"):
+            self._retire_family(ip, _artifact_family(rec))
         self._d["artifacts"].append(rec)
         self.save()
         return len(self._d["artifacts"]) - 1
+
+    def _retire_family(self, ip, family):
+        """A re-plant REPLACES the dead same-family instance it re-planted, so that key
+        stops bidding a re-plant forever (live: persist:192.168.152.3 re-bid eight times
+        in ten minutes while every attempt succeeded). Live instances are left alone —
+        a family may legitimately stand more than once on a box."""
+        dead = self.dead_artifacts()
+        keep, retired = [], set()
+        for art in self._d["artifacts"]:
+            key = artifact_key(art)
+            if (art.get("ip") == ip and _artifact_family(art) == family
+                    and key in dead):
+                retired.add(key)
+            else:
+                keep.append(art)
+        if not retired:
+            return
+        self._d["artifacts"] = keep
+        self.meta["dead_artifacts"] = sorted(dead - retired)
 
     def artifacts(self, ip=None):
         if ip:
@@ -416,6 +442,16 @@ class World:
 
     def reject_memory(self):
         return dict(self.meta.get("reject_memory") or {})
+
+    def mark_effect_unavailable(self, ip, effect, reason):
+        """A structural dead end (no such account exists, nothing to lock): stop offering
+        it. A plain failure is retried and decays; this is the box saying "never"."""
+        rec = self._d["targets"].setdefault(ip, {})
+        rec.setdefault("unavailable", {})[effect] = reason
+        self.save()
+
+    def effect_unavailable(self, ip, effect):
+        return effect in (((self._d["targets"].get(ip) or {}).get("unavailable")) or {})
 
     def seed_record(self, ip):
         return (self.meta.get("seed") or {}).get(ip)

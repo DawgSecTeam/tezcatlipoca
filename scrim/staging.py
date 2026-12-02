@@ -20,11 +20,14 @@ RUNTIME_FILES = {
 }
 
 
-def warn_co_tenancy(args, comp):
-    """Concurrent deploys/teardowns bounce the node's networking (`ifreload -a` node-wide) and
-    can drop this range's guests mid-event. Warns only — concurrent runs are deliberate; the
-    run has to record what it shares the node with."""
-    # A gcp range shares a project/zone, not a PVE node's bridges: the node-scoped warning
+def check_co_tenancy(args, comp):
+    """Refuse an event on a node another range is running on, unless overridden.
+
+    Concurrent deploys/teardowns bounce the node's networking (`ifreload -a` node-wide) and
+    drop this range's guests mid-event — the engine's own warning names red01 lost that way.
+    A warning was not enough: the shared node is exactly the configuration an event must not
+    run in. TEZ_ALLOW_COTENANT=1 is the deliberate shared-node escape."""
+    # A gcp range shares a project/zone, not a PVE node's bridges: the node-scoped check
     # has no meaning there (and the cluster query cannot answer).
     try:
         if (core.read_state(comp) or {}).get("platform") == "gcp":
@@ -59,10 +62,15 @@ def warn_co_tenancy(args, comp):
     if not others:
         log(f"co-tenancy: no other tezcatlipoca range is running on {node} (our range: {our_run or 'untagged'})")
         return {}
-    log("WARNING: another tezcatlipoca range is RUNNING on "
-        + node + " (" + ", ".join(f"{k}: {n} guest(s)" for k, n in sorted(others.items()))
-        + ") — its deploys/teardowns bounce the node's networking and can drop this range's guests "
-          "mid-event (one run lost red01 exactly that way). Prefer an idle node for a live event.")
+    listing = ", ".join(f"{k}: {n} guest(s)" for k, n in sorted(others.items()))
+    if (os.environ.get("TEZ_ALLOW_COTENANT") or "").strip() not in ("1", "true", "yes"):
+        raise SystemExit(
+            f"  ERROR: another tezcatlipoca range is RUNNING on {node} ({listing}). Its "
+            f"deploys/teardowns bounce the node's networking and can drop this range's "
+            f"guests mid-event (one run lost red01 exactly that way). Move this event to an "
+            f"idle node, or set TEZ_ALLOW_COTENANT=1 to accept the risk deliberately.")
+    log(f"WARNING: TEZ_ALLOW_COTENANT set — running alongside {listing} on {node}; its "
+        f"deploys/teardowns can drop this range's guests mid-event.")
     return others
 
 

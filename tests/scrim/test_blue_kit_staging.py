@@ -2,6 +2,7 @@
 cycle prompt tells blue it exists and how to use it without breaking the scored pins, and a
 comp with no kit behaves exactly as before (release: the quetzalcoatl toolkit integration)."""
 
+
 import json
 import os
 import shutil
@@ -21,6 +22,11 @@ sys.path.insert(0, str(REPO))
 from scrim import blue_agent, blue_prompt, core  # noqa: E402
 from estate import state as estate_state  # noqa: E402
 
+# staging copies the agent's key into the workdir: it must exist
+_KEY_PATH = Path(tempfile.mkdtemp()) / "key"
+_KEY_PATH.write_text("KEY")
+
+
 
 def _args(run_dir, **kw):
     base = dict(competition="c1", teams=2, duration_min=90, blue_model="m", red_model="m",
@@ -35,7 +41,7 @@ def _args(run_dir, **kw):
 
 
 CREDS = {"ENGINE_IP": "10.0.0.50", "ADMIN_PW": "adminpw", "INJECT_PW": "injpw", "BOX_PW": "boxpw",
-         "BOX_USER": "obsadmin", "KEY_PATH": "/nonexistent/key", "VM_USER": "ops",
+         "BOX_USER": "obsadmin", "KEY_PATH": _KEY_PATH, "VM_USER": "ops",
          "TEAM1_PW": "t1pw", "TEAM2_PW": "t2pw", "TEAM1_ID": "101", "TEAM2_ID": "102"}
 
 
@@ -111,4 +117,3 @@ class BlueKitStaging(Base):
 
 if __name__ == "__main__":
     unittest.main()
-

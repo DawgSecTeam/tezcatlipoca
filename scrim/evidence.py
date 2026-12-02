@@ -54,15 +54,27 @@ def stage_capture(args, creds):
     teams = scoreboard_monitor._cred_team_names(args, creds)
     # Dump to evidence before teardown destroys the scoring DB; the report reads this file.
     final = {"captured_at": core.now_iso(),
-             "teams": [], "injects": [], "services": {}}
+             "teams": [], "injects": [], "services": {}, "capture_incomplete": []}
     for path, key in (("/api/teams", "teams"), ("/api/injects", "injects")):
         r = quotient_api.qget(creds, "admin", admin_jar, path)
         try:
             final[key] = json.loads(r.stdout)
         except Exception:
+            final["capture_incomplete"].append(key)
             log(f"WARNING: final {key} capture failed: {(r.stdout or '')[:120]}")
     for team in teams:
-        path = f"/api/services/{quotient_api._team_tid(creds, 'admin', admin_jar, team)}"
+        # The tid comes from /api/teams; a dead engine made that raise ValueError and the
+        # whole run died here, leaving a mid-event INTERACTION.md looking final
+        # (live: run-c5625d98-run11 after another session destroyed its range).
+        try:
+            tid = quotient_api._team_tid(creds, "admin", admin_jar, team)
+        except Exception as exc:                             # noqa: BLE001
+            final["capture_incomplete"].append(team)
+            final["services"][team] = None
+            log(f"WARNING: {team} capture skipped — /api/teams is unreadable "
+                f"({type(exc).__name__}: {exc})")
+            continue
+        path = f"/api/services/{tid}"
         r = quotient_api.qget(creds, "admin", admin_jar, path)
         if quotient_api.json_error(r.stdout):
             r = quotient_api.qget(creds, team, quotient_api.jar_path(args.run_dir, team), path)
@@ -71,6 +83,7 @@ def stage_capture(args, creds):
             final["services"][team] = quotient_api.services_to_rows(json.loads(r.stdout))
         except Exception:
             final["services"][team] = None
+            final["capture_incomplete"].append(team)
             log(f"WARNING: {team} services capture failed: {(r.stdout or '')[:120]}")
     core.write_evidence(ev / FINAL_SCOREBOARD, json.dumps(final, indent=1))
     log("final scoreboard dumped to evidence")

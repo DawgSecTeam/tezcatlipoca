@@ -1,6 +1,7 @@
 """Interaction report for an agent-scrim run dir — writes INTERACTION.md next to FINDINGS.md."""
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -22,6 +23,20 @@ def main():
     else:
         out = run_dir / "INTERACTION.md"
         out.write_text(report)
-        print(f"wrote {out}")
+        # The machine verdict beside it: the dashboard records this on the run record, and
+        # nothing downstream should parse markdown to learn whether a rehearsal passed.
+        verdict = {
+            "schema": 1,
+            "status": summary.get("verdict"),
+            "score": summary.get("score"),
+            "gates": summary.get("gates"),
+            "calibration": summary.get("calibration"),
+            "coverage": summary.get("coverage"),
+            "unattributed_down": summary.get("unattributed_down"),
+            "no_event": summary.get("no_event", False),
+            "generated_at": summary.get("generated_at"),
+        }
+        (run_dir / "verdict.json").write_text(json.dumps(verdict, indent=1))
+        print(f"wrote {out} and verdict.json")
     print(f"interaction score: {summary['score']} "
           f"({summary['gates_failed']} gate(s) failed)")

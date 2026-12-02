@@ -17,6 +17,9 @@ if str(_REPO) not in sys.path:
     sys.path.insert(0, str(_REPO))
 
 from artifacts_lib import artifacts_ops as ao
+
+_KEY_PATH = Path(tempfile.mkdtemp()) / "key"
+_KEY_PATH.write_text("KEY")
 from estate import state as estate_state
 
 
@@ -508,7 +511,7 @@ class BluePrompt(TmpCase):
         self.run_dir = self.root / "run"
         (self.run_dir / "blue-team1").mkdir(parents=True)
         self.creds = {"ENGINE_IP": "203.0.113.20", "TEAM1_ID": "101", "TEAM1_PW": "p",
-                      "BOX_PW": "p", "INJECT_PW": "p", "KEY_PATH": "/tmp/k",
+                      "BOX_PW": "p", "INJECT_PW": "p", "KEY_PATH": _KEY_PATH,
                       "VM_USER": "u", "BOX_USER": "airship"}
 
 
@@ -541,7 +544,7 @@ class FireTest(TmpCase):
         doc.section("roster").update({"targets": {"team1-web01": {"ip": "192.168.130.4"}}})
         doc.save()
         self.creds = {"ENGINE_IP": "10.0.0.250", "TEAM1_ID": "130", "TEAM1_PW": "p",
-                      "BOX_PW": "p", "INJECT_PW": "p", "KEY_PATH": "/tmp/k",
+                      "BOX_PW": "p", "INJECT_PW": "p", "KEY_PATH": _KEY_PATH,
                       "VM_USER": "u", "BOX_USER": "medic"}
         self.args = SimpleNamespace(competition="demo", teams=1, duration_min=90)
         self.sudo_calls = []

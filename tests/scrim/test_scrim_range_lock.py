@@ -54,8 +54,9 @@ class ScrimRangeLock(unittest.TestCase):
     def test_acquire_is_idempotent_per_process(self):
         lock_ops.acquire_scrim_lock(self.comp)
         lock_ops.acquire_scrim_lock(self.comp)          # second call is a no-op
-        self.assertIn(f"pid {os.getpid()}",
-                      lock_ops.scrim_lock_path(self.comp).read_text())
+        import json
+        written = json.loads(lock_ops.scrim_lock_path(self.comp).read_text())
+        self.assertEqual(written["pid"], os.getpid())
 
     def test_a_different_workspace_takes_its_own_lock(self):
         other = self.comp.parent / "amongus-cde"
@@ -68,3 +69,37 @@ class ScrimRangeLock(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TeardownSeesTheScrimLock(unittest.TestCase):
+    """A live scrim is the range's only in-flight marker that outlives the dashboard's run
+    store (live: run-f44496fd's destroy erased a range mid-event)."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        home = mock.patch.dict(os.environ, {"HOME": tmp.name})
+        home.start()
+        self.addCleanup(home.stop)
+        self.comp = Path(tmp.name) / "comp"
+        self.comp.mkdir()
+
+    def tearDown(self):
+        for fh in lock_ops._LOCKS.values():
+            fh.close()
+        lock_ops._LOCKS.clear()
+
+    def test_a_free_range_has_no_holder(self):
+        self.assertIsNone(lock_ops.lock_holder(self.comp))
+
+    def test_a_held_range_names_its_holder(self):
+        lock_ops.acquire_scrim_lock(self.comp)
+        holder = lock_ops.lock_holder(self.comp)
+        self.assertIsInstance(holder, dict)
+        self.assertEqual(holder["pid"], os.getpid())
+        self.assertEqual(holder["comp"], str(self.comp.resolve()))
+
+    def test_the_lock_is_released_when_the_scrim_exits(self):
+        lock_ops.acquire_scrim_lock(self.comp)
+        lock_ops._LOCKS.pop(str(lock_ops.scrim_lock_path(self.comp))).close()
+        self.assertIsNone(lock_ops.lock_holder(self.comp))

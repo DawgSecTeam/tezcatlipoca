@@ -49,3 +49,31 @@ def evaluate(gm, bm, thresholds=None, gates=None):
 def op_str(threshold, op="=="):
     return f"<= {threshold}" if op == "<=" else (
         f"== {threshold}" if op == "==" else f">= {threshold}")
+
+
+# The per-cycle budget a blue agent gets. The scrim's launcher may pass --cycle-timeout, but
+# run.json does not record it, so the report reads the environment the harness exports (the
+# same value the banner prints) and falls back to the documented 600 s.
+def cycle_cap_seconds(env=None):
+    import os
+    raw = (env or os.environ).get("TEZ_CYCLE_TIMEOUT")
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return 600
+
+
+def calibrate(duration_min, cycle_cap_s=None, teams=1):
+    """Cycles a window can afford. None when the window is unknown (gates unchanged)."""
+    window = float(duration_min or 0) * 60
+    cap = float(cycle_cap_s or cycle_cap_seconds())
+    if window <= 0:
+        return {"cycles": None, "affordable": None, "cap_s": cap, "window_s": 0,
+                "teams": teams, "note": "no duration recorded — cadence cannot be judged"}
+    lanes = max(1, int(teams or 1))
+    per_lane = window / lanes
+    cycles = int(per_lane // cap)
+    note = (f"{int(window // 60)} min window, {int(cap)} s per cycle"
+            + (f", {lanes} lanes sharing one endpoint" if lanes > 1 else ""))
+    return {"cycles": cycles, "affordable": cycles >= 2, "cap_s": cap, "window_s": window,
+            "teams": teams, "note": note}

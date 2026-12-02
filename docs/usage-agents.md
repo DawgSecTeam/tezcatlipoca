@@ -218,6 +218,25 @@ set; the engine's preflight/locks are the collision authority and refuse provabl
 (vmids, engine mgmt IPs, a second deploy against one scoring engine). Give concurrent ranges
 distinct `--scoring-vmid` and `--team-identifiers`.
 
+## Manual scrim runs
+
+A scrim run from a hand-cut worktree needs four things the dashboard installs for you: the
+worktree itself, `.env` from `TEZ_ENGINE_ENV_FILE`, the estate SSH key as `proxmox`, and
+`vendor/nakon` pointing at a nakon checkout (`TEZ_NAKON_PATH`). Missing any one aborts the
+run later (the fire test reads a dead box, or red staging dies on the nakon import).
+Use the prepared entry point instead of assembling them by hand:
+
+```bash
+tools/scrim-run.py --ref <branch-or-sha> --competition <id> \
+    --comp-dir <data>/runs/<run>/comp --teams 2 --duration-min 30 \
+    --blue-model qwen3.8-flash-next --blue-concurrency 2 \
+    --skip-deploy --keep-range
+```
+
+It cuts `<TEZ_DASHBOARD_DATA>/runs/manual-<stamp>/engine`, installs the four, prints what it
+used, and execs the driver. The range's scrim flock still applies: a second scrim of the same
+workspace refuses, and teardown refuses while this one runs.
+
 ## Long-running deploys
 
 Manual/recovery only — range runs go through the dashboard above. A deploy outlasts tool

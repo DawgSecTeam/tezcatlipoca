@@ -1,6 +1,7 @@
 import contextlib
 import json
 import shlex
+import shutil
 import os
 import re
 import socket
@@ -121,6 +122,20 @@ def _stage_quetzalcoatl(wd):
     return True
 
 
+def _stage_agent_key(wd, creds):
+    """A private copy of the deploy key inside the workdir.
+
+    The sandbox hides the estate, so KEY_PATH must not point outside the workdir; it also
+    broke when that worktree was removed (live: scrim.env carried another run's key).
+    """
+    key_copy = Path(wd) / ".scrim-key"
+    src = Path(creds["KEY_PATH"])
+    if src.resolve() != key_copy.resolve():
+        shutil.copyfile(src, key_copy)
+    key_copy.chmod(0o600)
+    return key_copy
+
+
 def stage_blues(args, comp, run_dir, creds, t0):
     log(f"blue endpoint: {llm_endpoints.describe(args.blue_base_url)}")
     endpoints.api_key(args.blue_base_url)     # public entries raise when their key is missing
@@ -132,13 +147,14 @@ def stage_blues(args, comp, run_dir, creds, t0):
         wd = run_dir / f"blue-team{n}"
         wd.mkdir(parents=True, exist_ok=True)
         (wd / "submissions").mkdir(exist_ok=True)
+        key_copy = _stage_agent_key(wd, creds)
         tid = creds[f"TEAM{n}_ID"]
         state = core.read_state(comp)
         credlist = credlist_literal(state.get("box_creds") or {})
         (wd / "scrim.env").write_text(
             f"ENGINE_IP={creds['ENGINE_IP']}\nMY_TEAM=team{n}\nMY_PW={creds[f'TEAM{n}_PW']}\n"
             f"MY_TID={tid}\nBOX_PW={creds['BOX_PW']}\nINJECT_PW={creds['INJECT_PW']}\n"
-            f"KEY_PATH={creds['KEY_PATH']}\nVM_USER={creds['VM_USER']}\nBOX_USER={creds['BOX_USER']}\n"
+            f"KEY_PATH={key_copy}\nVM_USER={creds['VM_USER']}\nBOX_USER={creds['BOX_USER']}\n"
             f"JAR={quotient_api.jar_path(run_dir, f'team{n}')}\n"
             f"CREDLIST={credlist}\n")
         os.chmod(wd / "scrim.env", 0o600)
@@ -189,7 +205,82 @@ class CycleTimeout(subprocess.TimeoutExpired):
         self.reason = reason
 
 
-def _opencode_run(args, prompt, wd, env, stop=None, ep=None):
+SANDBOX_ENV = "TEZ_BLUE_SANDBOX"
+
+
+def _data_root(*paths):
+    """The estate data root (the ancestor every run lives under), when the tree is one."""
+    for raw in paths:
+        try:
+            resolved = Path(raw).resolve()
+        except OSError:
+            continue
+        for anc in resolved.parents:
+            if anc.name == "runs":
+                return anc.parent
+    return None
+
+
+def _sandbox_etc_ssh(wd):
+    """An /etc/ssh overlay the sandbox can read as root.
+
+    Inside bwrap's user namespace a host file owned by uid 0 appears as `nobody`, and ssh
+    refuses to read a config it does not see as root-owned ("Bad owner or permissions on
+    /etc/ssh/ssh_config.d/…") — which made every mybox/scorch login fail while the sandbox
+    was otherwise fine (live: run-166a1729-run3, four cycles lost to it). Files WE create
+    are owned by the invoking uid, which maps to 0 inside with `--uid 0`, so ssh sees a
+    root-owned config. `ssh_config.d` is left empty: its host helper only affects ssh://
+    URIs, and the host's include is the file that failed the ownership check.
+    """
+    etc = Path(wd) / ".sandbox" / "etc-ssh"
+    (etc / "ssh_config.d").mkdir(parents=True, exist_ok=True)
+    config = etc / "ssh_config"
+    if not config.exists():
+        try:
+            config.write_text(Path("/etc/ssh/ssh_config").read_text())
+        except OSError:
+            config.write_text("Host *\n")
+    return etc
+
+
+def sandbox_argv(wd, run_dir):
+    """bwrap prefix that leaves the cycle its own workdir and nothing else of the estate.
+
+    A blue cycle is a shell an unattended model authors; unsandboxed it can read the
+    operator's estate whole. It did: run-c5625d98-run11's team 1 read other runs'
+    proxmox keys while its jumphost was failing and authenticated to the engine with one.
+    Network stays shared — the cycle needs the LLM and the engine — but the data root,
+    the operator's SSH material and the red state dir are masked, and the workdir is
+    bound back read/write over the mask.
+    """
+    if os.environ.get(SANDBOX_ENV) == "0":
+        return []
+    bwrap = shutil.which("bwrap")
+    if not bwrap:
+        raise RuntimeError(
+            f"{SANDBOX_ENV} is not '0' but bwrap is not on PATH — refusing to run a blue "
+            "cycle unsandboxed (install bubblewrap, or set " f"{SANDBOX_ENV}=0 deliberately)")
+    masks = [Path.home() / ".ssh", Path.home() / ".tezcatlipoca"]
+    root = _data_root(run_dir, core.REPO)
+    if root is not None:
+        masks.append(root)
+    else:
+        # Not a runs/ tree (engine checked out by hand): mask the run dir's siblings,
+        # the engine tree and the comp dir the engine resolves against.
+        masks.extend([Path(run_dir).parent, Path(core.REPO), Path(core.REPO).parent])
+    # --uid 0: our uid maps to root inside, so files we own read as root-owned (ssh's
+    # config check) and the agent's own writes stay ours outside.
+    argv = [bwrap, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc",
+            "--tmpfs", "/tmp", "--uid", "0", "--gid", "0",
+            "--bind", str(_sandbox_etc_ssh(wd)), "/etc/ssh"]
+    for mask in dict.fromkeys(masks):
+        if Path(mask) == Path(wd):
+            continue
+        argv += ["--tmpfs", str(mask)]
+    return argv + ["--bind", str(wd), str(wd), "--die-with-parent", "--"]
+
+
+def _opencode_run(args, prompt, wd, env, stop=None, ep=None, cap=None):
     m = re.search(r"team(\d+)$", wd.name)
     n_team = int(m.group(1)) if m else 1
     # ep lets the red operator reuse this runner with the RED model on the same gateway
@@ -198,13 +289,16 @@ def _opencode_run(args, prompt, wd, env, stop=None, ep=None):
     # the per-workdir opencode.jsonc defining the scrim-llm provider) from $PWD; it also
     # needs a shell parent to survive — see docs/scrim-harness.md.
     child_env = {**env, "PWD": str(wd), "CYCLE_PROMPT": prompt}
-    proc = subprocess.Popen(["bash", "-c",
-                             "exec opencode run -m "
-                             f"{endpoints.provider_key(base_url)}/{blue_model} --auto \"$CYCLE_PROMPT\""],
+    run_dir = getattr(args, "run_dir", None) or wd.parent
+    argv = sandbox_argv(wd, run_dir) + [
+        "bash", "-c",
+        "exec opencode run -m "
+        f"{endpoints.provider_key(base_url)}/{blue_model} --auto \"$CYCLE_PROMPT\""]
+    proc = subprocess.Popen(argv,
                             cwd=wd, env=child_env, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
                             text=True, start_new_session=True)
-    cap = getattr(args, "cycle_timeout", None) or core.CYCLE_TIMEOUT
+    cap = cap or getattr(args, "cycle_timeout", None) or core.CYCLE_TIMEOUT
     deadline = time.time() + cap
     reason = "cap"
     while True:
@@ -216,7 +310,12 @@ def _opencode_run(args, prompt, wd, env, stop=None, ep=None):
             # a retried communicate loses no output (documented Popen behavior); the cycle
             # ends on its own budget OR on the event deadline, whichever comes first
             if time.time() >= deadline or (stop is not None and stop.is_set()):
-                reason = "cap" if time.time() >= deadline else "window"
+                if stop is not None and stop.is_set():
+                    reason = "window"
+                elif cap != (getattr(args, "cycle_timeout", None) or core.CYCLE_TIMEOUT):
+                    reason = "inject"
+                else:
+                    reason = "cap"
                 break
     # opencode leaves a server grandchild holding the pipes; killing only the direct child made
     # subprocess.run block for that grandchild's lifetime. bash is the session leader
@@ -333,7 +432,8 @@ def blue_feed_loop(n, args, creds, t0, stop, llm_lock, first_delay=0.0):
                                                    notebook, log_tail)
             cycles = wd / "cycles"
             cycles.mkdir(exist_ok=True)
-            r = run_cycle_with_retry(args, prompt, wd, env, llm_lock, stop, team=n)
+            r = run_cycle_with_retry(args, prompt, wd, env, llm_lock, stop, team=n,
+                                     cap=inject_deadline_cap(args, creds, n))
             out = re.sub(r"\x1b\[[0-9;]*m", "", (r.stdout or "") + (r.stderr or ""))
             if r.returncode != 0:
                 out += _opencode_log_tail(wd)
@@ -343,10 +443,15 @@ def blue_feed_loop(n, args, creds, t0, stop, llm_lock, first_delay=0.0):
                 f.write(f"\n===== cycle T+{elapsed} rc={r.returncode} =====\n{out[-2000:]}\n")
             log(f"blue-team{n} cycle T+{elapsed} rc={r.returncode}")
         except subprocess.TimeoutExpired as exc:
-            window = getattr(exc, "reason", "") == "window"
+            reason = getattr(exc, "reason", "")
+            # An inject cut is a deadline, not a slow cycle: the gate reads "(window)"
+            # and must not count it against the timeout budget.
+            window = reason in ("window", "inject")
             write_cycle_timeout(wd, elapsed, window=window)
-            log(f"blue-team{n} cycle T+{elapsed} TIMED OUT"
-                f"{' at the event window' if window else ' at the cycle cap'}")
+            where = {"window": " at the event window",
+                     "inject": " at the inject close (cycle shortened to submit in time)",
+                     }.get(reason, " at the cycle cap")
+            log(f"blue-team{n} cycle T+{elapsed} TIMED OUT{where}")
         except Exception as e:
             log(f"blue-team{n} feed error: {e}")
         took = time.time() - started
@@ -420,10 +525,15 @@ def write_cycle_timeout(wd, elapsed, *, window=False):
 # One lock acquisition per attempt: wrapping the attempt AND its retry held the lock for up to
 # 2 x CYCLE_TIMEOUT and starved every other team of a whole cycle on the shared endpoint. The
 # retry is skipped once stop is set, so teardown is never held up by a doomed second attempt.
-def run_cycle_with_retry(args, prompt, wd, env, llm_lock, stop, team=None, ep=None):
+def run_cycle_with_retry(args, prompt, wd, env, llm_lock, stop, team=None, ep=None,
+                         cap=None):
     who = team if team is not None else "?"
-    # ep is only passed through when set: test doubles patch the four-arg signature
-    kw = {"ep": ep} if ep is not None else {}
+    # ep/cap are only passed through when set: test doubles patch the base signature
+    kw = {}
+    if ep is not None:
+        kw["ep"] = ep
+    if cap is not None:
+        kw["cap"] = cap
     with llm_lock:
         r = _opencode_run(args, prompt, wd, env, stop=stop, **kw)
     if r.returncode != 0 and not stop.is_set():
@@ -431,3 +541,19 @@ def run_cycle_with_retry(args, prompt, wd, env, llm_lock, stop, team=None, ep=No
         with llm_lock:
             r = _opencode_run(args, prompt, wd, env, stop=stop, **kw)
     return r
+
+
+def inject_deadline_cap(args, creds, n):
+    """Shrink this cycle so it ends early enough to write and submit a closing inject.
+
+    Two teams lost inject windows by starting a full-cap cycle minutes before the
+    close (51 s late once, never got a cycle the other time). The agent still has to
+    submit during the cycle; the cap only guarantees it is not still working when
+    the window shuts.
+    """
+    cap = getattr(args, "cycle_timeout", None) or core.CYCLE_TIMEOUT
+    close_in = inject_sync.next_close_in_min(creds, f"team{n}")
+    if close_in is None:
+        return None
+    budget = int(close_in * 60) - 150
+    return budget if 60 <= budget < cap else None

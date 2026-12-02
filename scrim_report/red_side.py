@@ -67,7 +67,22 @@ def red_metrics(events, t0, world, labels=None, win_octets=("2", "3"), teams=Non
          "takedowns_by_team": {k: 0 for k in (teams or {}).values()}}
     takes, ok_stamps = [], []
     prev_evicted = 0
+    dead_keys = set()
     for ev in events:
+        # Red's own verdict that a planted artifact is gone IS the eviction measurement.
+        # Blue's "EVICTED:" prose is its claim, and the health_check summary this metric
+        # used to read is not emitted by the current loop (it scored 0 against five real
+        # evictions in run-166a1729). Deduplicated by key: a key dead for several cycles
+        # counts once.
+        if ev.get("kind") == "artifact_dead":
+            # `check` names the instance (its unit/task/file), so two evictions of one
+            # family on a box stay two; a key that stays dead for cycles counts once.
+            key = ev.get("artifact_key") or ev.get("check") or (
+                ev.get("artifact_kind"), ev.get("ip"))
+            if key not in dead_keys:
+                dead_keys.add(key)
+                m["evictions"] += 1
+            continue
         if ev.get("kind") != "action":
             if ev.get("kind") in ("blue_restore", "blue_restores"):
                 # v2 batches restores under a "restores" list; v1 writes one row per restore.
@@ -89,7 +104,7 @@ def red_metrics(events, t0, world, labels=None, win_octets=("2", "3"), teams=Non
         tactic = action_effect(ev)
         ok = bool(ev.get("ok"))
         m["actions_ok" if ok else "actions_failed"] += 1
-        # health_check detail "N footholds alive, M evicted": a rise in M is blue evicting red.
+        # legacy health_check detail "N footholds alive, M evicted" (older events files).
         if tactic == HEALTH_CHECK and ok:
             em = re.search(r"(\d+) evicted", ev.get("detail", ""))
             if em:

@@ -207,6 +207,19 @@ def main():
 
         comp_dir = resolve_comp_dir(competition)
 
+    # A live scrim owns this range (red01, the fire-test target, the Quotient session) and
+    # may be minutes from its event: refuse before the first destructive step. The lock is
+    # the only in-flight marker a manually-run scrim leaves (live: another session's destroy
+    # erased a range mid-event, run-f44496fd).
+    from scrim import lock_ops
+    holder = lock_ops.lock_holder(comp_dir)
+    if holder:
+        print(f"\n  REFUSED — a scrim is running on this workspace "
+              f"(pid {holder.get('pid')}, since {holder.get('started') or '?'}).")
+        print(f"  It owns red01, the fire-test target and the Quotient session; destroying "
+              f"the range under it erases its event. Wait for it to finish or cancel its run.")
+        sys.exit(1)
+
     # The ambient estate identity follows the recorded platform, once the workspace is known.
     import providers
     providers.require_identity(providers.platform_from_state(comp_dir))

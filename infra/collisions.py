@@ -95,6 +95,24 @@ def expected_bridges(share, boxes):
     return bridges
 
 
+def _free_team_block(used_vmids, box_count, teams, taken):
+    """The first identifier block whose team vmids are all free (vm_id_for = 200+id*10+idx).
+
+    The default block collides with whatever else shares the node — workshop VMs sat on
+    1210/1212 and a fresh deploy could not start until an operator guessed 152/153.
+    """
+    def free(ident):
+        if ident in taken:
+            return False
+        return not ({200 + ident * 10 + i for i in range(box_count)} & used_vmids)
+
+    for start in range(101, 255 - teams + 1):
+        block = list(range(start, start + teams))
+        if all(free(i) for i in block):
+            return block
+    return None
+
+
 def check_collisions(share, plan, vms):
     """Raise SystemExit on anything a fresh deploy must not create over.
 
@@ -117,7 +135,8 @@ def check_collisions(share, plan, vms):
         if (slot.persistent_template or slot.template_slot) and vm.get("template") \
                 and own_tag in tags:
             print(f"  Preflight{share.label}: {slot.label} holds this competition's "
-                  f"template — kept for reuse (rebuilt only on hash drift)")
+                  f"template — kept for reuse (a deploy from a different ref "
+                  f"rebuilds it: ~50 min for the set)")
             continue
         if verdict == MARKER:
             print(f"  Preflight{share.label}: vmid {slot.vmid} is an interrupted clone of "
@@ -156,6 +175,15 @@ def check_collisions(share, plan, vms):
             advice = ("Pick a free --scoring-vmid and/or non-overlapping TEZ_TEAM_IDENTIFIERS. "
                       "Note the golden block sits at <scoring-vmid>+150 — a colliding golden "
                       "vmid also means picking a different engine vmid.")
+        suggestion = ""
+        if not share.multi:
+            from common.targets import vm_id_for  # noqa: F401 — documents the formula
+            used = {int(v) for v in vm_by_vmid}
+            taken = {int(t["identifier"]) for t in share.teams.values()}
+            block = _free_team_block(used, len(plan.boxes), len(share.teams), taken)
+            if block:
+                suggestion = (f" Free team block here: --team-identifiers "
+                              f"{','.join(str(i) for i in block)}.")
         remedy = ""
         if leftovers:
             remedy = (f" A fresh deploy never destroys a leftover range: reclaim it with "
@@ -169,7 +197,7 @@ def check_collisions(share, plan, vms):
             f"  ERROR: this competition's infrastructure collides with VMs/bridges already "
             f"on {share.where}"
             + ("" if share.multi else " (another running competition?)")
-            + ": " + ", ".join(clashes + leftovers) + ". " + advice + remedy)
+            + ": " + ", ".join(clashes + leftovers) + ". " + advice + suggestion + remedy)
     if reclaim:
         print(f"  Preflight{share.label}: {reclaim} interrupted clone(s) of this competition "
               f"— phase 1 reclaims them")
@@ -437,11 +465,20 @@ def engine_mgmt_ip_gate(node, vms, engine_vmid, engine_mgmt_ip, ours_tags=None):
     takers, unchecked = running_guest_ips(vms, _own_build_vmids(vms, engine_vmid, ours_tags),
                                           ours_tags)
     if engine_mgmt_ip in takers:
+        # Auto-selection only runs when nobody pinned an address; a profile that pins a
+        # taken one left the operator to guess (live: the profile's .252 was the co-tenant
+        # tiny-linux engine). Name a free address in the band instead.
+        free, _unchecked = select_engine_ip(vms, claimed={engine_mgmt_ip},
+                                            skip_vmids=_own_build_vmids(
+                                                vms, engine_vmid, ours_tags),
+                                            ours_tags=ours_tags)
+        hint = (f" A free address in the band is {free} (set TEZ_ENGINE_MGMT_IP={free})."
+                if free else "")
         raise SystemExit(
             f"  ERROR: static engine mgmt IP {engine_mgmt_ip} is already answered by a "
             f"running guest ({takers[engine_mgmt_ip]}). Pick another "
             f"TEZ_ENGINE_MGMT_IP (or set it to '' for DHCP). The management network is "
-            f"shared across nodes, so a guest on ANY node counts.")
+            f"shared across nodes, so a guest on ANY node counts." + hint)
     # "Explicitly set" means the OPERATOR set it — not that deploy_lib.inputs exported the
     # default into the same variable seconds ago.
     explicit = (bool((config.active().engine.mgmt_ip or "").strip())
