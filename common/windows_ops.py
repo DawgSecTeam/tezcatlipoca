@@ -118,6 +118,7 @@ if ($onTarget.Count -eq 0) {{
     & netsh interface ipv4 set address name="$($adapter.Name)" static {ip} 255.255.255.0 {gateway} | Out-Null
     if ($LASTEXITCODE -ne 0) {{
         Remove-NetIPAddress -InterfaceIndex $adapter.ifIndex -Confirm:$false -ErrorAction SilentlyContinue
+        Remove-NetRoute -InterfaceIndex $adapter.ifIndex -DestinationPrefix '0.0.0.0/0' -Confirm:$false -ErrorAction SilentlyContinue
         New-NetIPAddress -InterfaceIndex $adapter.ifIndex -IPAddress '{ip}' -PrefixLength 24 -DefaultGateway '{gateway}'
     }}
 }}
