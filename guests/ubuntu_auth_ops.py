@@ -28,7 +28,8 @@ def setup_ubuntu_auth(targets, ctx):
         "printf 'PasswordAuthentication yes\\n' | sudo tee /etc/ssh/sshd_config.d/00-tz-password-auth.conf >/dev/null; "
         "sudo systemctl restart sshd 2>/dev/null || true; "
         f"echo {sudoers_line} | sudo tee /etc/sudoers.d/{box_username}; "
-        f"sudo chmod 440 /etc/sudoers.d/{box_username}"
+        f"sudo chmod 440 /etc/sudoers.d/{box_username}; "
+        f"sudo grep -qxF {sudoers_line} /etc/sudoers || echo {sudoers_line} | sudo tee -a /etc/sudoers >/dev/null"
     )
 
     def _auth(t):
