@@ -1,5 +1,6 @@
 """AD forest promotion and domain-join orchestration."""
 
+import contextlib
 import json
 import time
 from pathlib import Path
@@ -185,11 +186,35 @@ def deploy_domain_configs(teams, boxes, comp_dir, nakon_config_path, key, scorin
                     print(f"  [{team_key}] Promoting {dc_box['name']} ({dc_ip}) to a new AD "
                           f"forest ({domain})...")
                 with timed(comp_dir, 7, "domain_adds", team_key):
-                    _run_single_nakon_config(
-                        dc_machine,
-                        [{"name": "ADDS", "vars": {"domain": domain, "dsrm_password": box_password}}],
-                        key, scoring_user, scoring_ip, comp_dir, tag=f"{team_key}-adds",
-                    )
+                    adds_cfg = [{"name": "ADDS", "vars": {"domain": domain, "dsrm_password": box_password}}]
+                    try:
+                        _run_single_nakon_config(
+                            dc_machine, adds_cfg, key, scoring_user, scoring_ip,
+                            comp_dir, tag=f"{team_key}-adds",
+                        )
+                    except RuntimeError:
+                        # Install-WindowsFeature AD-Domain-Services returns SuccessRestartNeeded
+                        # when the box has a pending reboot, leaving ADDSDeployment unloaded until
+                        # after a restart. Reboot once and retry the promotion.
+                        with PRINT_LOCK:
+                            print(f"    [{team_key}] ADDS failed (likely pending reboot for "
+                                  f"AD-Domain-Services) — rebooting {dc_box['name']} and retrying once...")
+                        if gcp:
+                            with contextlib.suppress(Exception):
+                                ssh_windows(engine_ctx, dc_ip, "Restart-Computer -Force",
+                                            user=box_user, timeout=30)
+                            time.sleep(30)
+                            _box_ready(dc_ip, 600)
+                        else:
+                            with contextlib.suppress(Exception):
+                                guest_agent_exec_windows(node, dc_vmid, "Restart-Computer -Force", timeout=30)
+                            time.sleep(30)
+                            wait_for_guest_agent(node, dc_vmid, timeout=600)
+                            wait_for_windows_sshd(node, dc_vmid, timeout=180)
+                        _run_single_nakon_config(
+                            dc_machine, adds_cfg, key, scoring_user, scoring_ip,
+                            comp_dir, tag=f"{team_key}-adds-retry",
+                        )
                 with PRINT_LOCK:
                     print(f"    Waiting for {dc_box['name']} to reboot and come back (AD DS "
                           f"promotion is slow — budgeting up to 20 min)...")
