@@ -45,7 +45,6 @@ PREDOMAIN_STAGE_CONFIGS = {
     "ssh-empty-passwords", "ssh-max-auth-retries-high", "ssh-password-auth",
     "ssh-root-login", "ssh-x11-forwarding", "sshd-config-weak",
     "sshd-force-sftp-broken-chroot", "ssh-backdoor-listener-2222",
-    "writable-sudoers",
     # Cross-box IP in the app's SQL config: plants per machine post-clone, not on the golden.
     "airship-webapp",
 }
@@ -81,6 +80,7 @@ ACCOUNT_FILE_MODE_CONFIGS = {
     "bad-perms-userConfig",
     "passwd-world-readable",
     "writable-etc-group",
+    "writable-sudoers",
 }
 
 # Combined view: what a convergence sweep (redeploy rollback-base/rebuild) must plant.
