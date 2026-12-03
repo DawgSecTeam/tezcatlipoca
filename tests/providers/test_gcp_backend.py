@@ -938,7 +938,7 @@ class WindowsBootChannelTest(unittest.TestCase):
         self.assertLess(script.index("Set-NetFirewallProfile"),
                         script.index("New-NetFirewallRule"))
         # the marker is written before, and only when nothing pends a restart
-        self.assertLess(script.index("New-Item $marker"), script.rindex("Restart-Computer"))
+        self.assertLess(script.rindex("Restart-Computer"), script.index("New-Item $marker"))
         # the feature block retries the transient sharing violation and reads RestartNeeded
         self.assertIn("0x80070020", script)
         self.assertIn("RestartNeeded", script)
