@@ -528,7 +528,7 @@ for ($attempt = 0; $attempt -lt 3 -and -not $featureOk; $attempt++) {{
   }}
 }}
 if (-not $featureOk) {{ throw 'Install-WindowsFeature failed after 3 attempts' }}"""
-        reboot_line = "\nif ($reboot) { Restart-Computer -Force }"
+        reboot_line = "if ($reboot) { Restart-Computer -Force; exit 0 }\n"
     if _SAFE_PW_RE.fullmatch(str(admin_password)):
         pw_preamble = ""
         pw_single = f"'{admin_password}'"
@@ -606,7 +606,7 @@ Set-ItemProperty 'HKLM:\\System\\CurrentControlSet\\Control\\Terminal Server' -N
 Set-Service -Name TermService -StartupType Automatic -ErrorAction SilentlyContinue
 Start-Service -Name TermService -ErrorAction SilentlyContinue
 Enable-NetFirewallRule -Name RemoteDesktop-UserMode-In-TCP,RemoteDesktop-UserMode-In-UDP,RemoteDesktop-Shadow-In-TCP -ErrorAction SilentlyContinue
-New-Item $marker -Force | Out-Null{reboot_line}
+{reboot_line}New-Item $marker -Force | Out-Null
 """
 
 
