@@ -72,8 +72,11 @@ class IisManagement(unittest.TestCase):
 
 
 class RdpRules(unittest.TestCase):
-    def test_enables_rdp_rule_group(self):
+    def test_enables_rdp_service_and_firewall_rules(self):
         script = _capture_bootstrap_script()
+        self.assertIn("fDenyTSConnections -Value 0", script)
+        self.assertIn("Set-Service -Name TermService -StartupType Automatic", script)
+        self.assertIn("Start-Service -Name TermService", script)
         self.assertIn("RemoteDesktop-UserMode-In-TCP", script)
         self.assertIn("RemoteDesktop-UserMode-In-UDP", script)
 

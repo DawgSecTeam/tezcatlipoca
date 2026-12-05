@@ -13,14 +13,6 @@ from common.constants import ownership_tags
 from infra import ownership
 
 
-class Tags(unittest.TestCase):
-    def test_a_spaced_name_is_slugged(self):
-        self.assertIn("comp-cde-2026", ownership_tags("CDE 2026", "run-x"))
-
-    def test_a_plain_name_is_unchanged(self):
-        self.assertIn("comp-scrim-one", ownership_tags("scrim-one", "run-x"))
-
-
 class Occupancy(unittest.TestCase):
     def test_a_tagged_vm_is_owned_not_missing(self):
         # The config's tag string must reach ownership_verdict raw: re-parsing the parsed set

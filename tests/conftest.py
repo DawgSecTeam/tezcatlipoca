@@ -18,13 +18,10 @@ _HOME = tempfile.mkdtemp(prefix="tez-tests-home-")
 atexit.register(shutil.rmtree, _HOME, True)
 Path.home = classmethod(lambda cls: Path(_HOME))
 
-# Must capture before any test module imports: load_dotenv() at module level writes the
-# live identity during collection, before fixtures exist. TEZ_TEST_OFFLINE makes those
-# loaders skip .env; the ambient TEZ_* set is stripped so no test inherits a live estate.
-_AMBIENT = {k: v for k, v in os.environ.items() if k.startswith("TEZ_")}
-os.environ["TEZ_TEST_OFFLINE"] = "1"
+# Strip the live estate identity before collection imports any driver.
 for _key in [k for k in os.environ if k.startswith("TEZ_")]:
     del os.environ[_key]
+os.environ["TEZ_TEST_OFFLINE"] = "1"
 
 
 @pytest.fixture(autouse=True)
