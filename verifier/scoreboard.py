@@ -139,6 +139,27 @@ def check_services(base_url, admin_session, teams, strict, expected_names=frozen
     if strict and not all_up:
         print("  --strict-services: some services DOWN/unscored -> counts against "
               "exit code")
+    detail = f"{'UP' if all_up else 'some DOWN/unscored'} " \
+             f"({'query ok' if query_ok else 'query failed'})"
+    # A held range (the dashboard's default deploy) has never run a round, so it has no
+    # service rows anywhere — not even the preflight fallback on an engine without that
+    # route. Its pins are unknowable yet, not missing; grading them FAIL red-flags a
+    # healthy prepared range (live: run-014b473b, all 10 pins "missing" on a range that
+    # had not started).
+    started = None
+    if expected_names and not any_service:
+        try:
+            state = admin_session.get(f"{base_url}/api/engine", timeout=10).json()
+            started = (bool(state.get("competition_started"))
+                       if isinstance(state, dict) else None)
+        except (requests.RequestException, ValueError):
+            started = None
+    if expected_names and not any_service and started is False:
+        print("  SKIP  — pin registration: the competition has not started yet (a held "
+              "range registers its pins with the first scored round; re-verify after start).")
+        return [bool_gate(name, all_up, f"{detail} (competition not started)",
+                          gating=strict, label="services"),
+                gate_skip("pins_registered", "competition not started yet", gating=False)]
     pins_ok = True
     if expected_names:
         missing = sorted(expected_names - actual_names)
@@ -152,8 +173,6 @@ def check_services(base_url, admin_session, teams, strict, expected_names=frozen
             print(f"  EXPECTED-PINS  all {len(expected_names)} pinned checks registered")
         if extras:
             print(f"  WARN  scoreboard services not derived from box_services.json: {', '.join(extras)}")
-    detail = f"{'UP' if all_up else 'some DOWN/unscored'} " \
-             f"({'query ok' if query_ok else 'query failed'})"
     out = [bool_gate(name, all_up, detail, gating=strict, label="services")]
     # A failing pin gate must name what never registered: "12 pinned checks" reads as a count,
     # not a verdict (live: scrim-one pre-T0 verify, where only the console named the services).

@@ -775,3 +775,28 @@ class RemoteAccessSnatRetry(unittest.TestCase):
         result, _ = self._check(["MISSING151\n"])
         self.assertIs(result.status, v_model.Status.FAIL)
         self.assertIn("SNAT", result.detail)
+
+
+class HeldRangeWithoutPreflight(HeldRangePins):
+    # This Quotient build serves no /api/engine/preflight (404), so a held range's fallback
+    # is unavailable — the pins are unknowable, not missing. FAIL here red-flagged a healthy
+    # prepared range before its first start (live 2026-12-04: sliver-practice-4box verify
+    # reported all 10 pins missing on a range that was correctly held).
+
+    def test_a_range_that_never_started_skips_the_pin_gate(self):
+        session = _Session([{"ID": 1, "Name": "team1"}], {"1": None, "preflight": None,
+                                                          "engine": {"competition_started": False}})
+        results, out = _run(v_scoreboard.check_services, "http://e", session, {}, False,
+                            {"web01-ssh"})
+        pins = next(r for r in results if r.name == "pins_registered")
+        self.assertIs(pins.status, v_model.Status.SKIP_UNAVAILABLE)
+        self.assertFalse(pins.gating)
+        self.assertIn("has not started", out)
+
+    def test_a_started_range_still_fails_missing_pins(self):
+        session = _Session([{"ID": 1, "Name": "team1"}], {"1": None, "preflight": None,
+                                                          "engine": {"competition_started": True}})
+        results, _ = _run(v_scoreboard.check_services, "http://e", session, {}, False,
+                          {"web01-ssh"})
+        pins = next(r for r in results if r.name == "pins_registered")
+        self.assertIs(pins.status, v_model.Status.FAIL)
