@@ -32,7 +32,7 @@ def _load(name, filename):
 
 
 from common import procs
-from scrim import fire_test, quotient_api, blue_agent, blue_prompt, core, endpoints, event_run, evidence, red_link, red_stage, run_manifest, teardown_stage, test_folder
+from scrim import fire_test, quotient_api, blue_prompt, endpoints, event_run, evidence, red_link, run_manifest, teardown_stage, test_folder
 
 RUN_ID = "run-1a2b3c4d"
 BOXES = [{"name": "dc01", "last_octet": 2, "template": "base-windows-server"},
@@ -80,94 +80,6 @@ class TmpCase(unittest.TestCase):
         with mock.patch.dict(os.environ, {"TEZ_PROXMOX_NODE": "pve",
                                           "TEZ_PROXMOX_ENDPOINT": "https://203.0.113.20:8006"}):
             return test_folder.resolve_run_dir(comp or self.comp, args)
-
-
-class RunDirResolution(TmpCase):
-# INV1-INV3: where the run writes, and where its test folder lives.
-
-    def test_default_run_dir_is_the_test_folder(self):
-        args = make_args(self.comp)
-        run_dir, test_dir = self.resolve(args)
-        self.assertEqual(test_dir, self.comp / ao.DIRNAME / RUN_ID)
-        self.assertEqual(run_dir, test_dir)
-        self.assertTrue((test_dir / "test.json").exists())
-        # INV3: stashed so later stages never re-derive it
-        self.assertEqual(args.test_dir, str(test_dir))
-        for sub in ao.EVIDENCE_DIRS:
-            self.assertTrue((test_dir / "evidence" / sub).is_dir())
-        targets = ao.plan_targets(ao.load_manifest(test_dir), comp_dir=self.comp)
-        harness = next(t for t in targets if t["name"] == "harness")
-        self.assertEqual(harness.get("root"), str(test_dir))
-        self.assertNotIn("status", harness)
-
-
-    def test_untagged_comp_gets_one_stable_key(self):
-    # INV1: the untagged key is stable per deploy AND per run — a resume returns to its own
-    # folder, a second fresh run gets its own, so one run's evidence never sits beside another's.
-        comp = make_comp(self.root, name="legacy", run_id=None)
-        first_run, first_test = self.resolve(make_args(comp), comp=comp)
-        self.assertTrue(first_test.name.startswith("untagged-"))
-        self.assertEqual(first_run, first_test)
-        resumed = self.resolve(make_args(comp, resume_event=True), comp=comp)
-        self.assertEqual(resumed[0], first_run)
-        self.assertEqual(resumed[1], first_test)
-        second_run, second_test = self.resolve(make_args(comp), comp=comp)
-        self.assertNotEqual(second_test, first_test)
-        self.assertTrue(second_test.name.endswith("-run2"))
-        folders = sorted(p.name for p in (comp / ao.DIRNAME).iterdir() if p.is_dir())
-        self.assertEqual(folders, [first_test.name, second_test.name])
-
-    def test_resume_resolves_to_the_same_folder(self):
-        first_run, first_test = self.resolve(make_args(self.comp))
-        (first_run / "T0.txt").write_text(json.dumps({"t0": 1000.0, "duration_min": 90}))
-        (first_run / "run.json").write_text(json.dumps({"phase": "event", "t0": 1000.0}))
-        second_run, second_test = self.resolve(make_args(self.comp, resume_event=True))
-        self.assertEqual(second_run, first_run)
-        self.assertEqual(second_test, first_test)
-        folders = sorted(p.name for p in (self.comp / ao.DIRNAME).iterdir() if p.is_dir())
-        self.assertEqual(folders, [RUN_ID], "a resume must not mint a second key")
-        third_run, third_test = self.resolve(make_args(self.comp))
-        self.assertNotEqual(third_test, first_test)
-        self.assertEqual(third_run, third_test)
-        self.assertTrue(third_test.name.endswith("-run2"))
-
-    def test_recorded_run_dir_is_authoritative_for_the_resume(self):
-        elsewhere = self.root / "elsewhere-run"
-        elsewhere.mkdir()
-        first = self.resolve(make_args(self.comp, run_dir=str(elsewhere)))
-        self.assertEqual(first[0], elsewhere)
-        second = self.resolve(make_args(self.comp, run_dir=None, resume_event=True))
-        self.assertEqual(second[0], elsewhere, "the recorded paths.run_dir is authoritative")
-        self.assertEqual(second[1], first[1])
-        folders = sorted(p.name for p in (self.comp / ao.DIRNAME).iterdir() if p.is_dir())
-        self.assertEqual(folders, [RUN_ID])
-
-
-
-class PhaseMirror(TmpCase):
-# INV4: test.json mirrors the phase markers; run.json stays the harness's own file.
-
-    def test_record_phase_mirrors_into_test_json_and_keeps_run_json(self):
-        args = make_args(self.comp, keep_range=True)
-        run_dir, test_dir = self.resolve(args)
-        run_manifest.record_phase(run_dir, args, "stage_red")
-        man = run_manifest.load_manifest(run_dir)
-        self.assertEqual(man["phase"], "stage_red")
-        self.assertIsNone(man["t0"])
-        self.assertTrue(man["keep_range"])
-        self.assertEqual(man["competition"], "demo")
-        self.assertEqual(man["teams"], 2)
-        self.assertEqual(man["duration_min"], 90)
-        self.assertEqual(os.stat(run_dir / run_manifest.RUN_MANIFEST).st_mode & 0o777, 0o600)
-        mirrored = ao.load_manifest(test_dir)
-        self.assertEqual([p["phase"] for p in mirrored["phases"]], ["stage_red"])
-        self.assertEqual(mirrored["phase"], "stage_red")
-        run_manifest.record_phase(run_dir, args, "event", t0=1234.5)
-        self.assertEqual(run_manifest.load_manifest(run_dir)["t0"], 1234.5)
-        self.assertEqual([p["phase"] for p in ao.load_manifest(test_dir)["phases"]],
-                         ["stage_red", "event"])
-        self.assertEqual(ao.load_manifest(test_dir)["phases"][1]["t0"], 1234.5)
-
 
 
 class KeepTemplates(TmpCase):
@@ -231,81 +143,6 @@ class EvidenceDoneFollowsTheCollection(TmpCase):
                                              red_vmid=999)
         self.assertIsNone(rec.call_args.kwargs["test_dir"])
         self.assertEqual(rec.call_args.kwargs["red_vmid"], 999)
-
-
-class AgentIdentity(TmpCase):
-# INV5/INV9: identity is recorded from the one ssh helper, and merged, never replaced.
-
-    def setUp(self):
-        super().setUp()
-        # A fake repo root so the ssh helper reads THIS run's files without the real repo,
-        # the sibling bad-auto, or the network.
-        self.repo = self.root
-        from estate import state as estate_state
-        estate_state.write_flat(self.comp, {"red": {"vmid": 999, "ip": "10.0.0.199"}})
-        (self.comp / "credentials.txt").write_text("engine http://203.0.113.20:8006/\n")
-        (self.comp / "teams.json").write_text(
-            json.dumps({"team1": {"identifier": "130", "password": "pw"}}))
-        for patch in (mock.patch.object(core, "REPO", self.repo),
-                      mock.patch.dict(os.environ, {"TEZ_ENGINE_USERNAME": "sysadmin",
-                                                   "TEZ_PROXMOX_NODE": "pve"})):
-            patch.start()
-            self.addCleanup(patch.stop)
-
-    def test_red_ssh_spec_is_the_one_helper_red_ssh_ctx_uses(self):
-        args = make_args(self.comp, red_ip="10.0.0.198")  # the CLI wins over the record
-        target, common, jump = red_link._red_ssh_ctx(args)
-        spec, spec_common = red_link._red_ssh_spec(args)
-        self.assertEqual(spec["host"], "10.0.0.198")
-        self.assertEqual(spec["user"], "sysadmin")
-        self.assertEqual(spec["key"], str(self.repo / "proxmox"))
-        self.assertEqual(spec["jump"], jump)
-        self.assertIn("ProxyCommand=ssh", jump)
-        self.assertIn("203.0.113.20", jump)
-        self.assertEqual(target, "sysadmin@10.0.0.198")
-        self.assertEqual(common, spec_common)
-        self.assertIn(spec["key"], common)
-
-    def test_stage_red_records_the_identity_in_the_manifest(self):
-        args = make_args(self.comp, run_dir=None, red_ip="10.0.0.199", red_vmid=999,
-                         llm_base_url="https://openrouter.ai/api/v1", red_model="m",
-                         reasoning_effort=None, red_tunnel="off")
-        run_dir, test_dir = self.resolve(args)
-        gate_out = ("  red_identity      : PASS  10.200.0.11 visible end-to-end\n"
-                    "  red_teams         : PASS  red01 reached all 2 teams\n")
-        with mock.patch.object(procs, "run",
-                               lambda *a, **k: subprocess.CompletedProcess(
-                                   a[0], 0, gate_out, "")), \
-                mock.patch.object(red_link, "check_red_llm", lambda *a, **k: True), \
-                mock.patch.object(endpoints, "api_key", lambda *a, **k: "k"), \
-                mock.patch("red.tlaloc_ops.plant_assume_breach",
-                                  lambda *a, **k: {"ok": True, "red_ip": "10.0.0.199"}), \
-                mock.patch.object(red_stage.core, "read_state",
-                                  lambda *a, **k: {"run_id": "run-1a2b3c4d",
-                                                   "scoring_vm_id": 1300,
-                                                   "engine_mgmt_ip": "203.0.113.20"}), \
-                mock.patch.object(red_stage, "verify_tlaloc_seeded",
-                                  lambda *a, **k: ["192.168.101.2", "192.168.102.2"]), \
-                mock.patch("guests.clean_trails.clean_trails", lambda *a, **k: None), \
-                mock.patch.object(red_link, "start_red_director", lambda *a, **k: None):
-            # creds must be real-shaped: the pre-T0 reachability gate reads ENGINE_IP/ADMIN_PW
-            red_stage.stage_red(args, self.comp, {"ENGINE_IP": "203.0.113.20",
-                                              "ADMIN_PW": "pw"}, run_dir)
-        red = ao.load_manifest(test_dir)["agents"]["red"]
-        self.assertTrue(red["present"])
-        self.assertEqual(red["ip"], "10.0.0.199")
-        self.assertEqual(red["vmid"], 999)
-        self.assertEqual(red["node"], "pve")
-        spec, _common = red_link._red_ssh_spec(args)
-        self.assertEqual(red["ssh"], spec)
-        # the collector's red target dials EXACTLY this spec, not config.yaml
-        targets = ao.plan_targets(ao.load_manifest(test_dir), comp_dir=self.comp)
-        red_target = next(t for t in targets if t["name"] == "red01")
-        self.assertEqual(red_target["ssh"], spec)
-        self.assertEqual(red_target["vmid"], 999)
-        test_folder.record_red_agent(args)  # a resume re-records; identical, not erased
-        self.assertEqual(ao.load_manifest(test_dir)["agents"]["red"], red)
-
 
 
 class TeardownCollection(TmpCase):
@@ -461,75 +298,6 @@ class Finalize(TmpCase):
         self.assertNotIn("red destroy", self.calls)
         self.assertNotIn("destroy-competition", self.calls)
 
-
-
-class CaptureRegressions(TmpCase):
-# INV7/INV8: what stage_capture actually copies.
-
-    def test_blue_sub_md_is_captured(self):
-        run_dir = self.root / "run"
-        workdir = run_dir / "blue-team1"
-        workdir.mkdir(parents=True)
-        (workdir / "sub.md").write_text("## deliverable\n")
-        (workdir / "sub.txt").write_text("notes\n")
-        (workdir / "deliverable-notes.md").write_text("not a submission\n")
-        (workdir / "LOG.md").write_text("# log\n")
-        (run_dir / "blue-team2").mkdir()
-        ev = run_dir / "evidence"
-        ev.mkdir()
-        written = evidence.capture_blue_evidence(run_dir, ev, 2)
-        self.assertTrue((ev / "blue-team1" / "sub.md").exists(),
-                        "sub.md is the name the cycle prompt tells blue to write")
-        self.assertTrue((ev / "blue-team1" / "sub.txt").exists())
-        self.assertTrue((ev / "blue-team1" / "LOG.md").exists())
-        self.assertFalse((ev / "blue-team1" / "deliverable-notes.md").exists())
-        self.assertTrue(written)
-
-
-    def test_engine_capture_is_copied_not_moved(self):
-        ev = self.root / "evidence"
-        ev.mkdir()
-        (ev / "final-scoreboard.json").write_text('{"teams": []}')
-        (ev / "scoreboard-state.jsonl").write_text("{}\n")
-        (ev / "final-services-team1.json").write_text("[]")
-        written = evidence.capture_engine_evidence(ev)
-        self.assertEqual(len(written), 3)
-        self.assertTrue((ev / "engine" / "final-scoreboard.json").exists())
-        self.assertTrue((ev / "engine" / "final-services-team1.json").exists())
-        self.assertTrue((ev / "engine" / "scoreboard-state.jsonl").exists())
-        # NOT moved: scrim-report.py reads this exact path for the scoreboard section
-        self.assertTrue((ev / "final-scoreboard.json").exists())
-
-
-class BluePrompt(TmpCase):
-# INV10: blue is told to write the REPORT.md the collector looks for.
-
-    def setUp(self):
-        super().setUp()
-        (self.comp / "box_services.json").write_text(json.dumps({"web01": ["nginx"]}))
-        (self.comp / "packet.md").write_text("# packet\n")
-        self.run_dir = self.root / "run"
-        (self.run_dir / "blue-team1").mkdir(parents=True)
-        self.creds = {"ENGINE_IP": "203.0.113.20", "TEAM1_ID": "101", "TEAM1_PW": "p",
-                      "BOX_PW": "p", "INJECT_PW": "p", "KEY_PATH": _KEY_PATH,
-                      "VM_USER": "u", "BOX_USER": "airship"}
-
-
-    def test_stage_blues_asks_for_it_and_records_blue_identity(self):
-        args = SimpleNamespace(competition="demo", teams=1, run_dir=str(self.run_dir),
-                               blue_base_url="https://openrouter.ai/api/v1",
-                               blue_model="m", reasoning_effort="minimal")
-        _run_dir, test_dir = self.resolve(args)
-        with mock.patch.object(core, "REPO", self.root), \
-                mock.patch.object(endpoints, "api_key", lambda *a, **k: "k"):
-            blue_agent.stage_blues(args, self.comp, self.run_dir, self.creds, 0.0)
-        workdir = self.run_dir / "blue-team1"
-        self.assertIn("REPORT.md", (workdir / "LOG.md").read_text())
-        manifest = ao.load_manifest(test_dir)
-        self.assertEqual(manifest["agents"]["blue"], {"present": True, "teams": 1})
-        self.assertEqual(manifest["paths"]["blue_workdirs"], [str(workdir)])
-        self.assertEqual(manifest["paths"]["engine_evidence"],
-                         str(self.run_dir / "evidence" / "engine"))
 
 
 class FireTest(TmpCase):

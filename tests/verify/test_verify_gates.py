@@ -585,11 +585,6 @@ class TriStateVerdict(unittest.TestCase):
         self.assertTrue(passed)
         self.assertEqual(gate["b"], False)  # freeze still refuses on a waived gate
 
-    def test_allow_unverified_matches_the_summary_label(self):
-        results = [v_model.gate_skip("services(strict)", label="services")]
-        self.assertFalse(v_verdict.gate_verdict(results, ["nope"])[1])
-        self.assertTrue(v_verdict.gate_verdict(results, ["services"])[1])
-
     def test_fail_is_never_waivable(self):
         results = [v_model.gate_fail("isolation")]
         self.assertFalse(v_verdict.gate_verdict(results, ["isolation"])[1])

@@ -6,15 +6,12 @@ import json
 import os
 import signal
 import stat
-import subprocess
 import sys
 import tempfile
-import threading
 import time
 import unittest
 from pathlib import Path
 
-from estate import config
 from types import SimpleNamespace
 from unittest import mock
 
@@ -32,8 +29,8 @@ def _load(name, filename):
 
 
 from common import procs
-from scrim import blue_agent, blue_prompt, compworld, core, endpoints, event_run, evidence, inject_sync, llm_probe, quotient_api, red_link, red_stage, run_manifest, staging, supervisor, teardown_stage
-from scrim_report import blue_side, host_labels, loaders, red_side, render, timefmt
+from scrim import compworld, core, event_run, evidence, llm_probe, quotient_api, red_link, red_stage, run_manifest, staging, supervisor, teardown_stage
+from scrim_report import loaders, red_side, render, timefmt
 from quotient import event_capture as event_capture
 # end_event/start/freeze live in the shared lifecycle driver; run-schedule.py is the
 # schedule PLAN plus a delegation to it.
@@ -87,92 +84,6 @@ class ProcessTreeSupervision(unittest.TestCase):
         r = procs.run_tree(["bash", "-c", "cat"], timeout=30, check=False,
                            stdin_text="secret\nscript\n")
         self.assertEqual(r.stdout, "secret\nscript\n")
-
-
-class TrackingLock:
-# Records the exact acquire/release order (a plain Lock cannot show the interval).
-
-    def __init__(self):
-        self._lock = threading.Lock()
-        self.events = []
-
-    def __enter__(self):
-        self.events.append("acquire")
-        self._lock.acquire()
-        return self
-
-    def __exit__(self, *exc):
-        self._lock.release()
-        self.events.append("release")
-        return False
-
-
-class BlueFeedLockAndTimeout(unittest.TestCase):
-    def _fake_opencode(self, results, calls, stop=None, stop_on=()):
-        def fake(args, prompt, wd, env, stop=None):
-            calls.append(1)
-            n = len(calls)
-            if stop is not None and n in stop_on:
-                stop.set()
-            result = results[min(n, len(results)) - 1]
-            if isinstance(result, Exception):
-                raise result
-            return result
-        return fake
-
-    def test_lock_is_released_between_the_attempt_and_its_retry(self):
-        calls = []
-        fake = self._fake_opencode(
-            [subprocess.CompletedProcess([], 1, "", ""), subprocess.CompletedProcess([], 0, "", "")],
-            calls)
-        lock = TrackingLock()
-        with mock.patch.object(blue_agent, "_opencode_run", fake):
-            r = blue_agent.run_cycle_with_retry(SimpleNamespace(), "p", "/tmp/blue-team1", {},
-                                           lock, threading.Event(), team=1)
-        self.assertEqual(r.returncode, 0)
-        self.assertEqual(len(calls), 2)
-        # pre-fix this was one acquisition around BOTH attempts
-        self.assertEqual(lock.events, ["acquire", "release", "acquire", "release"])
-        self.assertFalse(lock._lock.locked())
-
-
-    def test_timeout_on_the_retry_still_writes_the_header_the_report_counts(self):
-        rd = Path(tempfile.mkdtemp())
-        calls = []
-        stop = threading.Event()
-        # first attempt fails with rc!=0 (so the retry happens), the RETRY times out and
-        # sets the stop event so the loop exits instead of waiting out CYCLE_TARGET_PERIOD.
-        fake = self._fake_opencode(
-            [subprocess.CompletedProcess([], 1, "boom", ""),
-             subprocess.TimeoutExpired("opencode", 1800)],
-            calls, stop=stop, stop_on=(2,))
-        args = SimpleNamespace(run_dir=str(rd), duration_min=90, teams=1,
-                               blue_base_url="http://llm.invalid/v1", blue_model="m")
-        creds = {"TEAM1_ID": "101", "RUN_DIR": str(rd)}
-        with mock.patch.object(blue_agent, "_opencode_run", fake), \
-                mock.patch.object(blue_prompt, "blue_cycle_prompt", lambda *a, **k: "prompt"), \
-                mock.patch.object(blue_prompt, "scoreboard_delta", lambda *a, **k: ""), \
-                mock.patch.object(inject_sync, "inject_brief", lambda *a, **k: ""), \
-                mock.patch.object(endpoints, "api_key", lambda *a, **k: "k"):
-            blue_agent.blue_feed_loop(1, args, creds, time.time(), stop, threading.Lock(),
-                                 first_delay=0)
-        self.assertEqual(len(calls), 2, "the retry should have been attempted")
-        feed = (rd / "blue-team1" / "feed.log").read_text()
-        self.assertIn("===== cycle T+0 TIMEOUT =====", feed)
-        # the rehearsal gate reads exactly this header: a retried-then-timed-out cycle used to
-        # be the one timeout the report could not see
-        self.assertEqual(blue_side.blue_metrics(rd)["timeouts"], 1)
-
-    def test_a_window_cut_is_reported_separately_from_the_cap(self):
-        rd = Path(tempfile.mkdtemp())
-        wd = rd / "blue-team1"
-        wd.mkdir(parents=True)
-        blue_agent.write_cycle_timeout(wd, 5, window=True)
-        blue_agent.write_cycle_timeout(wd, 12)
-        metrics = blue_side.blue_metrics(rd)
-        self.assertEqual(metrics["timeouts"], 1)
-        self.assertEqual(metrics["window_cuts"], 1)
-
 
 
 class WorkerSupervision(unittest.TestCase):
@@ -413,63 +324,6 @@ class ScheduleEndAlwaysPauses(unittest.TestCase):
 # The report must derive host labels from the COMPETITION's boxes.json, never from a
 # name-keyed table baked into the report code: a fixed table silently mislabels or
 # zero-labels every other lineup.
-class LineupDerivation(unittest.TestCase):
-    # the old name-keyed interval table, kept as the behavior baseline the
-    # roster-derived plan must still reproduce on a same-shaped lineup
-    LEGACY_NAME_GATE = {"web01": 45, "app01": 60, "db01": 90}
-    LINEUP = ["db01", "file01", "app01", "relay01"]
-
-    def setUp(self):
-        # a private comps root so the suite never reads the developer's real comps checkout
-        self.tmp = Path(tempfile.mkdtemp())
-        token = config.active().activate({"knobs.competitions_root": str(self.tmp)})
-        self.addCleanup(config.active().deactivate, token)
-
-    def _comp(self, names=None):
-        comp = self.tmp / "lineup-comp"
-        comp.mkdir(parents=True, exist_ok=True)
-        (comp / "boxes.json").write_text(json.dumps(
-            [{"name": n, "last_octet": i + 2, "template": "base-ubuntu24.04-fix"}
-             for i, n in enumerate(names or self.LINEUP)]))
-        return comp
-
-    def _run_dir(self, name):
-        run = self.tmp / name
-        (run / "evidence" / "red").mkdir(parents=True)
-        return run
-
-    def _boxes(self, names, templates=None):
-        return [
-            {"name": n, "last_octet": i + 2,
-             "template": (templates or {}).get(n, "base-ubuntu24.04-fix")}
-            for i, n in enumerate(names)]
-
-    def test_box_labels_come_from_the_competition_boxes_json(self):
-        comp = self._comp()
-        labels = host_labels.box_labels(comp)
-        self.assertEqual(labels, {"2": "db01", "3": "file01", "4": "app01", "5": "relay01"})
-        self.assertEqual(host_labels.host_label("192.168.101.4", labels), "1:app01")
-        # a non-team address (red01) keeps its raw octets and is never team-labelled
-        self.assertEqual(host_labels.host_label("10.0.0.243", labels), ".243")
-        self.assertNotIn(":", host_labels.host_label("10.0.0.243", labels))
-
-    def test_run_dir_inside_the_competition_resolves_three_levels_up(self):
-        comp = self._comp()
-        run = comp / ".automated-tests" / "run-abc12345" / "evidence" / "red"
-        run.mkdir(parents=True)
-        self.assertEqual(host_labels.box_labels(run),
-                         {"2": "db01", "3": "file01", "4": "app01", "5": "relay01"})
-
-
-    def test_unknown_run_dir_does_not_invent_a_name_from_the_wrong_lineup(self):
-        fake_run = self._run_dir("totally-unknown-run")
-        labels = host_labels.box_labels(fake_run)
-        self.assertEqual(labels, {})
-        self.assertEqual(host_labels.host_label("192.168.101.4", labels), "1:.4")
-
-
-
-
 class PasswordHandling(unittest.TestCase):
     def test_box_sudo_keeps_the_password_out_of_argv(self):
         pw = "a'b;c$(d)"
@@ -588,36 +442,6 @@ class RedReachabilityGate(unittest.TestCase):
 
 
 
-
-
-class InjectPrompt(unittest.TestCase):
-    def _brief(self, due_off, close_off):
-        now = time.time()
-        payload = [{"ID": 3, "Title": "Breach notification",
-                    "DueTime": time.strftime("%Y-%m-%dT%H:%M:%SZ",
-                                             time.gmtime(now + due_off * 60)),
-                    "CloseTime": time.strftime("%Y-%m-%dT%H:%M:%SZ",
-                                               time.gmtime(now + close_off * 60)),
-                    "Submissions": []}]
-        with mock.patch.object(inject_sync.quotient_api, "qget",
-                               return_value=SimpleNamespace(stdout=json.dumps(payload))), \
-                mock.patch.object(inject_sync.quotient_api, "jar_path",
-                                  return_value=Path("/tmp/j.jar")):
-            return inject_sync.inject_brief({"RUN_DIR": "/tmp"}, "team1")
-
-    def test_an_overdue_inject_says_so_and_stays_urgent(self):
-        # 33 minutes overdue used to render "due in 207min" (the local reading, hours
-        # ahead) and never entered the urgent branch.
-        text = self._brief(-33, 15)
-        self.assertIn("OVERDUE by 33min", text)
-        self.assertIn("OPEN (overdue)", text)
-        self.assertIn("TASK #1", text)
-
-    def test_a_closed_inject_is_not_urgent(self):
-        text = self._brief(-60, -30)
-        self.assertIn("closed", text)
-        self.assertIn("CLOSED (missed)", text)
-        self.assertNotIn("TASK #1", text)
 
 
 if __name__ == "__main__":

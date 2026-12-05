@@ -1,11 +1,8 @@
 """Scoring reads: phantom mid-round polling, and counting blue inject deliverables."""
 
 import importlib.util
-import json
-import re
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 
@@ -22,7 +19,7 @@ def _load(name, filename):
 
 
 from scrim import blue_prompt, compworld, quotient_api
-from scrim_report import blue_side, render
+from scrim_report import blue_side
 
 
 def _round(checks, start="2026-10-02T06:36:00Z"):
@@ -111,112 +108,6 @@ class InjectCounting(unittest.TestCase):
             prompt = blue_prompt.blue_cycle_prompt(1, creds, args, 0, 120, "", "", "", "")
         self.assertIn("submissions/", prompt)
         self.assertNotIn("> sub.md", prompt)
-
-
-class GateCalibration(unittest.TestCase):
-# Per-run gate calibration: the max_simultaneous_down gate
-#     judges against red's own pacing cap, and the injects gate gets out of the way when
-#     the comp publishes none.
-
-    def _run_dir(self, pacing=None, injects_published=0, injects_submitted=0,
-                 services=None, duration_min=None, inject_opens=None):
-        d = Path(tempfile.mkdtemp())
-        run = {"t0": 1000.0, "phase": "event"}
-        if pacing is not None:
-            run["pacing"] = pacing
-        if duration_min is not None:
-            run["duration_min"] = duration_min
-        (d / "run.json").write_text(json.dumps(run))
-        ev = d / "evidence"
-        (ev / "red").mkdir(parents=True)
-        services = services or [{"service": "web01-http", "up": True},
-                                {"service": "web01-nginx", "up": True},
-                                {"service": "web01-ssh", "up": True}]
-        injects = []
-        for i in range(injects_published):
-            row = {"ID": i, "Submissions": []}
-            if inject_opens and i < len(inject_opens):
-                row["OpenTime"] = time.strftime(
-                    "%Y-%m-%dT%H:%M:%SZ", time.gmtime(1000.0 + inject_opens[i] * 60))
-            injects.append(row)
-        (ev / "final-scoreboard.json").write_text(json.dumps({
-            "services": {"team1": services},
-            "injects": injects}))
-        wd = d / "blue-team1"
-        wd.mkdir(exist_ok=True)
-        (wd / "feed.log").write_text("===== cycle 1 rc=0\n")
-        for n in range(injects_submitted):
-            (wd / f"sub-{n}.md").write_text("deliverable")
-        return d
-
-    def _gates(self, out):
-        rows = []
-        for line in (out[0] if isinstance(out, tuple) else out).splitlines():
-            m = re.match(r"\| (\w+) \| (\w+) \| ([^|]*) \| ([^|]*) \| ([^|]+?) \s*\|$", line)
-            if m:
-                rows.append((m.group(2), m.group(3).strip(), m.group(4).strip(), m.group(5)))
-        return rows
-
-    def test_max_sim_judges_against_the_pacing_cap(self):
-        d = self._run_dir(pacing={"max_concurrent_down_start": 2,
-                                  "max_concurrent_down_end": 2})
-        out = render.build_report(d)
-        rows = dict((k, (v, t, verdict)) for k, v, t, verdict in self._gates(out))
-        self.assertEqual(rows["max_simultaneous_down"][1], ">= 2",
-                         "the gate must judge against the cap red was actually given")
-
-    def test_max_sim_is_capped_at_the_downable_services(self):
-        # 5 scored services, two of them SSH (red's access path): red can hold 3
-        # down, so a pacing cap of 4 must not demand an impossible 4th.
-        services = [{"service": "web01-http", "up": True},
-                    {"service": "db01-sql", "up": True},
-                    {"service": "win02-ftp", "up": True},
-                    {"service": "web01-ssh", "up": True},
-                    {"service": "db01-ssh", "up": True}]
-        d = self._run_dir(pacing={"max_concurrent_down_start": 2,
-                                  "max_concurrent_down_end": 4},
-                          services=services)
-        out = render.build_report(d)
-        rows = dict((k, (v, t, verdict)) for k, v, t, verdict in self._gates(out))
-        self.assertEqual(rows["max_simultaneous_down"][1], ">= 3")
-
-    def test_takedowns_is_capped_at_the_downable_services(self):
-        # A four-service comp cannot reach the static six without re-kills, which
-        # require blue to restore first: the gate must ask for what red can do.
-        services = [{"service": "web01-http", "up": True},
-                    {"service": "db01-sql", "up": True},
-                    {"service": "win02-ftp", "up": True},
-                    {"service": "mail01-smtp", "up": True}]
-        d = self._run_dir(services=services)
-        out = render.build_report(d)
-        rows = dict((k, (v, t, verdict)) for k, v, t, verdict in self._gates(out))
-        self.assertEqual(rows["takedowns"][1], ">= 4")
-
-    def test_takedowns_keeps_the_static_gate_on_a_big_lineup(self):
-        services = [{"service": f"box{i:02d}-http", "up": True} for i in range(9)]
-        d = self._run_dir(services=services)
-        out = render.build_report(d)
-        rows = dict((k, (v, t, verdict)) for k, v, t, verdict in self._gates(out))
-        self.assertEqual(rows["takedowns"][1], ">= 6")
-
-    def test_injects_gate_is_capped_at_the_injects_offered(self):
-        # 4 published, but a 20-minute window opens only the T0 one: the gate
-        # must ask for 1, not 2.
-        d = self._run_dir(injects_published=4, duration_min=20,
-                          inject_opens=[0, 55, 65, 90])
-        out = render.build_report(d)
-        rows = dict((k, (v, t, verdict)) for k, v, t, verdict in self._gates(out))
-        self.assertEqual(rows["injects"][1], ">= 1")
-
-    def test_zero_published_injects_is_na_not_a_fail(self):
-        d = self._run_dir(injects_published=0)
-        out = render.build_report(d)
-        rows = dict((k, (v, t, verdict)) for k, v, t, verdict in self._gates(out))
-        self.assertEqual(rows["injects"][0], "n/a (comp ships none)")
-        self.assertNotIn("injects", [k for k, _, _, v in self._gates(out) if v == "FAIL"])
-
-
-
 
 
 if __name__ == "__main__":

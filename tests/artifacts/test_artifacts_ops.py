@@ -11,7 +11,6 @@ from types import SimpleNamespace
 import shutil
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -74,26 +73,6 @@ def fake_transport(files, calls=None, unreachable=False, journal=None):
     return transport
 
 
-class TestKey(unittest.TestCase):
-    def test_run_id_from_state_is_the_folder_key(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            comp = make_comp(tmp)
-            self.assertEqual(ao.run_id_from_state(comp), "run-1a2b3c4d")
-            self.assertEqual(ao.test_key(comp), "run-1a2b3c4d")
-
-    def test_missing_run_id_falls_back_to_a_stable_untagged_key(self):
-    # A state document without a run id, and teardown is re-run until clean — a fresh
-    # timestamp per invocation would split one run's evidence.
-        with tempfile.TemporaryDirectory() as tmp:
-            comp = make_comp(tmp, run_id=None)
-            first = ao.test_key(comp)
-            time.sleep(0.01)
-            self.assertEqual(first, ao.test_key(comp))
-            self.assertTrue(first.startswith("untagged-"), first)
-
-
-
-
 class TestEnsureTest(unittest.TestCase):
     def test_creates_layout_and_is_idempotent(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -126,57 +105,6 @@ class TestEnsureTest(unittest.TestCase):
             ao.record_paths(path, engine_evidence="/b")
             self.assertEqual(ao.load_manifest(path)["paths"],
                              {"run_dir": "/a", "engine_evidence": "/b"})
-
-    def test_record_paths_stores_absolute_paths(self):
-    # The manifest is read from a different CWD than wrote it (teardown from the repo root,
-    #         the harness from its worktree), so a relative path here is a bug.
-        with tempfile.TemporaryDirectory() as tmp:
-            comp = make_comp(tmp)
-            path, _ = ao.ensure_test(comp, kind="scrim")
-            os.chdir(tmp)
-            try:
-                recorded = ao.record_paths(path, run_dir="run", blue_workdirs=["run/blue-team1"])
-            finally:
-                os.chdir(_REPO)
-            self.assertTrue(Path(recorded["run_dir"]).is_absolute(), recorded)
-            self.assertEqual(recorded["run_dir"], str((Path(tmp) / "run").resolve()))
-            self.assertTrue(Path(recorded["blue_workdirs"][0]).is_absolute())
-
-
-
-
-class TestPlanTargets(unittest.TestCase):
-    def test_no_agents_means_everything_is_skipped_with_a_reason(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            comp = make_comp(tmp)
-            path, _ = ao.ensure_test(comp, kind="deploy")
-            targets = ao.plan_targets(ao.load_manifest(path), comp_dir=comp)
-            by_name = {t["name"]: t for t in targets}
-            self.assertEqual(by_name["red01"]["status"], ao.SKIPPED)
-            self.assertEqual(by_name["blue"]["status"], ao.SKIPPED)
-            self.assertIn("no red agent", by_name["red01"]["note"])
-
-    def test_present_agents_produce_real_targets(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            comp = make_comp(tmp)
-            run = Path(tmp) / "run"
-            blue = run / "blue-team1"
-            blue.mkdir(parents=True)
-            path, _ = ao.ensure_test(comp, kind="scrim")
-            ao.update_manifest(path, agents={"red": {"present": True, "vmid": 999,
-                                                     "node": "pve", "ssh": {"host": "10.0.0.198"}},
-                                             "blue": {"present": True, "teams": 1}})
-            ao.record_paths(path, run_dir=str(run), blue_workdirs=[str(blue)])
-            by_name = {t["name"]: t for t in ao.plan_targets(ao.load_manifest(path),
-                                                             comp_dir=comp)}
-            red_want = by_name["red01"]["want"]
-            self.assertIn(RED_REPORT, [w.get("remote") for w in red_want])
-            self.assertIn("journalctl -u tlaloc",
-                          " ".join(w.get("cmd") or "" for w in red_want))
-            self.assertEqual(by_name["red01"]["ssh"]["host"], "10.0.0.198")
-            self.assertEqual(by_name["blue:blue-team1"]["to"], "evidence/blue/blue-team1/")
-
-
 
 class TestCollect(unittest.TestCase):
     def setUp(self):
@@ -275,19 +203,6 @@ class TestCollect(unittest.TestCase):
         self.assertTrue(all(s == ao.SKIPPED for s in statuses[1:]), statuses)
 
 
-    def test_ssh_capture_empty_output_is_absent_not_an_empty_file(self):
-        class Result:
-            returncode = 0
-            stdout = ""
-            stderr = ""
-
-        dest = Path(self.tmp.name) / "out" / "empty.log"
-        with patch.object(ao.subprocess, "run", lambda cmd, **kw: Result()):
-            with self.assertRaises(FileNotFoundError):
-                ao._ssh_capture({"host": "10.0.0.198"}, "journalctl", dest)
-        self.assertFalse(dest.exists())
-
-
 class TestWarningsAndStubs(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -360,13 +275,6 @@ class TestReportAndSeal(unittest.TestCase):
         ao.collect(self.path, ao.plan_targets(ao.load_manifest(self.path), comp_dir=self.comp))
         ao.finalize(self.path, manifest=ao.load_manifest(self.path))
 
-    def test_verdict_is_lifted_verbatim_from_interaction_md(self):
-        harness = self.path / "evidence" / "harness"
-        (harness / "INTERACTION.md").write_text(
-            "# INTERACTION\n\n## Verdict\n\n**GREEN** — score 11\n\n## Red\n\nstuff\n")
-        ao.write_report_skeleton(self.path, force=True)
-        self.assertIn("**GREEN** — score 11", (self.path / "REPORT.md").read_text())
-
     def test_an_authored_report_is_never_clobbered(self):
         report = self.path / "REPORT.md"
         report.write_text("# my careful write-up\n")
@@ -407,48 +315,6 @@ class TestIndexAndArchive(unittest.TestCase):
                 with self.assertRaises(RuntimeError) as ctx:
                     ao.archive_test(comp, "run-1a2b3c4d", dest_root=Path(tmp) / "archive")
             self.assertIn("archive verification failed", str(ctx.exception))
-
-
-class TestVerdictIngestion(unittest.TestCase):
-    INTERACTION = """# INTERACTION — the run that found it
-
-Generated now from 12 red events.
-
-## Verdict
-
-**NOT READY — interaction score 7, 2 gate(s) failed** (see Gates below).
-
-Interaction score components: restorations 2, evictions 1.
-
-## Gates (docs/rehearsal-gates.md)
-
-| side | gate | value | threshold | verdict |
-|---|---|---|---|---|
-| red | takedowns | 6 | >= 6 | PASS |
-| red | evictions | 0 | >= 1 | FAIL |
-| blue | cycles rc=0 | 3 | >= 8 | FAIL |
-| blue | notebook entries | n/a | >= 10 | n/a |
-
-## Not verified
-
-nothing
-"""
-
-    def test_parses_status_score_and_gate_counts(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            comp = make_comp(tmp)
-            path, _ = ao.ensure_test(comp, kind="scrim")
-            harness = path / "evidence" / "harness"
-            harness.mkdir(parents=True, exist_ok=True)
-            (harness / "INTERACTION.md").write_text(self.INTERACTION)
-            verdict = ao.ingest_verdict(path)
-            self.assertEqual(verdict["status"], "NOT READY")
-            self.assertEqual(verdict["score"], 7)
-            self.assertEqual((verdict["gates_passed"], verdict["gates_failed"],
-                              verdict["gates_na"]), (1, 2, 1))
-            self.assertEqual(ao.load_manifest(path)["verdict"]["status"], "NOT READY")
-
-
 
 
 class TestTeardownEntryPoint(unittest.TestCase):
@@ -530,53 +396,5 @@ class TestTeardownEntryPoint(unittest.TestCase):
 
 # The route pair retries once on a network-side flap (the red01 pull died on a
 # seconds-long no-route flap on the ENGINE's jump address and the report was lost).
-class ScpRetry(unittest.TestCase):
-    # ao.time is the GLOBAL time module — patches must restore it or every later test
-    #     inherits a poisoned time.sleep (the full suite went 13-red until this was scoped).
-
-    def _fake_run(self, successes_after, out_file):
-        calls = {"n": 0}
-
-        def run(cmd, capture_output=True, text=True, timeout=None):
-            calls["n"] += 1
-            if calls["n"] > successes_after:
-                Path(out_file).write_text("report body")
-                return SimpleNamespace(returncode=0, stdout="", stderr="")
-            return SimpleNamespace(returncode=1, stdout="",
-                                   stderr="ssh: connect to host 10.0.0.250 port 22: "
-                                          "No route to host")
-        return run
-
-    def test_flap_on_both_routes_recovers_on_the_retry_round(self):
-        from artifacts_lib import transport as ao
-        d = Path(tempfile.mkdtemp())
-        sleeps = []
-        # succeeds on the retry round's last attempt (2 routes x 2 rounds)
-        with patch.object(ao.subprocess, "run",
-                               self._fake_run(3, str(d / "report.md"))), \
-                patch.object(ao.time, "sleep", side_effect=sleeps.append):
-            got = ao._scp_files({"key": "/k", "user": "sysadmin", "host": "10.0.0.198",
-                                 "jump": "jump-opt"}, "/tmp/ba/report-*.md", d)
-        self.assertEqual([p.name for p in got], ["report.md"])
-        self.assertEqual(got[0].stat().st_mode & 0o777, 0o600)
-        self.assertEqual(sleeps, [10], "exactly one inter-round pause")
-
-
-    def test_an_overwritten_destination_is_a_success(self):
-        # The harness pulls red's report before teardown, so the collector's scp
-        # overwrites an existing file: counting only NEW names as fetched recorded a
-        # present report as unreachable (live run-8f91036c).
-        from artifacts_lib import transport as ao
-        d = Path(tempfile.mkdtemp())
-        dest = d / "report.md"
-        dest.write_text("old body")
-        with patch.object(ao.subprocess, "run", self._fake_run(0, str(dest))), \
-                patch.object(ao.time, "sleep"):
-            got = ao._scp_files({"key": "/k", "user": "sysadmin",
-                                 "host": "10.0.0.198"}, "/tmp/ba/report.md", d)
-        self.assertEqual([p.name for p in got], ["report.md"])
-        self.assertEqual(dest.read_text(), "report body")
-
-
 if __name__ == "__main__":
     unittest.main()

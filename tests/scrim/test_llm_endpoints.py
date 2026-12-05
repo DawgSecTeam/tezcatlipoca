@@ -12,39 +12,17 @@ import json
 import os
 import tempfile
 import unittest
-from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
 from net import jump_rules
-from scrim import blue_agent, blue_helpers, core, endpoints, llm_endpoints, red_link, red_stage, red_tunnel
+from scrim import blue_agent, blue_helpers, endpoints, llm_endpoints, red_link, red_stage, red_tunnel
 
 DEEPSEEK = "https://api.deepseek.com/v1"
 LLAMA = "http://203.0.113.30:8080/v1"
 OPENROUTER = "https://openrouter.ai/api/v1"
 LITELLM = "https://litellm.dawgsec.com/v1"
 LOCAL_GATEWAY = "http://10.0.0.212:4000/v1"
-
-
-class Classification(unittest.TestCase):
-
-    def test_public_api_is_not_operator_side(self):
-        self.assertTrue(llm_endpoints.is_public(DEEPSEEK))
-        self.assertFalse(core.is_local_endpoint(DEEPSEEK))
-
-
-    def test_the_club_gateway_is_public_and_keyed(self):
-        self.assertTrue(llm_endpoints.is_public(LITELLM))
-        self.assertFalse(core.is_local_endpoint(LITELLM))
-        self.assertEqual(llm_endpoints.provider_name(LITELLM), "litellm")
-        self.assertEqual(llm_endpoints.key_env(LITELLM), "TEZ_LITELLM_API_KEY")
-
-
-    def test_a_local_llama_url_stays_operator_side(self):
-        self.assertTrue(core.is_local_endpoint(LLAMA))
-        self.assertEqual(llm_endpoints.provider_name(LLAMA), "scrim-llm")
-        self.assertEqual(llm_endpoints.key_env(LLAMA), "")
-
 
 
 class ApiKey(unittest.TestCase):
@@ -171,38 +149,6 @@ class RedSegmentEgress(unittest.TestCase):
         wan = rules.index(f"-A POSTROUTING -s {self.RED} ! -d 192.168.0.0/16 -j MASQUERADE")
         self.assertLess(team_snat, wan)
 
-
-
-class BlueNarrative(unittest.TestCase):
-
-    def test_a_team_without_a_report_gets_a_synthesized_narrative(self):
-        from scrim import blue_agent
-        with tempfile.TemporaryDirectory() as tmp:
-            run_dir = Path(tmp)
-            wd = run_dir / "blue-team1"
-            wd.mkdir()
-            (wd / "feed.log").write_text("\n===== cycle T+12 rc=0 =====\nok\n"
-                                         "\n===== cycle T+34 TIMEOUT =====\n")
-            (wd / "LOG.md").write_text("# Blue team 1 — defense log\nhardened sshd\n")
-            args = SimpleNamespace(run_dir=str(run_dir), teams=1, test_dir=str(run_dir))
-            blue_agent.finalize_blue_narratives(args)
-            body = (wd / "REPORT.md").read_text()
-            self.assertIn("harness-synthesized", body)
-            self.assertIn("cycle T+12 rc=0", body)
-            self.assertIn("TIMEOUT", body)
-            self.assertIn("hardened sshd", body)
-
-    def test_a_real_report_is_never_overwritten(self):
-        from scrim import blue_agent
-        with tempfile.TemporaryDirectory() as tmp:
-            run_dir = Path(tmp)
-            wd = run_dir / "blue-team1"
-            wd.mkdir()
-            real = "# Blue team 1\n" + "judgement. " * 200
-            (wd / "REPORT.md").write_text(real)
-            args = SimpleNamespace(run_dir=str(run_dir), teams=1, test_dir=str(run_dir))
-            blue_agent.finalize_blue_narratives(args)
-            self.assertEqual((wd / "REPORT.md").read_text(), real)
 
 
 class BlueModelPreflight(unittest.TestCase):

@@ -130,15 +130,13 @@ If `/tmp/tlaloc-smoke.yaml` or the comp dir are gone, rebuild them from
 
 ```bash
 cd ~/dev/dawgsec/tezcatlipoca
-python3 -m pytest tests/test_tlaloc_ops.py -q     # expect: green (count drifts)
+python3 -m pytest tests/red/test_tlaloc_ops.py -q     # expect: green (count drifts)
 ```
 
 Then answer from the code: what does a competition's Compfile `red.*` block
 control (and what is not selectable)? What does the deploy push to red01, and what
 happens if a field the deploy meant to set is missing from the pushed file? What
-does teardown do with the red VM? Two tests in the wider suite fail on this machine
-(`test_local_python_spawns`, `test_scrim_defects`) — they fail identically at
-upstream `accd3ba`, so they are pre-existing; confirm that and do not "fix" them.
+does teardown do with the red VM?
 
 ## Step 6 — verdict
 

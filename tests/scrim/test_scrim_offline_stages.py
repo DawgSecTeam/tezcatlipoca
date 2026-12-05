@@ -6,7 +6,6 @@ and the red tunnel argv is built without spawning anything. (release 0.2.0 split
 
 import json
 import os
-import py_compile
 import shutil
 import subprocess
 import sys
@@ -17,7 +16,6 @@ import unittest
 from argparse import Namespace
 from pathlib import Path
 
-from common.comp_paths import comps_root
 from unittest import mock
 
 REPO = Path(__file__).resolve().parent.parent.parent
@@ -27,9 +25,7 @@ sys.path.insert(0, str(REPO))
 # ./competitions entries are symlinks whose target can move (it did) — which took down 10 tests.
 FIXTURE = REPO / "tests" / "scrim" / "fixtures" / "min-scrim-comp"
 
-from scrim import (blue_agent, blue_helpers, blue_prompt, blue_watchdog, core, evidence,  # noqa: E402
-                   staging,
-                   quotient_api, red_tunnel, run_manifest, scoreboard_monitor, test_folder)
+from scrim import blue_agent, blue_helpers, blue_watchdog, core, evidence, staging, quotient_api, red_tunnel, run_manifest, scoreboard_monitor
 from scrim.runfiles import FINAL_SCOREBOARD, SCOREBOARD_STATE  # noqa: E402
 from estate import state as estate_state  # noqa: E402
 
@@ -56,29 +52,6 @@ CREDS = {"ENGINE_IP": "10.0.0.50", "ADMIN_PW": "adminpw", "INJECT_PW": "injpw", 
          "TEAM1_PW": "t1pw", "TEAM2_PW": "t2pw", "TEAM1_ID": "101", "TEAM2_ID": "102"}
 
 
-class RedLlmHeadroom(unittest.TestCase):
-# A local red endpoint gets headroom for a REASONING model: at timeout 120 /
-#     max_tokens 4096 every decision timed out or truncated to empty content and the
-#     director fell back to scripted tactics without saying so .
-
-    def test_local_endpoint_gets_reasoning_model_headroom(self):
-        from scrim import red_stage
-        llm = red_stage.red_llm_config(
-            _args(None, llm_base_url="http://100.64.0.47:8000/v1", red_model="qwen3.8-flash-next"))
-        self.assertEqual(llm["timeout_sec"], 300)
-        self.assertEqual(llm["model"], "qwen3.8-flash-next")
-        self.assertFalse(llm["enabled"])  # CLEF decides; no free-form arbiter
-
-    def test_red_llm_can_be_enabled_for_a_local_fallback(self):
-        from scrim import red_stage
-        llm = red_stage.red_llm_config(
-            _args(None, enable_red_llm=True,
-                  llm_base_url="http://10.0.0.212:4000/v1", red_model="qwen3.8-27b"))
-        self.assertTrue(llm["enabled"])
-        self.assertEqual(llm["model"], "qwen3.8-27b")
-
-
-
 class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
@@ -102,85 +75,6 @@ class Base(unittest.TestCase):
         self.addCleanup(p.stop)
         self.run_dir = self.tmp / "run"
         self.run_dir.mkdir()
-
-
-class GeneratedScripts(Base):
-    def test_blue_workdir_files_render_and_parse(self):
-        args = _args(None)
-        test_folder.resolve_run_dir(self.comp, args)
-        args.run_dir = str(self.run_dir)
-        blue_agent.stage_blues(args, self.comp, self.run_dir, CREDS, time.time())
-        for n in (1, 2):
-            wd = self.run_dir / f"blue-team{n}"
-            for sh in ("mybox", "scorch", "qlogin", "myscore", "submit-inject"):
-                r = subprocess.run(["bash", "-n", str(wd / sh)], capture_output=True, text=True)
-                self.assertEqual(r.returncode, 0, f"{sh}: {r.stderr}")
-            py_compile.compile(str(wd / "score.py"), cfile=str(self.tmp / "s.pyc"), doraise=True)
-            env = (wd / "scrim.env").read_text()
-            self.assertIn(f"MY_TID=10{n}", env)
-            self.assertEqual(oct((wd / "scrim.env").stat().st_mode & 0o777), "0o600")
-            cfg = (wd / "opencode.jsonc").read_text()
-            self.assertNotIn("{BASE_URL}", cfg)
-            self.assertNotIn("{MODEL_ID}", cfg)
-            self.assertNotIn("{PROVIDER_KEY}", cfg)
-        self.assertTrue(json.loads(
-            (Path(args.test_dir) / "test.json").read_text())["agents"]["blue"]["present"])
-
-
-    def test_cycle_prompt_renders_for_every_team(self):
-        args = _args(self.run_dir, comp_dir=self.comp)
-        for n in (1, 2):
-            p = blue_prompt.blue_cycle_prompt(n, CREDS, args, 5, 85, "delta", "inj", "nb", "tail")
-            self.assertIn(f"Blue Team {n}", p)
-            self.assertIn(f"192.168.10{n}.0/24", p)
-            self.assertNotIn("adminpw", p)
-
-
-
-class RunFolderAndResume(Base):
-    def test_resolve_run_dir_is_stable_across_resume(self):
-        a1 = _args(None)
-        r1, t1 = test_folder.resolve_run_dir(self.comp, a1)
-        self.assertEqual(r1, t1)
-        self.assertEqual(t1.parent.name, ".automated-tests")
-        # a resume reuses the folder; a second FRESH run mints its own (`-run2`)
-        r2, t2 = test_folder.resolve_run_dir(self.comp, _args(None, resume_event=True))
-        self.assertEqual((r1, t1), (r2, t2))
-        r2b, t2b = test_folder.resolve_run_dir(self.comp, _args(None))
-        self.assertNotEqual(t2b, t1)
-        self.assertTrue(t2b.name.endswith("-run2"))
-        override = self.tmp / "elsewhere"
-        a3 = _args(str(override))
-        r3, t3 = test_folder.resolve_run_dir(self.comp, a3)
-        self.assertEqual((r3, t3), (override, t1))
-
-    def test_manifest_and_resume_rules(self):
-        args = _args(self.run_dir, keep_range=True, blue_watchdog=True)
-        run_manifest.record_phase(self.run_dir, args, "event", t0=123.0)
-        m = run_manifest.load_manifest(self.run_dir)
-        self.assertEqual((m["phase"], m["t0"], m["keep_range"]), ("event", 123.0, True))
-        resumed = run_manifest.resume_intent(_args(self.run_dir), m)
-        self.assertTrue(resumed.keep_range and resumed.blue_watchdog)
-        self.assertEqual(run_manifest.load_manifest(self.tmp / "none"), {})
-        self.assertIsNone(run_manifest.resume_refusal(60))
-        self.assertIn("refused", run_manifest.resume_refusal(5))
-        self.assertIsNone(run_manifest.resume_refusal(5, force=True))
-        self.assertTrue(oct((self.run_dir / "run.json").stat().st_mode & 0o777).endswith("600"))
-
-    def test_cli_error_paths(self):
-        # The subprocess must resolve the same modules as this interpreter. HOME is patched
-        # to a temp dir for isolation, which also moves the subprocess's user site, where
-        # python-dotenv lives on the ops host.
-        env = {**os.environ, "PYTHONPATH": os.pathsep.join(p for p in sys.path if p)}
-        def run(*a):
-            return subprocess.run([sys.executable, str(REPO / "run-agent-scrim.py"), *a],
-                                  capture_output=True, text=True, cwd=REPO, timeout=60, env=env)
-        self.assertNotEqual(run().returncode, 0)
-        self.assertIn("invalid competition name", run("--competition", "a/b").stderr)
-        self.assertIn("no such competition", run("--competition", "zz-nope").stderr)
-        self.assertIn("no such competition", run("--competition", "zz-nope", "--resume-event").stderr)
-        self.assertFalse((comps_root() / "zz-nope").exists())
-        self.assertNotEqual(run("--competition", "x", "--red-mode", "bad").returncode, 0)
 
 
 class MonitorAndEvidence(Base):

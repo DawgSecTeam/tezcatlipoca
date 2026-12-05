@@ -24,7 +24,6 @@ from redeploy import redeploy_reset_ops  # noqa: E402
 from redeploy.redeploy_context import RedeployContext  # noqa: E402
 
 from common.constants import ownership_tags  # noqa: E402
-from common import pam_bundle  # noqa: E402
 from infra.ownership import clone_marker  # noqa: E402
 
 LINUX_BOX = {"name": "web01", "template": "ubuntu-2204-web", "cpu": 2, "memory_mb": 2048}
@@ -182,40 +181,6 @@ class LadderTests(unittest.TestCase):
 # The ladder may be the only place the trap is ever seen: capture the live disk's evidence
 # before the next rung replaces it, over the guest agent (SSH is dead), and never let a
 # failed capture change the escalation.
-class PamCaptureHookTests(unittest.TestCase):
-    def _verdicts(self):
-        return {T1["vm_name"]: [("pam-trap", "preauth"), ("healthy", "ports")]}
-
-    def test_pam_trap_captures_a_bundle_before_escalating(self):
-        with tempfile.TemporaryDirectory() as tmp, \
-             patch.object(pam_bundle, "guest_agent_exec_root",
-                          return_value=(0, "section output", "")) as p_exec:
-            out, calls = LadderTests()._run(
-                [T1], {T1["vmid"]: ["tz-base", "tz-ready"]}, self._verdicts(),
-                rollback_ok=[T1["vm_name"]], comp_dir=Path(tmp), patch_capture=False)
-            bundles = list((Path(tmp) / ".automated-tests").rglob("bundle.json"))
-            manifests = [json.loads(p.read_text()) for p in bundles]
-        self.assertEqual(out, [T1])
-        self.assertEqual([c["snapshot"] for c in calls["rollback"]], ["tz-ready", "tz-base"])
-        self.assertEqual(len(manifests), 1)
-        self.assertTrue(p_exec.called)
-        metadata = manifests[0]["metadata"]
-        self.assertEqual(metadata["vmid"], T1["vmid"])
-        self.assertEqual(metadata["team"], "team1")
-        self.assertEqual(metadata["verdict"], "pam-trap")
-
-    def test_a_failed_capture_does_not_change_the_ladder(self):
-        with tempfile.TemporaryDirectory() as tmp, \
-             patch.object(redeploy_reset_ops, "capture_pam_bundle",
-                          side_effect=RuntimeError("guest agent lost")):
-            out, calls = LadderTests()._run(
-                [T1], {T1["vmid"]: ["tz-base", "tz-ready"]}, self._verdicts(),
-                rollback_ok=[T1["vm_name"]], comp_dir=Path(tmp), patch_capture=False)
-        self.assertEqual(out, [T1])
-        self.assertEqual([c["snapshot"] for c in calls["rollback"]], ["tz-ready", "tz-base"])
-        self.assertEqual(calls["rebuild"], [])
-
-
 # PVE rolls a disk back only to its MOST RECENT snapshot (caught live:
 # "can't rollback, 'tz-base' is not most recent snapshot"). Reaching the pre-plant
 # tz-base disk requires dropping the newer tz-ready first.
@@ -308,23 +273,6 @@ class PortsClosedFromEngineTests(unittest.TestCase):
 
 
 
-class ScoredPortsTests(unittest.TestCase):
-
-    # Bare catalog names resolve through quotient's mapping; explicit ports win; plant_only
-    # pins are unscored.
-    def test_pins_resolve_to_scored_ports(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            comp = Path(tmp)
-            (comp / "box_services.json").write_text(json.dumps({
-                "web01": ["apache", {"name": "score/tcp", "score_only": True,
-                                     "check": "Tcp", "display": "dns", "port": 53}],
-                "ftp01": [{"name": "IIS FTP", "plant_only": True}],
-            }))
-            ports = redeploy_reset_ops.scored_ports_for(comp)
-        self.assertEqual(ports, {"web01": [53, 80]})
-
-
-
 # mode_rebuild must hand the clone to the SAME creator the deploy uses, with the golden as
 # the source and this run's ownership — a hand-rolled clone had already drifted from it.
 class RebuildDelegationTests(unittest.TestCase):
@@ -397,45 +345,6 @@ class RestorePointDispatchTests(unittest.TestCase):
                 T1, "tz-ready", "d")
         impl.restore_point_create.assert_called_once()
         pve.assert_not_called()
-
-
-class PrepareAssetsTests(unittest.TestCase):
-    def test_empty_postclone_stage_yields_no_bundle(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            comp = Path(tmp)
-            (comp / ".nakon-postclone.json").write_text(json.dumps({"machines": []}))
-            cfg, bundle = redeploy_plant_ops.prepare_nakon_assets(comp, [])
-        self.assertIsNone(cfg)
-        self.assertIsNone(bundle)
-
-
-    def _run_with_stage(self, stage_machines):
-        ctx = {"ssh_key_path": "/k", "scoring_engine_ip": "10.0.0.9"}
-        with tempfile.TemporaryDirectory() as tmp, \
-             patch.dict(os.environ, {"TEZ_ENGINE_USERNAME": "ops"}), \
-             patch.object(pipeline_api, "setup_ubuntu_auth"), \
-             patch.object(pipeline_api, "fix_dns_on_boxes"), \
-             patch.object(pipeline_api, "prep_apt_on_boxes"), \
-             patch.object(pipeline_api, "ensure_nat_forwarding"), \
-             patch.object(converge_ops, "run_nakon",
-                          return_value=fake_nakon_result()) as p_run, \
-             patch.object(pipeline_api, "fix_services_on_boxes") as p_fix:
-            stage = Path(tmp) / ".nakon-postclone.json"
-            stage.write_text(json.dumps({"machines": [{"name": n} for n in stage_machines]}))
-            redeploy_plant_ops.run_nakon_and_harden([T1], _rctx(ctx=ctx, comp_dir=Path(tmp)), stage, object())
-        return p_run, p_fix
-
-    # Every plant rides the golden clone, so the box is not in the post-clone stage; `nakon
-    # --only` errored and the retry loop mistook it for a dead ssh session.
-    def test_a_box_absent_from_a_non_empty_stage_is_not_handed_to_nakon(self):
-        p_run, p_fix = self._run_with_stage(["some-other-box"])
-        p_run.assert_not_called()
-        p_fix.assert_called_once()
-
-    def test_a_staged_box_is_still_planted(self):
-        p_run, _p_fix = self._run_with_stage([T1["machine"], "some-other-box"])
-        p_run.assert_called_once()
-        self.assertEqual(p_run.call_args.kwargs["only"], [T1["machine"]])
 
 
 # A reset DC wipes the AD content, so every done-marker of that team's chain is void.

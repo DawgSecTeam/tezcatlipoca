@@ -1,12 +1,6 @@
-"""Both shipped packets, end to end and offline: compile -> the deploy's input loaders and
-secret mint -> credentials.txt -> the verifier's --packet gates -> nakon machine lists.
-
-test_packet_compile.py covers the compiler in isolation and test_verify_gates.py the gates with
-hand-made credentials. This stitches them with the REAL compiled bundle so a field the compiler
-emits and a loader/gate stopped reading (or the reverse) shows up here."""
+"""A compiled packet can be loaded, minted and verified offline."""
 
 import json
-import os
 import sys
 import tempfile
 import unittest
@@ -18,62 +12,20 @@ _REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(_REPO))
 
 from config import packet_ops  # noqa: E402
-from common.comp_paths import comps_root  # noqa: E402
+from test_packet_compile import PROFILE
 from deploy_lib import inputs as dl_inputs  # noqa: E402
 from deploy_lib import secrets as dl_secrets  # noqa: E402
 from deploy_lib.context import DeployContext  # noqa: E402
 from deploy_lib.phases import finish  # noqa: E402
 from verifier import packet as vpacket  # noqa: E402
 
-# The reference packets ship in the tezcatlipoca-competitions repo (beside their comp
-# definitions); this pipeline test needs that checkout present.
-PACKETS = ("cde-2026", "maccdc-q-2026")
-_expect_packets = unittest.skipUnless(
-    (comps_root() / PACKETS[0] / "packet.yaml").exists(),
-    "packet.yaml lives in the tezcatlipoca-competitions repo")
-
-
-def _compile(root, name):
-    path = comps_root() / name / "packet.yaml"
-    profile = packet_ops.load_profile(path)
-    comps = Path(root) / "competitions"
-    comps.mkdir(exist_ok=True)
-    comp_dir, _fidelity, _wrote = packet_ops.compile_profile(path, comps)
-    return profile, Path(comp_dir)
-
-
-@_expect_packets
 class PacketPipelineOffline(unittest.TestCase):
-    def _each(self):
-        out = []
-        for name in PACKETS:
-            tmp = tempfile.TemporaryDirectory()
-            self.addCleanup(tmp.cleanup)
-            out.append((name, tmp.name))
-        return out
-
-    def test_compile_outputs_are_loadable_by_the_deploy(self):
-        for name, root in self._each():
-          with self.subTest(packet=name):
-            profile, comp = _compile(root, name)
-            for rel in ("Compfile", "boxes.json", "box_services.json", "users.json",
-                        "passwords.json", "packet-fidelity.md"):
-                self.assertTrue((comp / rel).exists(), rel)
-            for secret in ("passwords.json", "box_baseline.json", "domain_accounts.json"):
-                if (comp / secret).exists():
-                    self.assertEqual((comp / secret).stat().st_mode & 0o777, 0o600, secret)
-            dctx = DeployContext()
-            dl_inputs.load_competition_spec(dctx, comp)
-            self.assertEqual(dctx.box_username, profile["credentials"]["box_username"])
-            self.assertEqual([b["name"] for b in dctx.boxes],
-                             [b["name"] for b in profile["boxes"]])
-            # every box template is a non-empty name; deploy preflight resolves it later
-            self.assertTrue(all(b.get("template") for b in dctx.boxes))
-
-    def test_secret_mint_keeps_packet_credentials_and_verify_gate_passes(self):
-        for name, root in self._each():
-          with self.subTest(packet=name):
-            profile, comp = _compile(root, name)
+    def test_compiled_credentials_roundtrip_through_deploy_and_verify(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "packet.yaml"
+            path.write_text(PROFILE)
+            profile = packet_ops.load_profile(path)
+            comp, _, _ = packet_ops.compile_profile(path, root)
             dctx = DeployContext(state_path=comp / "estate-state.json", previous_state={},
                                  resuming=False, state={"last_phase": 0},
                                  teams={"team1": {"identifier": "101", "password": "tp"}},

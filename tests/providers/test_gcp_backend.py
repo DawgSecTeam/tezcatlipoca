@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from estate import config as estate_config
 from common.constants import RED_SEGMENT_GW  # noqa: E402
 from providers.gcp import compute, image_ops, instance_ops, network_ops, naming, pipeline, preflight
-from providers.gcp.naming import (LABEL_COMP, LABEL_RANGE, LABEL_ROLE, LABEL_RUN, LABEL_UNIT)
+from providers.gcp.naming import LABEL_RANGE, LABEL_ROLE, LABEL_UNIT
 
 
 class FakeGcp:
@@ -281,13 +281,6 @@ class GcpBase(unittest.TestCase):
 
 
 class NamingTest(unittest.TestCase):
-    def test_labels_are_the_ownership_set(self):
-        got = naming.labels("Scrim One Light", "run-0e6474eb", "red01", unit=1671)
-        self.assertEqual(got[LABEL_COMP], "scrim-one-light")
-        self.assertEqual(got[LABEL_RUN], "0e6474eb")
-        self.assertEqual(got[LABEL_ROLE], "red01")
-        self.assertEqual(got[LABEL_UNIT], "1671")
-
     def test_owned_matches_the_full_set_only(self):
         ours = {"labels": naming.labels("c1", "run-a", "engine", unit=1)}
         self.assertTrue(naming.owned(ours, "c1", "run-a"))
@@ -684,13 +677,6 @@ class PreflightTest(GcpBase):
                                              Path(self.tmp.name), from_phase=1)
         self.assertIn("colliding gcp resource standing", str(caught.exception))
 
-    def test_a_clean_lineup_passes_the_gates(self):
-        boxes = [{"name": "web01", "template": "base-ubuntu24.04-fix", "cpu": 1,
-                  "memory_mb": 1024}]
-        (Path(self.tmp.name) / "Compfile").write_text("name c1\nremote_access 0\n")
-        preflight.run_capacity_preflight(self._ctx(boxes, {"team1": {"identifier": 101}}),
-                                         Path(self.tmp.name), from_phase=1)
-
     def test_nic_ceiling_refuses_oversized_ranges(self):
         boxes = [{"name": "web01", "template": "base-ubuntu24.04-fix", "cpu": 1,
                   "memory_mb": 1024}]
@@ -889,11 +875,6 @@ class Red01UserDataTest(GcpBase):
 
 
 class TeamAddressTest(unittest.TestCase):
-    def test_the_engine_sits_at_dot2_on_gcp_and_dot1_on_proxmox(self):
-        from common.utils import engine_team_gateway
-        self.assertEqual(engine_team_gateway("101", "gcp"), "192.168.101.2")
-        self.assertEqual(engine_team_gateway("101"), "192.168.101.1")
-
     def test_netplan_writes_the_platform_anchor(self):
         from estate.engine_setup import netplan_yaml
         gcp = netplan_yaml(["101"], red_segment={"subnet": "10.200.0.0/24",

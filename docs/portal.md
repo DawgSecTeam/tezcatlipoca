@@ -146,9 +146,8 @@ re-run `python3 create-competition.py --competition <comp> --from-phase 8 --yes`
 
 `portal/frontend/` shares the dashboard's stack and UI kit by in-tree copy (the image builds on
 `portal/` alone, so no cross-tree imports); nothing drift-checks the copies. noVNC is pinned to
-its GitHub release tarball with an integrity hash (`tests/portal/test_portal_frontend.py`), not
-the npm package: the `lib/` build is CommonJS with a top-level `await`, which Vite rejects, while
-the release source's ES modules build cleanly. The image builds the UI itself (`npm ci` +
+its GitHub release tarball with an integrity hash in `portal/frontend/package-lock.json`. The
+release source provides ES modules that Vite can build. The image builds the UI itself (`npm ci` +
 `vite build`, Dockerfile stage 1), so a deploy host needs no Node. Local dev:
 `cd portal/frontend && npm install && npm run dev` (Vite proxies `/api`, `/healthz` and the
 console websocket to `127.0.0.1:8443` — a local uvicorn portal, or a real engine's portal over

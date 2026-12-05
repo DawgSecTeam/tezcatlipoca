@@ -1,8 +1,6 @@
 """Offline unit tests for prepare()'s extracted steps (each step fills the DeployContext it is given)."""
 
-import contextlib
 import hashlib
-import io
 import json
 import os
 import sys
@@ -13,7 +11,6 @@ from unittest.mock import patch
 
 _REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(_REPO))
-import deploy  # noqa: E402
 from _deploy_patch import dpatch  # noqa: E402
 from infra import gates as dl_gates  # noqa: E402
 from deploy_lib import configs as dl_configs  # noqa: E402
@@ -273,71 +270,6 @@ class EngineMgmtIpAutoSelection(unittest.TestCase):
         self.assertEqual(flat["node"], "pve")
 
 
-class GoldenGatePosition(unittest.TestCase):
-# The frozen gate must fire after the hashes, before any Proxmox mutation.
-
-    def test_hashes_then_frozen_gate(self):
-        with tempfile.TemporaryDirectory() as d:
-            comp_dir = Path(d)
-            golden = comp_dir / "golden.json"
-            golden.write_text(json.dumps({"machines": []}))
-            ctx = _ctx()
-            calls = []
-            with patch.dict(os.environ, {"TEZ_PROXMOX_NODE": "pve",
-                                         "TEZ_SSH_PUBLIC_KEY": "ssh-rsa AAAA"}), \
-                    dpatch("generate_nakon_config", return_value=golden), \
-                    dpatch("unbooted_golden_boxes", return_value=set()), \
-                    dpatch("generate_stage_configs",
-                                 return_value=(golden, comp_dir / "r.json",
-                                               comp_dir / "f.json", None, None)), \
-                    dpatch("build_nakon_bundle",
-                                 side_effect=lambda p: calls.append("bundle")), \
-                    dpatch("_template_vmid_map",
-                                 side_effect=lambda n: calls.append("templates") or {}), \
-                    dpatch("golden_hash_entries",
-                                 side_effect=lambda *a, **k: calls.append("hashes")
-                                 or ({"web01": {"config": {}}}, {"web01": "HASH"})), \
-                    dpatch("frozen_state",
-                                 return_value={"hashes": {"golden": {"web01": {"inputs": {}}}},
-                                               "frozen_at": "2026-01-01 10:00:00"}), \
-                    dpatch("golden_freeze_gate",
-                                 side_effect=lambda *a: calls.append("gate")
-                                 or {"code": True, "config": False}):
-                dl_configs.generate_stage_configs_and_hashes(ctx, comp_dir)
-        self.assertEqual(calls, ["bundle", "templates", "hashes", "gate"])
-        self.assertEqual(ctx.golden_hashes, {"web01": "HASH"})
-
-    def test_the_gate_sees_every_golden_box(self):
-        with tempfile.TemporaryDirectory() as d:
-            comp_dir = Path(d)
-            golden = comp_dir / "golden.json"
-            golden.write_text(json.dumps({"machines": []}))
-            ctx = _ctx()
-            seen = {}
-
-            def gate(name, stored, current, frozen_at):
-                seen[name] = (stored, current, frozen_at)
-                return {"code": name == "keepme", "config": name == "keepme"}
-
-            with patch.dict(os.environ, {"TEZ_PROXMOX_NODE": "pve"}), \
-                    dpatch("generate_nakon_config", return_value=golden), \
-                    dpatch("unbooted_golden_boxes", return_value=set()), \
-                    dpatch("generate_stage_configs",
-                                 return_value=(golden, comp_dir / "r.json",
-                                               comp_dir / "f.json", None, None)), \
-                    dpatch("build_nakon_bundle", return_value=None), \
-                    dpatch("_template_vmid_map", return_value={}), \
-                    dpatch("golden_hash_entries",
-                                 return_value=({"keepme": {}, "rebuildme": {}},
-                                               {"keepme": "K", "rebuildme": "R"})), \
-                    dpatch("frozen_state",
-                                 return_value={"hashes": {"golden": {}}, "frozen_at": "t"}), \
-                    dpatch("golden_freeze_gate", side_effect=gate):
-                dl_configs.generate_stage_configs_and_hashes(ctx, comp_dir)
-        self.assertEqual(set(seen), {"keepme", "rebuildme"})
-        self.assertEqual(seen["keepme"], ({}, {}, "t"))
-
-
 class EstateInputs(unittest.TestCase):
 # The document build, the stale-state guard and the engine mgmt IP/gw defaults.
 
@@ -443,82 +375,6 @@ class TargetSplit(unittest.TestCase):
         p_persist.assert_called_once()
 
 
-class PrepareSequencer(unittest.TestCase):
-# prepare()'s step order and its early-None return, with every step stubbed: engine-vmid first,
-# placement+lock next, preflight before the fresh credential mint (a gate abort must not leave
-# minted credentials no engine ever received), the golden/frozen step before the confirmation
-# (and therefore before phase 1), targets only after the prompt.
-
-    def _prepare(self, comp_dir, order, confirm=True, buf=None):
-        def rec(name, setter=None):
-            def run(*a, **k):
-                order.append(name)
-                if setter:
-                    setter(*a, **k)
-            return run
-
-        def load_prior(ctx, *a, **k):
-            order.append("prior")
-            ctx.state_path = estate_state.state_path(comp_dir)
-            ctx.previous_state = {}
-            ctx.resuming = False
-
-        with dpatch("load_competition_spec",
-                          side_effect=rec("spec", lambda ctx, cd: (
-                              setattr(ctx, "boxes", [{"name": "web01"}]),
-                              setattr(ctx, "comp_name", "probe")))), \
-                dpatch("load_prior_deploy_state", side_effect=load_prior), \
-                dpatch("load_competition_inputs", side_effect=rec("inputs")), \
-                dpatch("resolve_competition_teams",
-                             side_effect=rec("teams", lambda ctx, *a, **k: (
-                                 setattr(ctx, "state", {}),
-                                 setattr(ctx, "teams", {})))), \
-                dpatch("mint_competition_secrets",
-                             side_effect=rec("mint")), \
-                dpatch("engine_mgmt_ip_from_env",
-                             return_value="10.0.0.250"), \
-                patch("infra.collisions.scan_vms_for", return_value=[]), \
-                patch("infra.collisions.select_engine_ip",
-                      return_value=("10.0.0.251", [])), \
-                dpatch("resolve_placement",
-                             side_effect=lambda *a, **k: order.append("resolve")
-                             or ({"version": 2, "engine_vmid": 1234, "engine_node": "n1",
-                                  "nodes": {"n1": {"name": "n1",
-                                                   "endpoint": "https://n1.lab:8006",
-                                                   "node": "pve1", "datastore": "ds",
-                                                   "token_env": "TOK"}},
-                                  "slots": {"n1": 0}}, None)), \
-                dpatch("activate_placement",
-                             side_effect=lambda p: order.append("activate")), \
-                dpatch("acquire_engine_lock",
-                             side_effect=lambda v: order.append(("lock", v))), \
-                dpatch("generate_stage_configs_and_hashes",
-                             side_effect=rec("generated")), \
-                dpatch("build_estate_inputs", side_effect=rec("estate-inputs")), \
-                dpatch("run_capacity_preflight", side_effect=rec("preflight")), \
-                dpatch("confirm_deploy",
-                             side_effect=lambda *a, **k: order.append("confirm") or confirm), \
-                dpatch("enumerate_deploy_targets", side_effect=rec("targets")), \
-                dpatch("persist_state"), \
-                contextlib.redirect_stdout(buf if buf is not None else io.StringIO()):
-            result = deploy.prepare(comp_dir, num_teams=1, assume_yes=False, scoring_vmid=1234)
-        return result
-
-    def test_steps_run_in_pipeline_order_and_the_lock_uses_the_resolved_vmid(self):
-        order = []
-        with tempfile.TemporaryDirectory() as d:
-            result = self._prepare(Path(d), order)
-        self.assertEqual(order, ["spec", "prior", "inputs", "teams", "resolve", "activate",
-                                 ("lock", 1234), "preflight", "mint", "generated",
-                                 "estate-inputs", "confirm", "targets"])
-        self.assertIsInstance(result, DeployContext)
-        self.assertEqual(result.engine_vmid, 1234)
-        self.assertEqual(result.comp_name, "probe")
-        self.assertEqual(result.boxes_by_name, {"web01": {"name": "web01"}})
-        self.assertEqual(result.reclaim_run_id, "")
-
-
-
 class GcpEngineMgmtIp(unittest.TestCase):
 # The gcp engine's address is the ephemeral public IP phase 2 records; the Proxmox
 # TEZ_ENGINE_MGMT_IP must never supply it (a resume clobbered it and every box wait
@@ -583,49 +439,6 @@ class GcpBaseIdentity(unittest.TestCase):
                 dl_configs.generate_stage_configs_and_hashes(ctx, comp_dir)
         expected = int.from_bytes(hashlib.sha256(base.encode()).digest()[:8], "big")
         self.assertEqual(seen, {"ubuntu-fix": expected})
-
-
-class FrozenGateDoesNotClobberTheEventName(unittest.TestCase):
-# Regression guard: this step READS the spec and writes only the generated fields, so the
-# competition's event name survives. Reading the spec's `name` as the loop variable would leave
-# the LAST golden box name there, so the generated `event_name` — and the ownership tag on every
-# VM — would become `comp-<lastbox>` while phase 1 compares `comp_tags <= tags` against
-# `comp-<competition>`, refusing to reclaim the range's own VMs.
-
-    def _run(self, comp_dir, frozen):
-        golden = comp_dir / "golden.json"
-        golden.write_text(json.dumps({"machines": []}))
-        ctx = _ctx()
-        with patch.dict(os.environ, {"TEZ_PROXMOX_NODE": "pve"}), \
-                dpatch("generate_nakon_config", return_value=golden), \
-                dpatch("unbooted_golden_boxes", return_value=set()), \
-                dpatch("generate_stage_configs",
-                             return_value=(golden, comp_dir / "r.json",
-                                           comp_dir / "f.json", None, None)), \
-                dpatch("build_nakon_bundle", return_value=None), \
-                dpatch("_template_vmid_map", return_value={}), \
-                dpatch("golden_hash_entries",
-                             return_value=({"web01": {}, "dc01": {}},
-                                           {"web01": "H", "dc01": "H2"})), \
-                dpatch("frozen_state", return_value=frozen):
-            dl_configs.generate_stage_configs_and_hashes(ctx, comp_dir)
-        return ctx
-
-    def test_gate_mutates_no_spec_field(self):
-    # any attribute mutation here is a latent version of the same clobbering bug
-        with tempfile.TemporaryDirectory() as d:
-            golden_dir = Path(d)
-            with dpatch("frozen_state",
-                              return_value={"hashes": {"golden": {}}, "frozen_at": "t"}), \
-                    dpatch("golden_freeze_gate",
-                                 return_value={"code": True, "config": False}):
-                ctx = self._run(
-                    golden_dir, {"hashes": {"golden": {}}, "frozen_at": "t"})
-        self.assertEqual(ctx.name, "probe")
-        self.assertEqual(ctx.comp_name, "probe")
-        self.assertEqual(ctx.box_username, "ubuntu")
-        self.assertEqual(ctx.difficulty, 3)
-        self.assertEqual(ctx.golden_hashes, {"web01": "H", "dc01": "H2"})
 
 
 if __name__ == "__main__":

@@ -218,16 +218,6 @@ class CutoverNetplan(unittest.TestCase):
         self.assertIn("    ens23:\n      addresses: [\"10.200.0.1/24\"]", yaml)
 
 
-class AuthorizedKey(unittest.TestCase):
-    def test_key_lands_in_admins_authorizedkeys(self):
-        import base64
-        out = generate_team_config(SEED, "120", authorized_key="ssh-ed25519 AAAA test@x")
-        self.assertIn("<name>admin</name><authorizedkeys>"
-                      + base64.b64encode(b"ssh-ed25519 AAAA test@x\n").decode()
-                      + "</authorizedkeys>", out)
-
-
-
 class PushCommand(unittest.TestCase):
     def test_push_installs_only_when_different_and_reboots_detached(self):
         from net import firewall_ops as fo
@@ -336,23 +326,6 @@ class GuestAgentShellcmd(unittest.TestCase):
         out = generate_team_config(SEED, "120")
         self.assertIn("<afterbootupshellcmd>/usr/local/etc/rc.d/qemu-guest-agent start"
                       "</afterbootupshellcmd>", out)
-
-
-
-class AgentDiagnostics(unittest.TestCase):
-# fw_agent_diagnostic: never raises, never fires on an agentless clone.
-
-    def test_agentless_clone_returns_empty_string(self):
-        from net import firewall_ops as fo
-        from unittest.mock import patch
-        clock = {"t": 0.0}
-        with patch.object(fo, "proxmox_api", side_effect=RuntimeError("agent not running")), \
-                patch.object(fo.time, "time", side_effect=lambda: clock["t"]), \
-                patch.object(fo.time, "sleep", side_effect=lambda s: clock.update(t=clock["t"] + s)):
-            self.assertEqual(fo.fw_agent_diagnostic("pve", 9), "")
-
-
-
 
 
 

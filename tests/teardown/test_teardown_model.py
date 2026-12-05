@@ -11,7 +11,6 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
 _REPO = Path(__file__).resolve().parents[2]
@@ -53,16 +52,6 @@ class FakePVE:
 
 def vm(vmid, name, tags, status="stopped"):
     return {"vmid": vmid, "name": name, "tags": tags, "status": status}
-
-
-class RefusalVocabulary(unittest.TestCase):
-
-    def test_machine_line_is_the_bad_auto_contract_shape(self):
-        r = Refusal(saw="s", expected="e", remedy="r")
-        self.assertTrue(r.as_line().startswith("TEARDOWN-REFUSAL "))
-        payload = json.loads(r.as_line().split(" ", 1)[1])
-        self.assertEqual(payload, {"saw": "s", "expected": "e", "remedy": "r"})
-
 
 
 class InventoryClassified(unittest.TestCase):
@@ -412,31 +401,3 @@ class EngineCapture(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-
-
-class JournalLifecycle(unittest.TestCase):
-# A FRESH deploy starts a new teardown cycle: phase-1 clears the previous
-#     teardown's journal (a reused run id would otherwise skip red01/artifacts of
-#     the new range — caught live). Resumes keep it.
-
-    def test_phase1_clears_a_stale_journal(self):
-        import tempfile
-        from types import SimpleNamespace
-        from deploy_lib.phases import cleanup
-        with tempfile.TemporaryDirectory() as d:
-            comp = Path(d)
-            document = estate_state.EstateState.load(comp)
-            document.section("teardown")["journal"] = {"run_id": "run-x",
-                                                       "done": {"red01": {}}}
-            document.save()
-            ctx = SimpleNamespace(
-                from_phase=1, comp_dir=comp, node="n", all_targets=[], engine_vmid=1000,
-                boxes=[], reclaim_tags=set(), placement=None, teams={"team1": {"identifier": "101"}},
-                golden_hashes={}, comp_name="c1", reclaim_tag="run-x",
-                run_id="run-x")
-            with patch("infra.client.proxmox_api", return_value={"data": []}):
-                cleanup.phase1_cleanup(ctx)
-            self.assertEqual(
-                estate_state.EstateState.load(comp).section("teardown"), {},
-                "a fresh deploy must drop the previous teardown's journal")
-

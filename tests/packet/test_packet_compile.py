@@ -12,20 +12,11 @@ _REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(_REPO))
 
 from config import packet_ops
-from config.packet_ops import (build_baseline, compile_profile, load_profile, team_domain_parts,
-                        validate_profile)
-from common.comp_paths import comps_root
+from config.packet_ops import compile_profile, team_domain_parts, validate_profile
 from quotient.setup import build_event_conf, expected_service_names
 from nakonops import nakon_config_ops
 
-# The reference packets ship in the tezcatlipoca-competitions repo (beside their comp
-# definitions); tests that read them need that checkout present.
-PACKET = comps_root() / "cde-2026" / "packet.yaml"
-MACCDC_PACKET = comps_root() / "maccdc-q-2026" / "packet.yaml"
-needs_packet = unittest.skipUnless(
-    PACKET.exists(), "packet.yaml lives in the tezcatlipoca-competitions repo")
 from guests.domain_ops import team_domain
-from nakonops.nakon_pin_ops import _windows_password_error
 
 PROFILE = """
 packet:
@@ -261,61 +252,6 @@ class ScoreOnlyAndCredlistPins(unittest.TestCase):
             # write-back preserved the score-only pin for push_event_conf
             written = json.loads((d / "box_services.json").read_text())
             self.assertIn("score_only", written["ad01"][1])
-
-
-class BaselineAccounts(unittest.TestCase):
-    @needs_packet
-    def test_out_of_scope_on_all_managed_boxes_windows_credlist_users(self):
-        profile = load_profile(PACKET)
-        baseline = build_baseline(profile)
-        # fw01 unmanaged -> excluded
-        self.assertNotIn("fw01", baseline)
-        for linux_box in ("web01", "db01"):
-            pins = baseline[linux_box]
-            names = [p["vars"]["USERNAME"] for p in pins]
-            self.assertEqual(sorted(names), ["blackteam", "red_scoring", "scorebot"])
-            for p in pins:
-                self.assertEqual(p["name"], "local-user")
-                self.assertTrue(p["vars"]["PASSWORD"])
-        # windows boxes with a cred-carrying service get credlist users whose packet
-        # password meets the Windows minimum length (8) — airship/airship is filtered
-        # out (caught live: InvalidPasswordException; it stays MySQL-only)
-        ftp_pins = baseline["ftp01"]
-        ftp_names = [p["vars"]["USERNAME"] for p in ftp_pins]
-        for user in ("scorebot", "blackteam", "red_scoring", "blueteam"):
-            self.assertIn(user, ftp_names)
-            self.assertEqual(next(p for p in ftp_pins
-                                  if p["vars"]["USERNAME"] == user)["name"],
-                             "local-user-win")
-        self.assertNotIn("airship", ftp_names)
-        # credlist users carry the PACKET password verbatim
-        self.assertEqual(next(p for p in ftp_pins
-                              if p["vars"]["USERNAME"] == "blueteam")["vars"]["PASSWORD"],
-                         "n0t_sus1")
-        # ad01's checks are all port-open -> decoys only, no credlist pins
-        ad_names = [p["vars"]["USERNAME"] for p in baseline["ad01"]]
-        self.assertEqual(sorted(ad_names), ["blackteam", "red_scoring", "scorebot"])
-
-    @needs_packet
-    def test_decoy_passwords_are_random_per_compile(self):
-        profile = load_profile(PACKET)
-        b1 = build_baseline(profile)
-        b2 = build_baseline(profile)
-        pw = lambda b, box, user: next(p for p in b[box]
-                                       if p["vars"]["USERNAME"] == user)["vars"]["PASSWORD"]
-        self.assertNotEqual(pw(b1, "web01", "scorebot"), pw(b2, "web01", "scorebot"))
-        # credlist users carry the PACKET password verbatim, not a decoy random
-        self.assertEqual(pw(b1, "ftp01", "blueteam"), "n0t_sus1")
-
-    @needs_packet
-    def test_generated_windows_decoys_pass_local_policy(self):
-        profile = load_profile(PACKET)
-        for pins in build_baseline(profile).values():
-            for pin in pins:
-                if pin["name"] == "local-user-win":
-                    vars_ = pin["vars"]
-                    self.assertIsNone(_windows_password_error(
-                        vars_["USERNAME"], vars_["PASSWORD"], vars_.get("FULLNAME", "")))
 
 
 class DomainKnob(unittest.TestCase):

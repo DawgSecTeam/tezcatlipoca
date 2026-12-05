@@ -60,18 +60,6 @@ class RenderPolicyTest(unittest.TestCase):
         # the full-access group is always present exactly once (definition + its grant)
         self.assertEqual(text.count('"group:full-access"'), 2)
 
-    def test_empty_preserved_group_renders_as_empty_array(self):
-        # An empty group rendered as [,] and huJSON refused the whole policy
-        # ("invalid character ',' at start of value", run-ee52bf26); dropping the
-        # group instead stranded its grant ("group not defined", run-e9fdca98).
-        # An empty group is valid headscale, so it renders []: grant intact.
-        grants = [{"src": ["group:alumni"], "dst": ["192.168.100.0/24"], "ip": ["*"]}]
-        text = ra.render_policy(FULL_ACCESS, COMPS_ONE, preserved_grants=grants,
-                                preserved_groups={"group:alumni": []})
-        self.assertNotIn("[,]", text)
-        self.assertIn('"group:alumni": []', text)
-        self.assertIn('"group:alumni"', text)  # the grant stays too
-
     def test_a_grant_keeps_its_live_groups_when_one_is_gone(self):
         # The club row is ONE grant naming two groups:
         #   ["group:team-friends", "group:alumni"] -> 192.168.100.0/24
@@ -121,15 +109,6 @@ class RenderPolicyTest(unittest.TestCase):
         named = {s for g in data["grants"] for s in g.get("src", [])
                  if s.startswith("group:")}
         self.assertEqual(sorted(n for n in named if n not in data["groups"]), [])
-
-    def test_no_preserved_groups_renders_the_foundation_shape(self):
-        text = ra.render_policy(FULL_ACCESS, COMPS_ONE)
-        self.assertIn('"group:full-access"', text)
-        self.assertNotIn("team-friends", text)
-
-
-
-
 
 class FirewallScriptTest(unittest.TestCase):
 

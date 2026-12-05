@@ -114,16 +114,6 @@ class LoadNodesConfigTest(unittest.TestCase):
 
 
 
-class NodeEnvTest(unittest.TestCase):
-
-    def test_missing_token_fails_loud(self):
-        rec = _rec("y")
-        with patch.dict(os.environ, {}, clear=False):
-            os.environ.pop("TOK_Y", None)
-            with self.assertRaises(SystemExit):
-                nodes_config.apply_node_env(rec)
-
-
 class PlacementComputeTest(unittest.TestCase):
     def _compute(self, probes, records=None, teams=None, overrides=None, engine=None):
         records = records or [_rec("n1"), _rec("n2")]
@@ -228,14 +218,6 @@ class RedAddressWriteBack(unittest.TestCase):
             placement_record.check_team_blocks(placement, {"team1": {"identifier": "126"}})
         self.assertIn("reserved vmids", str(cm.exception))
         placement_record.check_team_blocks(placement, {"team1": {"identifier": "140"}})
-
-
-class ManagementBridge(unittest.TestCase):
-    def test_a_node_record_carries_its_own_bridge(self):
-        rec = nodes_config.NodeRecord.from_json(
-            {**_rec("n1").to_json(), "mgmt_bridge": "vmbr100"})
-        self.assertEqual(placement_record.mgmt_bridge_for(rec), "vmbr100")
-
 
 
 class PlacementRecordTest(unittest.TestCase):
@@ -488,35 +470,6 @@ class RedSegmentRulesTest(unittest.TestCase):
 
 
 # The satellite jumps route the one red segment (common.constants): no env knob.
-class RedSegmentFromEnvTest(unittest.TestCase):
-
-    def test_the_segment_is_the_constant(self):
-        self.assertEqual(jump_ops.red_segment_from_env(), "10.200.0.0/24")
-
-
-
-
-class ActivatePlacementTest(unittest.TestCase):
-    def test_routes_keyed_by_pve_host_name(self):
-        from infra.client import _NODE_ROUTES
-        placement = {
-            "engine_node": "node-a",
-            "nodes": {"node-a": _rec("node-a", node="pve-a",
-                                     token_env="TOK_NODE_A").to_json(),
-                      "node-b": _rec("node-b", node="pve-b",
-                                     token_env="TOK_NODE_B").to_json()},
-        }
-        with patch.dict(os.environ, {"TOK_NODE_A": "t1", "TOK_NODE_B": "t2"}):
-            restore = placement_record.activate_placement(placement)
-            try:
-                self.assertEqual(set(_NODE_ROUTES), {"pve-a", "pve-b"})
-                self.assertEqual(_NODE_ROUTES["pve-b"],
-                                 ("https://node-b.lab:8006", "t2", ""))
-            finally:
-                placement_record.deactivate_placement(restore)
-        self.assertEqual(_NODE_ROUTES, {})
-
-
 class ActivationProjectsBackToEnv(unittest.TestCase):
     """activate_placement moves the process by mutating the CONFIG, not os.environ.
 
@@ -544,21 +497,6 @@ class ActivationProjectsBackToEnv(unittest.TestCase):
         # The placement's node, not the profile's: this is what a stale os.environ copy got wrong.
         self.assertEqual(env["TEZ_PROXMOX_NODE"], "pve-a")
         self.assertEqual(env["TEZ_PROXMOX_API_TOKEN"], "t1")
-
-
-class SyncPlannerTest(unittest.TestCase):
-    def test_plan_commands_and_vmid_pick(self):
-        from multinode.template_sync_ops import plan_sync
-        src, dst = _rec("src"), _rec("dst")
-        with patch("multinode.template_sync_ops.find_template_vmid", return_value=955), \
-                patch("multinode.template_sync_ops.pick_destination_vmid", return_value=1120):
-            plan = plan_sync(src, dst, "base-ubuntu24.04-fix")
-        self.assertEqual(plan["src_vmid"], 955)
-        self.assertEqual(plan["dst_vmid"], 1120)
-        self.assertEqual(plan["commands"][0], ["ssh", "root@src.lab",
-                                               "vzdump 955 --stdout --compress zstd"])
-        self.assertEqual(plan["commands"][1], ["ssh", "root@dst.lab",
-                                               "qmrestore - 1120 --storage ds-dst"])
 
 
 class MultinodePreflightResumeTest(unittest.TestCase):

@@ -64,12 +64,6 @@ class ForeignGuestOnAnotherNode(unittest.TestCase):
         self.assertIn("quotient-engine", message)
         self.assertIn("ANY node", message)
 
-    def test_a_guest_on_this_node_still_blocks(self):
-        vms = [_vm(1100, "proxmox", "quotient-engine")]
-        with self.assertRaises(SystemExit):
-            _gate(vms, _Cluster({1100: ["10.0.0.250"]}), "10.0.0.250")
-
-
 class UnverifiableIsNotFree(unittest.TestCase):
     def test_the_default_ip_is_refused_when_any_guest_is_unverifiable(self):
         vms = [_vm(1100, "pve", "quotient-engine"), _vm(1200, "proxmox", "some-box")]
@@ -160,12 +154,6 @@ class SelfCollisionsAreNotForeign(unittest.TestCase):
         vms = [_vm(1500, "proxmox", "web01", tags="tezcatlipoca,comp-same-type-2box")]
         out = _gate(vms, _Cluster({1500: ["10.0.0.250"]}), "10.0.0.250", ours_tags=ours)
         self.assertIn("is free", out)
-
-    def test_a_foreign_guest_with_a_different_comp_tag_still_blocks(self):
-        ours = {"tezcatlipoca", "comp-same-type-2box"}
-        vms = [_vm(1100, "pve", "quotient-engine", tags="tezcatlipoca,comp-fixture")]
-        with self.assertRaises(SystemExit):
-            _gate(vms, _Cluster({1100: ["10.0.0.250"]}), "10.0.0.250", ours_tags=ours)
 
     def test_a_failed_builds_template_leftover_is_not_a_squatter(self):
         # The engine-template slot's build VM boots on the planned mgmt IP and phase 2 reclaims

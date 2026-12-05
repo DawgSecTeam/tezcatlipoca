@@ -1,8 +1,8 @@
 # Tests
 
-The offline suite is a regression net over the deploy-path helpers, not a pipeline test. It never
-touches Proxmox or GCP, never opens a network connection, and never needs `.env`, credentials,
-container-only packages (`fastapi`/`websockets`/`grpcio`/`protobuf`), or a `vendor/nakon` checkout.
+The driver suite exercises offline lifecycle flows and their underlying contracts. Use synthetic
+fixtures and stub external services at the provider, process, or transport boundary. The suite
+requires no live estate, competition checkout, credentials, or `vendor/nakon` checkout.
 Dependencies and pytest options are declared in [`pyproject.toml`](../pyproject.toml). The real
 integration gate is [`verify-competition.py`](usage-agents.md#verify-competitionpy) against a
 deployed range — nothing in `tests/` replaces it. `tests/` holds one directory per subsystem; the
@@ -70,13 +70,13 @@ pass.
    `tests/hygiene/test_secret_hygiene.py` with a reason — the drift test fails the suite otherwise,
    by design. `NAKON_*`/`VULNDB_*` names are vendored-tool config read by `vendor/nakon`, not this
    repo.
-5. `python3 -m pytest tests/ -q` and confirm the count went up.
+5. Run `python3 -m pytest tests/ -q`. Keep a case when a distinct failure would affect a supported
+   workflow. Extend an existing case when it already drives the same behavior.
 
 ## What the suite deliberately does not do
 
 - No Proxmox/Quotient/nakon integration, no live range, no VM.
-- No end-to-end phase ordering (closest: `test_smoke.py`'s offline `--plan-only`).
-- No timing/performance assertions — budgets are documentation, not tests.
+- No cloud or guest performance benchmarks.
 
 For anything the suite can't reach, the gate is a real deploy plus `verify-competition.py`; see
 [e2e-testing.md](e2e-testing.md).

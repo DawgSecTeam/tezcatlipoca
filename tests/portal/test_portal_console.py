@@ -5,6 +5,8 @@ import sys
 import unittest
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
@@ -13,6 +15,14 @@ from portal.console import ConsoleBroker, ConsoleError, upstream_url  # noqa: E4
 NODE = {"endpoint": "https://203.0.113.10:8006", "pve_node": "proxmox",
         "token": "tezcon-c-run-1@pve!portal=s3cret", "tls_fingerprint": ""}
 BOX = {"name": "web01", "vmid": 1210, "node": "pve150"}
+
+
+@pytest.fixture(autouse=True)
+def _run_fake_proxy_inline(monkeypatch):
+    async def call(function, *args):
+        return function(*args)
+
+    monkeypatch.setattr(asyncio, "to_thread", call)
 
 
 class Clock:
