@@ -3,6 +3,7 @@
 import fcntl
 import os
 import re
+import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -71,17 +72,30 @@ class _FingerprintAdapter(HTTPAdapter):
                                        assert_fingerprint=self._fingerprint, **kw)
 
 
+_SESSIONS = threading.local()
+
+
+def _proxmox_session(fp, ca):
+    cache = getattr(_SESSIONS, "by_key", None)
+    if cache is None:
+        cache = _SESSIONS.by_key = {}
+    key = (fp or "", ca or "")
+    session = cache.get(key)
+    if session is None:
+        session = requests.Session()
+        if fp:
+            session.mount("https://", _FingerprintAdapter(fp))
+        cache[key] = session
+    return session
+
+
 def proxmox_request(method, url, fingerprint=None, **kwargs):
     cfg = config.active()
     fp = fingerprint or cfg.proxmox.tls_fingerprint
     ca = cfg.proxmox.ca_bundle
-    with requests.Session() as session:
-        if fp:
-            session.mount("https://", _FingerprintAdapter(fp))
-            kwargs.setdefault("verify", False)
-        else:
-            kwargs.setdefault("verify", ca or False)
-        return session.request(method, url, **kwargs)
+    session = _proxmox_session(fp, ca)
+    kwargs.setdefault("verify", False if fp else (ca or False))
+    return session.request(method, url, **kwargs)
 
 
 def proxmox_api_for(endpoint, token, method, path, fingerprint=None, **kwargs):
@@ -175,16 +189,23 @@ def node_bridges(node):
             for n in nets if n.get("iface") and n.get("type") in (None, "bridge")}
 
 
-def destroy_bridge_if_exists(node, bridge_name):
+def apply_network(node):
+    """Apply staged PVE network mutations on `node` once."""
+    upid = proxmox_api("PUT", f"/nodes/{node}/network").get("data")
+    if upid:
+        wait_for_proxmox_task(node, upid)
+
+
+def destroy_bridge_if_exists(node, bridge_name, apply=True):
     """PVE DELETE only stages network changes; the apply PUT is what takes the bridge down."""
     try:
         existing = {n.get("iface") for n in proxmox_api("GET", f"/nodes/{node}/network")["data"]}
         if bridge_name not in existing:
             return True
         proxmox_api("DELETE", f"/nodes/{node}/network/{bridge_name}")
-        upid = proxmox_api("PUT", f"/nodes/{node}/network").get("data")
-        if upid:
-            wait_for_proxmox_task(node, upid)
+        if not apply:
+            return True
+        apply_network(node)
         remaining = {n.get("iface") for n in proxmox_api("GET", f"/nodes/{node}/network")["data"]}
         return bridge_name not in remaining
     except requests.exceptions.HTTPError as e:

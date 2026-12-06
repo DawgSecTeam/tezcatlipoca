@@ -235,14 +235,16 @@ class EstateStep(Step):
         document = estate_state.EstateState.load(ctx.comp_dir)
         recorded_templates = bool(document.resources("golden")
                                   or document.resources("engine_template"))
-        summary = impl.destroy_estate(document, full=ctx.full, nodes=ctx.nodes)
+        summary = impl.destroy_estate(document, full=ctx.full, nodes=ctx.nodes,
+                                      keep_red=ctx.keep_red)
         if summary["refused"]:
             return StepResult(self.name, "failed", "; ".join(
                 f"{r['entry']['kind']} {r['entry']['name']}: {r['reason']}"
                 for r in summary["refused"]))
         # A VM created but never recorded (a crash between clone and record) is invisible to the
         # inventory; the run-id-scoped sweep is the net for it.
-        impl.sweep_tagged_leftovers(ctx.nodes, ctx.ownership, keep_templates=not ctx.full)
+        impl.sweep_tagged_leftovers(ctx.nodes, ctx.ownership, keep_templates=not ctx.full,
+                                    keep_red=ctx.keep_red)
         # A range deployed before the inventory existed has no template records, so its
         # goldens and engine template die by vmid math instead. A kept template another run
         # owns is reported and left for that range, never made this teardown's failure.

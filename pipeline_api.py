@@ -12,21 +12,17 @@ from nakonops.nakon_config_ops import generate_stage_configs, os_to_platform
 from nakonops.nakon_run_ops import run_nakon
 from common.ssh_ops import wait_for_boxes_ssh, wait_for_cloud_init
 from estate.engine_setup import engine_ctx
-from infra.lifecycle import take_snapshot
 from common.utils import env_summary
-from common.windows_ops import bootstrap_windows_box
 
 # Re-exports, not unused imports: __all__ suppresses pyflakes and is the contract.
 __all__ = [
     "PER_MACHINE_NAKON_BUDGET",
-    "bootstrap_windows_box",
     "build_nakon_bundle",
     "deploy_domain_configs",
     "ensure_nat_forwarding",
     "env_summary",
     "fix_dns_on_boxes",
     "prep_apt_on_boxes",
-    "take_snapshot",
     "fix_services_on_boxes",
     "generate_stage_configs",
     "os_to_platform",

@@ -153,6 +153,32 @@ class _Section:
         return self._config.get(key)
 
 
+def _validate_file_keys(document, path):
+    """Fail closed on unknown keys in tezcatlipoca.toml (dict-typed spec keys allow sub-tables)."""
+    unknown = []
+
+    def _walk(node, prefix):
+        if not isinstance(node, dict):
+            return
+        for k, v in node.items():
+            dotted = f"{prefix}.{k}" if prefix else k
+            if dotted in _SPEC:
+                if isinstance(_SPEC[dotted], dict):
+                    continue
+                if isinstance(v, dict):
+                    unknown.append(dotted)
+            elif isinstance(v, dict) and any(s.startswith(dotted + ".") for s in _SPEC):
+                _walk(v, dotted)
+            else:
+                unknown.append(dotted)
+
+    _walk(document, "")
+    if unknown:
+        raise ConfigError(
+            f"  ERROR: unknown config key(s) in {path}: {', '.join(sorted(unknown))} — "
+            f"check tezcatlipoca.toml for typos.")
+
+
 class Config:
     def __init__(self, path=None):
         raw = path or os.environ.get(CONFIG_ENV) or DEFAULT_PATH
@@ -160,6 +186,12 @@ class Config:
         # Anchored at the repo root: the profile must not change identity with the cwd.
         self.path = resolved if resolved.is_absolute() else REPO_ROOT / resolved
         self._file = _read_toml(self.path)
+        _validate_file_keys(self._file, self.path)
+        # Eagerly resolve + coerce all _SPEC keys from the profile so type errors fail at load time.
+        self._resolved = {}
+        for key, default in _SPEC.items():
+            value = _dig(self._file, key)
+            self._resolved[key] = default if value is None else _coerce(key, default, value)
         self._overrides = {}
         for prefix in ("proxmox", "gcp", "ssh", "engine", "headscale", "portal", "knobs"):
             setattr(self, prefix, _Section(self, prefix))
@@ -173,8 +205,7 @@ class Config:
         # means DHCP and must not fall through to the profile's static address.
         if raw is not None:
             return _coerce(key, default, raw)
-        value = _dig(self._file, key)
-        return default if value is None else _coerce(key, default, value)
+        return self._resolved[key]
 
     def require(self, key):
         value = self.get(key)

@@ -8,7 +8,7 @@ import requests
 from common.ssh_ops import quote_sshkeys
 from common.utils import box_dns_primary
 from common.windows_ops import is_windows_template
-from infra.client import node_bridges, proxmox_api, wait_for_proxmox_task
+from infra.client import apply_network, node_bridges, proxmox_api, wait_for_proxmox_task
 from infra.lifecycle import start_vm
 from infra.ownership import (MARKER, OWNED, Refusal, bridge_comment, bridge_owned_by,
                              clone_marker, destroy_vm_if_exists, gc_orphan_volumes,
@@ -132,7 +132,7 @@ def set_discard(node, vmid, key):
     _configure(node, vmid, {key: ",".join(options)})
 
 
-def create_bridge(state, node, name, comment="", comp_name="", run_id=""):
+def create_bridge(state, node, name, comment="", comp_name="", run_id="", apply=True):
     nets = node_bridges(node)
     if name in nets:
         # Staged or applied by an earlier attempt: only ours if its comment proves it, and it
@@ -152,6 +152,8 @@ def create_bridge(state, node, name, comment="", comp_name="", run_id=""):
             if run_id:
                 proxmox_api("PUT", f"/nodes/{node}/network/{name}",
                             data={"comments": bridge_comment(comp_name, run_id)})
+                if apply:
+                    apply_network(node)
         state.record("bridge", node, name, bridge=name)
         state.save()
         return False
@@ -162,9 +164,8 @@ def create_bridge(state, node, name, comment="", comp_name="", run_id=""):
     # POST stages the change; PUT applies it, and a VM cannot attach to a staged bridge.
     # The apply is an async task: starting the engine before it finishes failed
     # qmstart with "bridge does not exist" (live: run-119f3058).
-    upid = proxmox_api("PUT", f"/nodes/{node}/network")["data"]
-    if upid:
-        wait_for_proxmox_task(node, upid)
+    if apply:
+        apply_network(node)
     state.record("bridge", node, name, bridge=name)
     state.save()
     return True

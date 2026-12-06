@@ -6,6 +6,7 @@ Google SDK, and the compute surface this backend uses is small and stable.
 
 import base64
 import json
+import threading
 import time
 
 import requests
@@ -18,6 +19,14 @@ COMPUTE_ROOT = "https://compute.googleapis.com/compute/v1"
 
 # token -> (access_token, expires_at); one SA per process is the only case there is
 _TOKENS = {}
+_SESSIONS = threading.local()
+
+
+def gcp_session():
+    session = getattr(_SESSIONS, "session", None)
+    if session is None:
+        session = _SESSIONS.session = requests.Session()
+    return session
 
 
 def load_credentials(path):
@@ -63,9 +72,9 @@ def gapi(creds, method, path, *, params=None, data=None, timeout=120):
         url = path
     else:
         url = f"{COMPUTE_ROOT}/projects/{creds['project_id']}" + (f"/{path}" if path else "")
-    response = requests.request(method, url, params=params, json=data,
-                                headers={"Authorization": f"Bearer {access_token(creds)}"},
-                                timeout=timeout)
+    response = gcp_session().request(method, url, params=params, json=data,
+                                     headers={"Authorization": f"Bearer {access_token(creds)}"},
+                                     timeout=timeout)
     if response.status_code >= 300:
         raise RuntimeError(f"GCP {method} {url} -> {response.status_code}: {response.text[:400]}")
     return response.json() if response.content else {}

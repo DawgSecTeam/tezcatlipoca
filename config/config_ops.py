@@ -10,6 +10,7 @@ from pathlib import Path
 from common.constants import (ENGINE_TEMPLATE_VMID_OFFSET, GOLDEN_VMID_OFFSET,
                               JUMP_VMID_OFFSET_LOW, MAX_BOXES_PER_TEAM, SCORING_ENGINE_VMID)
 from common.comp_paths import comps_root
+from common.fs import write_text_atomic
 from estate import config
 
 
@@ -112,22 +113,6 @@ def collect_teams(number_of_teams, engine_vmid=SCORING_ENGINE_VMID,
         teams[key] = {"identifier": identifier, "password": password}
     return teams
 
-
-
-def write_text_atomic(path, text, mode=0o600):
-# Atomicity matters (the state document holds the only copy of the generated passwords) and
-# the mode must apply at creation: creating then chmod-ing leaves the secret briefly readable.
-    path = Path(path)
-    tmp_path = path.with_name(path.name + ".tmp")
-    fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
-    try:
-        with os.fdopen(fd, "w") as fh:
-            fh.write(text)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            os.unlink(tmp_path)
-        raise
-    os.replace(tmp_path, path)
 
 
 def write_state(path, state):

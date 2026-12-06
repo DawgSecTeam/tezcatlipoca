@@ -6,18 +6,16 @@ nameserver, no post-clone 400 retry, no disk auto-detection, no `in_path` NIC or
 box it produced was not the box the deploy would have produced.
 """
 
+import types
+
 import pipeline_api
+import providers
 
 from common.targets import describe_target
-from common.utils import box_dns_primary, load_users_config
+from common.utils import load_users_config
 from engine.template_freeze import stored_template_hash
-from estate import apply as estate_apply
-from estate import config as estate_config
 from estate import state as estate_state
-from golden.golden_ops import windows_plan_features
-from infra.ownership import Ownership, destroy_vm_if_exists
 from redeploy.redeploy_plant_ops import post_base_converge
-from redeploy.redeploy_select_ops import box_platform
 
 
 def _golden_for(rctx, t):
@@ -49,34 +47,6 @@ def _golden_for(rctx, t):
     return vmid
 
 
-def _gcp_rebuild(targets, rctx, nakon_config_path, nakon_bundle):
-    """A gcp box is rebuilt by replacing the instance from its golden image: the provider's
-    creator is the deploy's own, so the replacement is the box a deploy would produce."""
-    import types
-    import providers
-    from estate import state as estate_state
-    from common.utils import load_users_config
-    state, comp_dir = rctx.state, rctx.comp_dir
-    impl = providers.resolve(providers.GCP)
-    box_username, _credlist = load_users_config(comp_dir)
-    rebuilt = []
-    for t in targets:
-        print(f"  Rebuilding {describe_target(t)} from its golden image...")
-        ctx = types.SimpleNamespace(
-            comp_name=rctx.comp_name, run_id=state.get("run_id") or "", comp_dir=comp_dir,
-            all_targets=[t], box_username=box_username,
-            box_password=state.get("box_password"), tf_ctx=rctx.ctx,
-            document=lambda: estate_state.EstateState.load(comp_dir))
-        impl.recreate_box(ctx, t)
-        rebuilt.append(t)
-        print(f"    NOTE: {t['vm_name']} was recreated outside the deploy. It carries this "
-              f"run's ownership labels, so the next deploy adopts it instead of rebuilding.")
-    pipeline_api.wait_for_boxes_ssh(rctx.ctx, rebuilt, timeout=1800)
-    pipeline_api.wait_for_cloud_init(rctx.ctx, rebuilt, timeout=300)
-    post_base_converge(rebuilt, rctx, take_base=True)
-    return rebuilt
-
-
 def mode_rebuild(targets, rctx, nakon_config_path, nakon_bundle):
     node, comp_dir, state = rctx.node, rctx.comp_dir, rctx.state
     box_password = state.get("box_password")
@@ -85,35 +55,28 @@ def mode_rebuild(targets, rctx, nakon_config_path, nakon_bundle):
             "  ERROR: the state document has no box_password — can't recreate a box with the "
             "login the rest of the range uses. Rebuild is unavailable for this competition."
         )
-    if (state.get("platform") or "proxmox") == "gcp":
-        return _gcp_rebuild(targets, rctx, nakon_config_path, nakon_bundle)
-    ssh_public_key = estate_config.active().ssh.public_key
+    platform = state.get("platform") or providers.PROXMOX
+    impl = providers.resolve(platform)
     box_username, _credlist = load_users_config(comp_dir)
-    ownership = Ownership(rctx.comp_name, state["run_id"])
-    document = estate_state.EstateState.load(comp_dir)
 
     rebuilt = []
     for t in targets:
-        tnode = t.get("node") or node
-        source = _golden_for(rctx, t)
-        print(f"  Rebuilding {describe_target(t)} from golden vmid {source} (linked clone)...")
-        # The state's run id is the destruction anchor: a box belonging to another run is refused.
-        destroy_vm_if_exists(tnode, t["vmid"], expect_tags=ownership.tags)
-        estate_apply.create_team_box(
-            document, ownership, {**t, "node": tnode}, source_vmid=source,
-            box_username=box_username, box_password=box_password,
-            ssh_public_key=ssh_public_key)
-        if box_platform(t["box"]) == "windows":
-            print(f"    Bootstrapping Windows box {t['ip']} (vmid {t['vmid']})...")
-            pipeline_api.bootstrap_windows_box(
-                tnode, t["vmid"], t["ip"], f"192.168.{t['identifier']}.1",
-                box_dns_primary(), box_password,
-                features=windows_plan_features(comp_dir, t["box"]["name"]))
+        source = _golden_for(rctx, t) if platform == providers.PROXMOX else None
+        if platform == providers.PROXMOX:
+            print(f"  Rebuilding {describe_target(t)} from golden vmid {source} (linked clone)...")
+        else:
+            print(f"  Rebuilding {describe_target(t)} from its golden image...")
+        ctx = types.SimpleNamespace(
+            comp_name=rctx.comp_name, run_id=state.get("run_id") or "", comp_dir=comp_dir,
+            node=node, source_vmid=source, all_targets=[t],
+            box_username=box_username, box_password=box_password, tf_ctx=rctx.ctx,
+            document=lambda: estate_state.EstateState.load(comp_dir))
+        impl.recreate_box(ctx, t)
         rebuilt.append(t)
         print(f"    NOTE: {t['vm_name']} was recreated outside the deploy. It carries this "
-              f"run's ownership tags, so the next deploy adopts it instead of rebuilding.")
-
-    pipeline_api.wait_for_boxes_ssh(rctx.ctx, rebuilt, timeout=600)
+              f"run's ownership, so the next deploy adopts it instead of rebuilding.")
+    timeout = 1800 if platform == providers.GCP else 600
+    pipeline_api.wait_for_boxes_ssh(rctx.ctx, rebuilt, timeout=timeout)
     pipeline_api.wait_for_cloud_init(rctx.ctx, rebuilt, timeout=300)
     post_base_converge(rebuilt, rctx, take_base=True)
     return rebuilt

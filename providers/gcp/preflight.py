@@ -127,7 +127,7 @@ def _leftover_gate(creds, ctx, from_phase=1):
 
 
 def _nic_gate(ctx):
-    from deploy_lib.phases._estate import has_in_path_firewall, slot_team_identifiers
+    from common.targets import has_in_path_firewall, slot_team_identifiers
     from common.utils import stages_red
     from estate import config
     teams = slot_team_identifiers(ctx)

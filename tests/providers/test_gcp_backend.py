@@ -13,7 +13,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from estate import config as estate_config
 from common.constants import RED_SEGMENT_GW  # noqa: E402
-from providers.gcp import compute, image_ops, instance_ops, network_ops, naming, pipeline, preflight
+from providers.gcp import (compute, image_ops, instance_ops, network_ops, naming, pipeline,
+                           preflight, windows_bootstrap)
 from providers.gcp.naming import LABEL_RANGE, LABEL_ROLE, LABEL_UNIT
 
 
@@ -962,7 +963,7 @@ class WindowsBootChannelTest(unittest.TestCase):
                     "vm_username": "op", "box_username": "boxuser"})
         with patch("time.sleep", lambda *_: None), \
              patch("common.ssh_ops.ssh_via_gateway", fake_probe), \
-             patch.object(pipeline, "BOOTSTRAP_STABLE_S", 0):
+             patch.object(windows_bootstrap, "BOOTSTRAP_STABLE_S", 0):
             result = pipeline.windows_bootstrap(
                 ctx, {"ip": "192.168.101.50", "vmid": 1010}, timeout=60)
         self.assertTrue(result["ok"])
@@ -991,7 +992,7 @@ class WindowsBootChannelTest(unittest.TestCase):
                                             "box_username": "boxuser"})
         with patch("time.sleep", lambda *_: None), \
              patch("common.ssh_ops.ssh_via_gateway", fake_probe), \
-             patch.object(pipeline, "BOOTSTRAP_STABLE_S", 0):
+             patch.object(windows_bootstrap, "BOOTSTRAP_STABLE_S", 0):
             result = pipeline.windows_bootstrap(ctx, {"ip": "192.168.101.50", "vmid": 1010},
                                                 timeout=60)
         self.assertTrue(result["ok"])

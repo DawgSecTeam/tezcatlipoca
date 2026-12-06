@@ -109,17 +109,7 @@ def services_to_rows(services):
     return rows
 
 
-def preflight_to_services(doc, team):
-    """Normalize /api/engine/preflight checks into the /api/services shape, so every
-    reader (the fire test, the verify pin gate) works unchanged against a held range.
-    The scoreboard tables stay empty until a range's FIRST start — preflight runs the same
-    pins into its own tables — so /api/services/<tid> answers literal null pre-T0
-    (cde-2026 run-84c0e45d: the fire test read `unexpected payload: None` for 14 minutes and
-    aborted the event; every fire test that ever passed ran on a range already started once)."""
-    return [{"ServiceName": c.get("service_name"),
-             "Last10Rounds": [{"Checks": [{"Result": bool(c.get("result")),
-                                           "Error": c.get("error") or ""}]}]}
-            for c in (doc or {}).get("checks", []) if c.get("team_name") == team]
+from quotient.preflight import preflight_to_services
 
 
 def parsed_status(creds, team):

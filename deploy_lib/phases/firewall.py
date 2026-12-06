@@ -8,7 +8,7 @@ from common.constants import RED_SEGMENT_GW, RED_SEGMENT_SUBNET, SNAP_BASE
 from net.firewall_ops import (bootstrap_firewalls, cut_over_engine, firewall_kind,
                           verify_in_path, write_team_configs)
 from common.timing import timed
-from common.utils import compfile_value, is_in_path_fw, run_concurrent, stages_red
+from common.utils import compfile_value, is_in_path_fw, record_degradation, run_concurrent, stages_red
 
 from deploy_lib.phases._snapshots import snap_base
 
@@ -60,7 +60,11 @@ def phase5_firewall_bootstrap(ctx):
     # The firewalls' tz-base lands HERE, after the cutover — a pre-cutover restore
     # point would capture a firewallless network pretending to be in-path.
     print(f"  Snapshotting the firewalls as '{SNAP_BASE}' (post-cutover restore point)...")
-    run_concurrent(fw_targets, partial(snap_base, ctx, phase=5), max_workers=4)
+    snap_results = run_concurrent(fw_targets, partial(snap_base, ctx, phase=5), max_workers=4)
+    for t, r in zip(fw_targets, snap_results):
+        if isinstance(r, Exception):
+            print(f"  WARNING: snapshot '{SNAP_BASE}' failed on {t['vm_name']}: {r}")
+            record_degradation(f"snapshot '{SNAP_BASE}' failed", f"{t['vm_name']}: {r}")
     # for reporting, not skipping: a resume re-pushes and the cutover is idempotent
     ctx.state["firewalls_bootstrapped"] = True
     ctx.save_state()

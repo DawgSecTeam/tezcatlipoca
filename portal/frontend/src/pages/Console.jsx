@@ -20,12 +20,19 @@ const STATUS = {
 function TypeTextModal({ open, onClose, rfb }) {
   const [text, setText] = useState('')
   const [progress, setProgress] = useState(null)
+  const cancelled = useRef(false)
+  useEffect(() => {
+    if (!open) cancelled.current = true
+    return () => { cancelled.current = true }
+  }, [open])
   const send = async () => {
+    cancelled.current = false
     const chars = [...text.replace(/\r\n/g, '\n')]
     for (let i = 0; i < chars.length; i++) {
-      if (!rfb.current) break
+      if (cancelled.current || !rfb.current) break
       const ch = chars[i]
       const keysym = ch === '\n' ? 0xff0d : ch === '\t' ? 0xff09 : keysyms.lookup(ch.codePointAt(0))
+      if (!keysym) continue
       rfb.current.sendKey(keysym, null, true)
       rfb.current.sendKey(keysym, null, false)
       if (i % 20 === 0) {
@@ -34,8 +41,11 @@ function TypeTextModal({ open, onClose, rfb }) {
       }
     }
     setProgress(null)
-    onClose()
-    rfb.current?.focus()
+    if (!cancelled.current) {
+      setText('')
+      onClose()
+      rfb.current?.focus()
+    }
   }
   return (
     <Modal open={open} onClose={onClose} title="Type text" wide>
@@ -54,12 +64,14 @@ export default function Console() {
   const { team, box } = useParams()
   const screen = useRef(null)
   const rfb = useRef(null)
+  const connectGen = useRef(0)
   const [state, setState] = useState('connecting')
   const [refusal, setRefusal] = useState(null)
   const [info, setInfo] = useState(null)
   const [typing, setTyping] = useState(false)
 
   const connect = useCallback(async () => {
+    const gen = ++connectGen.current
     rfb.current?.disconnect()
     rfb.current = null
     setRefusal(null)
@@ -68,11 +80,13 @@ export default function Console() {
     try {
       minted = await api.console(team, box)
     } catch (e) {
+      if (gen !== connectGen.current) return
       if (e.status === 401) { window.location.href = '/'; return }
       setRefusal(e)
       setState('closed')
       return
     }
+    if (gen !== connectGen.current || !screen.current) return
     setInfo(minted.box)
     const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws'
     screen.current.replaceChildren()
@@ -95,16 +109,16 @@ export default function Console() {
 
   useEffect(() => {
     connect()
-    return () => { rfb.current?.disconnect(); rfb.current = null }
+    return () => { connectGen.current++; rfb.current?.disconnect(); rfb.current = null }
   }, [connect])
   useEffect(() => { document.title = `${box} · console` }, [box])
 
   const live = state === 'connected'
   const [label, tone] = STATUS[state]
   return (
-    <div className="flex h-screen flex-col gap-5 p-6">
-      <div className="tile flex flex-wrap items-center gap-3 !rounded-full px-4 py-2">
-        <Link to="/" className="flex items-center gap-2 pr-2 text-sm text-muted transition hover:text-accent" title="All boxes">
+    <div className="flex h-dvh flex-col gap-5 p-6">
+      <div className="tile flex flex-wrap items-center gap-3 rounded-2xl lg:rounded-full px-4 py-2">
+        <Link to="/" className="flex items-center gap-2 pr-2 text-sm text-muted transition hover:text-accent" title="All boxes" aria-label="All boxes">
           <Logo className="h-5 w-5" /><Icon name="back" className="h-3.5 w-3.5" />
         </Link>
         <span className="font-mono text-sm font-semibold">{box}</span>

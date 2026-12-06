@@ -52,9 +52,9 @@ def wait_op(creds, operation, timeout=900, poll=5.0):
         if not target:
             break
         import requests
-        from providers.gcp.client import access_token
+        from providers.gcp.client import access_token, gcp_session
         try:
-            response = requests.get(target, headers={
+            response = gcp_session().get(target, headers={
                 "Authorization": f"Bearer {access_token(creds)}"}, timeout=60)
             response.raise_for_status()
         except requests.RequestException as e:

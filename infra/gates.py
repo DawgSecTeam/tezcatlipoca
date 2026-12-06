@@ -357,8 +357,16 @@ def run_preflight(plan):
         check_mgmt_bridge(share.node, share_mgmt_bridge(plan, share))
     if plan.engine_mgmt_ip:
         engine = next(s for s in plan.shares if s.is_engine)
-        engine_mgmt_ip_gate(engine.node, engine.raw_vms, plan.engine_vmid,
-                            plan.engine_mgmt_ip, ours_tags=plan.our_tags)
+        seen, all_vms = set(), []
+        for share in plan.shares:
+            for vm in share.raw_vms:
+                key = (vm.get("vmid"), vm.get("node"))
+                if key not in seen:
+                    seen.add(key)
+                    all_vms.append(vm)
+        engine_mgmt_ip_gate(engine.node, all_vms, plan.engine_vmid,
+                            plan.engine_mgmt_ip, ours_tags=plan.our_tags,
+                            bridges={share_mgmt_bridge(plan, engine)})
     if plan.placement:
         jump_mgmt_ip_gate(plan)
     from infra.red01 import red01_gate

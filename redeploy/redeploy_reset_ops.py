@@ -179,17 +179,19 @@ def mode_prepared(targets, rctx):
             f"  ERROR: --mode prepared resets the WHOLE range ({whole} box(es)); the selection "
             f"covers {len(targets)}. Reset everything, or use --mode reset for a per-box repair.")
 
-    vms = [{"vm_name": t["vm_name"], "vmid": t["vmid"], "node": t.get("node") or node}
-           for t in targets]
+    box_vms = [{"vm_name": t["vm_name"], "vmid": t["vmid"], "node": t.get("node") or node}
+               for t in targets]
+    serial_vms = []
     red = state.get("red") or {}
     if red.get("vmid"):
         # A gcp machine is named after its vm_name: the platform's stems, not the role words.
-        vms.append({"vm_name": "tlaloc-red01" if _is_gcp(rctx) else "red01",
-                    "vmid": int(red["vmid"]), "node": red.get("node") or node})
+        serial_vms.append({"vm_name": "tlaloc-red01" if _is_gcp(rctx) else "red01",
+                           "vmid": int(red["vmid"]), "node": red.get("node") or node})
     engine_vmid = state.get("scoring_vm_id")
     if engine_vmid:
-        vms.append({"vm_name": "quotient-engine" if _is_gcp(rctx) else "engine",
-                    "vmid": int(engine_vmid), "node": state.get("node") or node})
+        serial_vms.append({"vm_name": "quotient-engine" if _is_gcp(rctx) else "engine",
+                           "vmid": int(engine_vmid), "node": state.get("node") or node})
+    vms = box_vms + serial_vms
 
     missing = [v["vm_name"] for v in vms if SNAP_READY not in _points(rctx, v)]
     if missing:
@@ -198,9 +200,18 @@ def mode_prepared(targets, rctx):
             f"predates prepared snapshots; use --mode reset (the repair ladder).")
 
     print(f"\n  Prepared reset: rolling {len(vms)} VM(s) back to '{SNAP_READY}'...")
-    for v in vms:
+    from common.utils import run_concurrent
+
+    def _rollback_one(v):
         print(f"    {v['vm_name']}: rollback")
         _rollback(rctx, v, SNAP_READY)
+
+    results = run_concurrent(box_vms, _rollback_one, max_workers=4)
+    for r in results:
+        if isinstance(r, Exception):
+            raise r
+    for v in serial_vms:
+        _rollback_one(v)
 
     # A gcp recreate re-assigns the engine's and red01's public addresses and the provider
     # records them in the document; every wait and gate below dials them, and the write at the

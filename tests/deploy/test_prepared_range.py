@@ -189,6 +189,8 @@ class Phase8PreparedPoint(unittest.TestCase):
                 return value
             return _f
 
+        # snap_prepared pairs each target with its result and re-raises a failed snapshot,
+        # so run_concurrent's mock owes it one non-error result per target.
         with dpatch("wait_for_http"), dpatch("engine_paused", return_value=False), \
                 dpatch("timed", side_effect=lambda *a, **k: contextlib.nullcontext()), \
                 dpatch("seed_teams", side_effect=note("seed")), \
@@ -196,7 +198,8 @@ class Phase8PreparedPoint(unittest.TestCase):
                 dpatch("unpause_engine", side_effect=note("unpause")), \
                 dpatch("snap_engine", side_effect=note("snap_engine")), \
                 dpatch("snap_red", side_effect=note("snap_red")), \
-                dpatch("run_concurrent", side_effect=note("snap_boxes")), \
+                dpatch("run_concurrent",
+                       side_effect=lambda tgts, *a, **k: order.append("snap_boxes") or [None] * len(tgts)), \
                 dpatch("list_snapshots", return_value=set()), \
                 dpatch("record_fingerprint", side_effect=note("fingerprint")), \
                 dpatch("deploy_portal", side_effect=note("portal")), \
