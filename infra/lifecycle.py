@@ -11,9 +11,14 @@ SHUTDOWN_GRACE_S = 120
 START_GRACE_S = 900
 
 def vm_status(node, vmid):
-    vms = proxmox_api("GET", f"/nodes/{node}/qemu")["data"]
-    vm = next((v for v in vms if v["vmid"] == vmid), None)
-    return vm.get("status") if vm else None
+    try:
+        data = proxmox_api("GET", f"/nodes/{node}/qemu/{vmid}/status/current")["data"]
+    except Exception as e:
+        resp = getattr(e, "response", None)
+        if resp is not None and resp.status_code in (404, 500):
+            return None
+        raise
+    return data.get("status") if isinstance(data, dict) else None
 
 
 def stop_vm(node, vmid):

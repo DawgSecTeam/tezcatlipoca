@@ -118,19 +118,18 @@ class ModeRebuildTests(unittest.TestCase):
                     json.dumps({"machines": [{"name": n} for n in late]}))
             with patch.dict(os.environ, {"TEZ_ENGINE_USERNAME": "ops",
                                          "TEZ_SSH_PUBLIC_KEY": "ssh-ed25519 AAAA test"}), \
-                 patch.object(redeploy_rebuild_ops, "destroy_vm_if_exists"), \
-                 patch.object(redeploy_rebuild_ops.estate_apply, "create_team_box",
-                              side_effect=fake_create), \
+                 patch("infra.ownership.destroy_vm_if_exists"), \
+                 patch("estate.apply.create_team_box", side_effect=fake_create), \
                  patch.object(redeploy_rebuild_ops, "stored_template_hash", return_value=None), \
                  patch.object(redeploy_plant_ops, "rerun_domain_configs", return_value=True), \
-                 patch.object(pipeline_api, "bootstrap_windows_box") as p_boot, \
+                 patch("common.windows_ops.bootstrap_windows_box") as p_boot, \
                  patch.object(pipeline_api, "wait_for_boxes_ssh"), \
                  patch.object(pipeline_api, "wait_for_cloud_init"), \
                  patch.object(pipeline_api, "setup_ubuntu_auth"), \
                  patch.object(pipeline_api, "fix_dns_on_boxes"), \
                  patch.object(pipeline_api, "prep_apt_on_boxes"), \
                  patch.object(pipeline_api, "ensure_nat_forwarding"), \
-                 patch.object(pipeline_api, "take_snapshot") as p_snap, \
+                 patch("infra.lifecycle.take_snapshot") as p_snap, \
                  patch("prepared.fingerprint.record"), \
                  patch.object(converge_ops, "build_nakon_bundle", return_value="bundle"), \
                  patch.object(converge_ops, "run_nakon",

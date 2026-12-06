@@ -73,7 +73,8 @@ def satellite_route_commands(routes):
 
 def _iface_name(index, platform="proxmox"):
     """PVE numbers NICs from PCI slot 0x13 (ens19+); GCE's udev names nic0.. as ens4+."""
-    return f"ens{19 + index}" if platform == "proxmox" else f"ens{5 + index}"
+    import providers
+    return providers.resolve(platform or providers.PROXMOX).engine_nic_name(index)
 
 
 def _team_route(identifier, platform="proxmox"):

@@ -34,14 +34,14 @@ def vncproxy_mint(endpoint, token, pve_node, vmid, fingerprint=None, timeout=30)
     portal/, and importing `infra` drags the deploy driver into the container.
     """
     url = f"{endpoint.rstrip('/')}/api2/json/nodes/{pve_node}/qemu/{int(vmid)}/vncproxy"
-    session = requests.Session()
-    if fingerprint:
-        session.mount("https://", _FingerprintAdapter(fingerprint.replace(":", "").strip().lower()))
-    r = session.post(url, data={"websocket": 1},
-                     headers={"Authorization": f"PVEAPIToken={token}"},
-                     verify=False, timeout=timeout)
-    r.raise_for_status()
-    data = r.json().get("data") or {}
+    with requests.Session() as session:
+        if fingerprint:
+            session.mount("https://", _FingerprintAdapter(fingerprint.replace(":", "").strip().lower()))
+        r = session.post(url, data={"websocket": 1},
+                         headers={"Authorization": f"PVEAPIToken={token}"},
+                         verify=False, timeout=timeout)
+        r.raise_for_status()
+        data = r.json().get("data") or {}
     if not data.get("port") or not data.get("ticket"):
         raise ValueError("Proxmox returned no console port/ticket")
     return {"port": int(data["port"]), "ticket": str(data["ticket"])}

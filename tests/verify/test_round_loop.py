@@ -212,12 +212,21 @@ class GcpDockerEgressMask(unittest.TestCase):
         pve = engine_health_ops.healthcheck_script()
         self.assertNotIn("docker-egress", pve)
 
-    def test_bootstrap_writes_the_pair_into_both_rule_texts_on_gcp(self):
-        import inspect
+    def test_bootstrap_installs_egress_rule_immediately_and_in_the_timer_script(self):
         from engine import engine_bootstrap_ops as bo
-        src = inspect.getsource(bo._install_firewall_and_healthcheck)
-        self.assertIn("gcp_docker_egress_pair", src)
 
+        rule = "iptables -t nat -A POSTROUTING -s 172.16.0.0/12 -d 192.168.0.0/16 -j MASQUERADE"
+        for platform in ("gcp", "proxmox"):
+            with self.subTest(platform=platform):
+                with patch.object(bo, "_run_engine_cmd") as run, \
+                     patch.object(bo, "install_range_healthcheck"):
+                    bo._install_firewall_and_healthcheck({"platform": platform})
+                commands = {call.kwargs["step"]: call.args[1] for call in run.call_args_list}
+                restore = commands["restore forwarding rules"]
+                install = commands["install range-firewall unit+timer"]
+                script = base64.b64decode(install.split("'")[1]).decode()
+                self.assertEqual(rule in restore, platform == "gcp")
+                self.assertEqual(rule in script, platform == "gcp")
 
     def test_zero_start_time_is_not_a_2025_year_old_round(self):
         """The Go zero time on last_round.StartTime must not become an age.

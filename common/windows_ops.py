@@ -180,12 +180,14 @@ Enable-NetFirewallRule -Name RemoteDesktop-UserMode-In-TCP,RemoteDesktop-UserMod
 {feature_block}"""
     deadline = time.time() + timeout
     while True:
+        exec_timeout = (min(900, max(120, int(deadline - time.time())))
+                        if features else 120)
         try:
-            rc, out, err = guest_agent_exec_windows(node, vmid, ps_script, timeout=120)
+            rc, out, err = guest_agent_exec_windows(node, vmid, ps_script, timeout=exec_timeout)
             break
         except Exception as e:
-            if time.time() >= deadline:
-                raise RuntimeError(f"vmid {vmid}: bootstrap exec never completed: {e}")
+            if "did not finish within" in str(e) or time.time() >= deadline:
+                raise RuntimeError(f"vmid {vmid}: bootstrap exec never completed: {e}") from e
             time.sleep(15)
             wait_for_guest_agent(node, vmid, timeout=max(1, int(deadline - time.time())))
     if rc != 0:

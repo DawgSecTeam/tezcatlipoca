@@ -1,6 +1,8 @@
 """Collision gates: what this deploy will create must not already exist as someone else's."""
 
 import os
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 from infra.client import proxmox_api
@@ -8,6 +10,8 @@ from common.constants import DEFAULT_ENGINE_MGMT_IP, ENGINE_MGMT_BAND, comp_tag
 from common.targets import vm_id_for
 from infra.ownership import MARKER, ownership_verdict, parse_vm_tags
 from estate import config
+
+_CFG_CACHE = threading.local()
 
 
 @dataclass
@@ -326,11 +330,18 @@ def guest_ipv4s(vm):
 
 def _guest_config(vm):
     """A guest's Proxmox config dict, or None when it cannot be read."""
+    cache = getattr(_CFG_CACHE, "by_vm", None)
+    key = (vm.get("node"), vm.get("type") or "qemu", vm.get("vmid"))
+    if cache is not None and key in cache:
+        return cache[key]
     kind = (vm.get("type") or "qemu").lower()
     try:
-        return proxmox_api("GET", f"/nodes/{vm['node']}/{kind}/{vm['vmid']}/config")["data"] or {}
+        data = proxmox_api("GET", f"/nodes/{vm['node']}/{kind}/{vm['vmid']}/config")["data"] or {}
     except Exception:
-        return None
+        data = None
+    if cache is not None:
+        cache[key] = data
+    return data
 
 
 def _lxc_live_ipv4s(vm):
@@ -387,7 +398,7 @@ def running_guest_ips(vms, skip_vmids, ours_tags=None, bridges=None):
     cannot hold an address in the band, so it is skipped rather than reported unverifiable — on
     this estate the club's untrustedbr lab VMs made every red-stage deploy refuse the band.
     """
-    takers, unchecked = {}, []
+    candidates = []
     for vm in vms:
         if vm.get("status") != "running" or vm.get("template") == 1 or vm.get("vmid") in skip_vmids:
             continue
@@ -395,12 +406,34 @@ def running_guest_ips(vms, skip_vmids, ours_tags=None, bridges=None):
         # leftover range holds it — only a FOREIGN guest squatting the address is a collision.
         if ours_tags and set(ours_tags) <= parse_vm_tags(vm.get("tags")):
             continue
+        candidates.append(vm)
+
+    def _probe(vm):
         label = f"{vm.get('vmid')} ({vm.get('name') or '?'} on {vm.get('node') or '?'})"
-        addrs = guest_ipv4s(vm)
+        _CFG_CACHE.by_vm = {}
+        try:
+            addrs = guest_ipv4s(vm)
+            if addrs is None:
+                if bridges:
+                    nic_bridges = guest_bridges(vm)
+                    if nic_bridges is not None and not (nic_bridges & set(bridges)):
+                        return label, None, True  # only NICs on unrelated bridges
+                return label, None, False
+            return label, addrs, False
+        finally:
+            _CFG_CACHE.by_vm = None
+
+    if len(candidates) <= 1:
+        probed = [_probe(vm) for vm in candidates]
+    else:
+        with ThreadPoolExecutor(max_workers=min(8, len(candidates))) as pool:
+            probed = list(pool.map(_probe, candidates))
+
+    takers, unchecked = {}, []
+    for label, addrs, skipped in probed:
+        if skipped:
+            continue
         if addrs is None:
-            nic_bridges = guest_bridges(vm)
-            if bridges and nic_bridges is not None and not (nic_bridges & set(bridges)):
-                continue  # only NICs on unrelated bridges: it cannot reach this band
             unchecked.append(label)
             continue
         for ip in addrs:
@@ -428,14 +461,14 @@ def _own_build_vmids(vms, engine_vmid, ours_tags):
     return skip
 
 
-def engine_mgmt_ip_gate(node, vms, engine_vmid, engine_mgmt_ip, ours_tags=None):
+def engine_mgmt_ip_gate(node, vms, engine_vmid, engine_mgmt_ip, ours_tags=None, bridges=None):
     """Static engine mgmt IP must not collide with any running guest on the mgmt L2 (cluster-wide,
     since the L2 spans nodes). An unverifiable address is not free: the DEFAULT ip is refused
     (nobody chose it), while an explicitly set one gets a loud warning."""
     # Our own engine from a prior failed attempt holds the planned mgmt IP until that run is
     # destroyed or resumed — skipped by vmid too: a run-id-less state file gives no tag.
     takers, unchecked = running_guest_ips(vms, _own_build_vmids(vms, engine_vmid, ours_tags),
-                                          ours_tags)
+                                          ours_tags, bridges=bridges)
     if engine_mgmt_ip in takers:
         raise SystemExit(
             f"  ERROR: static engine mgmt IP {engine_mgmt_ip} is already answered by a "
@@ -481,7 +514,7 @@ def jump_mgmt_ip_gate(plan):
             "on the mgmt LAN — set explicit jump_mgmt_ip values in nodes.json.")
     if unchecked and not all(
             record_of(placement, s["name"]).jump_mgmt_ip for s in placement["satellites"]):
-        listing = ", ".join(sorted(f"{u['node']}/{u['vmid']}" for u in unchecked))
+        listing = ", ".join(sorted(unchecked))
         raise SystemExit(
             f"  ERROR: jump mgmt IP(s) {jump_ips} could not be verified — {len(unchecked)} "
             f"running guest(s) have no guest agent ({listing}). Set explicit jump_mgmt_ip "

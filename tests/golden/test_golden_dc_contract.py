@@ -42,11 +42,9 @@ class GenerateStageConfigsTests(unittest.TestCase):
                 {"name": "dc01-team2", "ip": "192.168.105.6",
                  "configurations": [dict(DC_GOLDEN_CONFIG)]},
                 {"name": "web01-team1", "ip": "192.168.104.11",
-                 "configurations": ["install-nginx", "writable-sudoers",
-                                    "resolv-conf-null-dns"]},
+                 "configurations": ["install-nginx", "resolv-conf-null-dns"]},
                 {"name": "web01-team2", "ip": "192.168.105.11",
-                 "configurations": ["install-nginx", "writable-sudoers",
-                                    "resolv-conf-null-dns"]},
+                 "configurations": ["install-nginx", "resolv-conf-null-dns"]},
             ]
             (comp_dir / "nakon-config.json").write_text(
                 json.dumps({"machines": machines}))
@@ -63,12 +61,10 @@ class GenerateStageConfigsTests(unittest.TestCase):
             predomain_by_name = {m["name"]: _config_names(m) for m in predomain}
             self.assertEqual(predomain_by_name["dc01-team1"], ["install-ad-misconfig"])
             self.assertEqual(predomain_by_name["dc01-team2"], ["install-ad-misconfig"])
-            self.assertEqual(predomain_by_name["web01-team1"], ["writable-sudoers"])
-            self.assertEqual(predomain_by_name["web01-team2"], ["writable-sudoers"])
+            self.assertEqual(set(predomain_by_name), {"dc01-team1", "dc01-team2"})
 
             self.assertEqual({m["name"] for m in final},
                              {"web01-team1", "web01-team2"})
-            self.assertFalse(any("dc01" in m["name"] for m in final))
 
 
 class BuildGoldenSetTests(unittest.TestCase):

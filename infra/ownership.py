@@ -237,6 +237,7 @@ def destroy_vm_if_exists(node, vmid, expect_tags=None, require_owned=False):
             return
         gc_orphan_volumes(node, vmid)
         return
+    cfg = None
     if expect_tags is not None:
         cfg = proxmox_api("GET", f"/nodes/{node}/qemu/{vmid}/config")["data"]
         raw = str(cfg.get("tags") or "")
@@ -268,7 +269,9 @@ def destroy_vm_if_exists(node, vmid, expect_tags=None, require_owned=False):
                 remedy="none — it belongs to another run/competition and is never touched here",
                 detail=f"refusing to destroy vmid {vmid} ({vm.get('name')}): its tags '{raw}' are "
                        f"missing {sorted(missing)} — outside this deploy's ownership set")
-    lock = proxmox_api("GET", f"/nodes/{node}/qemu/{vmid}/config")["data"].get("lock")
+    if cfg is None:
+        cfg = proxmox_api("GET", f"/nodes/{node}/qemu/{vmid}/config")["data"]
+    lock = cfg.get("lock")
     if lock:
         unlock_vm(node, vmid, lock)
     if vm.get("status") == "running":

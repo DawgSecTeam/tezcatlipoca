@@ -113,6 +113,7 @@ def _resolve_engine_mgmt_ip(ctx, override):
         selected, _unchecked = _select_engine_mgmt_ip(ctx)
         if selected:
             ip = selected
+            ctx.engine_mgmt_ip_auto_selected = True
             # Marked so engine_mgmt_ip_gate cannot read this as an operator pin.
             os.environ["TEZ_ENGINE_MGMT_IP_IS_AUTO_SELECTED"] = "1"
             print(f"  Engine mgmt IP: {selected} (auto-selected — agent scan complete)")
