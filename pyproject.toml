@@ -8,7 +8,7 @@ build-backend = "setuptools.build_meta"
 # install the packages by name (docs/tests.md, docs/usage-people.md), not via `pip install .`.
 [project]
 name = "tezcatlipoca"
-version = "0.2.0"
+version = "0.5.0"
 description = "Declarative scoring-range driver for Proxmox VE and Google Compute Engine"
 readme = "README.md"
 requires-python = ">=3.11"

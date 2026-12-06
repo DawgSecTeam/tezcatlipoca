@@ -93,3 +93,13 @@ mgmt address as EPHEMERAL at create and records the realized IP in the state doc
 range never outlives its own instances, and a resume reuses the same engine. Revisit a static
 pin only if the API starts accepting its own reservations.
 
+### `local_python()`'s spawn contract lost its only test
+
+`tests/infra/test_local_python_spawns.py` was deleted in the driver-test prune (b59dc9a) and
+nothing else asserts the property it protected: a spawned driver child runs under
+`common.utils.local_python()`, not the ambient `/usr/bin/python3`. The interpreter choice is
+load-bearing — `scrim/staging.py` spawns `create-competition.py` with it, so a deps-less distro
+python would fail the child at import — and nothing now notices if it regresses to a name check
+or a bare `sys.executable`. **Next action**: restore one case asserting the spawned child's
+`argv[0]` is `local_python()`, and a second asserting it is *not* silently rewritten when the
+harness itself is a distro python.
