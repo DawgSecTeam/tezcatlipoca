@@ -192,6 +192,7 @@ class Phase8PreparedPoint(unittest.TestCase):
         with dpatch("wait_for_http"), dpatch("engine_paused", return_value=False), \
                 dpatch("timed", side_effect=lambda *a, **k: contextlib.nullcontext()), \
                 dpatch("seed_teams", side_effect=note("seed")), \
+                dpatch("start_competition_clock"), \
                 dpatch("unpause_engine", side_effect=note("unpause")), \
                 dpatch("snap_engine", side_effect=note("snap_engine")), \
                 dpatch("snap_red", side_effect=note("snap_red")), \
