@@ -34,6 +34,17 @@ git ls-files tests/                  # the current file list — don't hard-code
 **Use pytest, never `unittest discover`**: discover silently skips pytest-only files, so a real
 regression test never runs while the suite reads green.
 
+**Install the extras before reading a green run as green.** Tests gated on a container-only package
+skip themselves when it is absent, so the count silently drops — 51 tests, and they are the ones
+that exercise the portal and the red agent's transport. The tree is not installable
+(`pyproject.toml` declares the per-surface lists; `pip install .` has nothing to build), so install
+the packages by name:
+
+```bash
+pip install PyYAML python-dotenv requests toml urllib3 fastapi uvicorn websockets \
+            itsdangerous httpx2 grpcio protobuf paramiko cryptography pyflakes pytest
+```
+
 The red agent is a self-contained folder with its own hermetic pytest suite and its own runner
 config (`tlaloc/pyproject.toml`); it is not collected by `tests/`:
 
