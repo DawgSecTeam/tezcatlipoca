@@ -623,3 +623,48 @@ def test_exhausted_replant_does_not_starve_takedown(tmp_path):
     cands = [c for c in policy.candidates(ctx) if c["params"].get("ip") == ip]
     assert not any(c["effect"] == "persist" for c in cands)
     assert any(c["effect"] == "takedown" for c in cands)
+
+
+def _restored_service_ready(tmp_path):
+    """One box carrying a scored service AND non-scored catalog names, already hit
+    once, then restored by blue — the shape that stalled run-75c5f934."""
+    comp = tmp_path / "comp"
+    shutil.copytree(FIXTURE, comp)
+    cfg = json.loads((comp / "nakon-config.json").read_text())
+    for machine in cfg["machines"]:
+        if machine["hostname"] == "web01":
+            machine["configurations"] = ["nginx", "nginx-off-by-slash",
+                                         "ssh-root-login", "ssh"]
+    (comp / "nakon-config.json").write_text(json.dumps(cfg))
+    ctx, policy = policy_for(tmp_path / "state", hours=1.0, comp_dir=str(comp),
+                             sensors=FakeSensors({"Blue1": {"web01-http": True}}))
+    ip = "192.168.1.10"
+    ctx.world.add_foothold(ip, "ubuntu", "boxpw-1", "root", escalation="sudo")
+    ctx.world.add_impact(ip, "nginx", "stop")
+    ctx.world.add_blue_event("Blue1", "web01-http", ip=ip)
+    return ctx, policy, ip
+
+
+def test_a_restored_scored_service_is_offered_again(tmp_path):
+    ctx, policy, ip = _restored_service_ready(tmp_path)
+    ids = [c["id"] for c in policy.candidates(ctx)]
+    assert f"takedown:{ip}:nginx" in ids, ids
+
+
+def test_repeated_restores_keep_offering_the_rehit(tmp_path):
+    """Not a single-use bid: after the second kill and the second restore the same
+    service is offered again, so the restore/re-kill loop keeps running."""
+    ctx, policy, ip = _restored_service_ready(tmp_path)
+    ctx.world.add_impact(ip, "nginx", "stop")
+    ctx.world.add_blue_event("Blue1", "web01-http", ip=ip)
+    ids = [c["id"] for c in policy.candidates(ctx)]
+    assert f"takedown:{ip}:nginx" in ids, ids
+
+
+def test_the_old_breadth_rule_skipped_every_rehit(tmp_path):
+    """Repro of the defect: with fresh pressure reported true (as the non-scored
+    catalog names made it), the breadth rule skipped the only restored service."""
+    ctx, policy, ip = _restored_service_ready(tmp_path)
+    policy._fresh_pressure_exists = lambda team: True
+    ids = [c["id"] for c in policy.candidates(ctx) if c["effect"] == "takedown"]
+    assert f"takedown:{ip}:nginx" not in ids

@@ -307,7 +307,20 @@ class Policy:
         return out
 
     def _fresh_pressure_exists(self, team):
-        killed = self._killed_services(team)
+        """Whether a scored service red has never hit is still standing.
+
+        Only names the scoreboard actually scores count. Catalog entries that are
+        misconfigs (TFTP, Telnet, ssh-root-login, OpenSSH Client and Authentication
+        Setup…) never go down, so counting them kept `need_breadth` true forever:
+        the breadth rule then skipped every re-hit and red went idle instead of
+        re-killing what blue restored (live run-75c5f934: cycles 14/16 offered zero
+        candidates, no takedown after 19:53 while four restored services sat up).
+        """
+        scored = set()
+        if self.sensors is not None:
+            for tname, status in (self.sensors.team_service_map() or {}).items():
+                if (tname or "").lower() in (team or "").lower():
+                    scored |= {_scored_key(n) for n in status}
         for box in self.intel.boxes():
             if box["team"] != team:
                 continue
@@ -315,7 +328,11 @@ class Policy:
                 continue
             for name in self.intel.services_for(box["ip"]):
                 slug = str(name).lower().removesuffix(".service").strip()
-                if slug not in ("ssh", "sshd") and _service_key(name) not in killed:
+                if slug in ("ssh", "sshd"):
+                    continue
+                if scored and _service_key(name) not in scored:
+                    continue
+                if self._kill_restore(box["ip"], name)[0] is None:
                     return True
         return False
 
