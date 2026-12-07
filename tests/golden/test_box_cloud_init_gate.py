@@ -106,7 +106,7 @@ class SettleWaiterCarriesTheGuarantee(unittest.TestCase):
                 [TARGET], "pve", cloud_init_ctx=CTX, cloud_init_timeout=123)
 
         self.assertEqual(unsettled, set())
-        gate.assert_called_once_with(CTX, [TARGET], timeout=123)
+        gate.assert_called_once_with(CTX, [TARGET], timeout=123, run=None)
 
     def test_gcp_settles_via_the_ssh_probe_and_never_dials_the_agent(self):
         # A dead channel reads False ("not settled"), not the None that arms the

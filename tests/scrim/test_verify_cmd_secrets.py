@@ -14,6 +14,7 @@ from unittest.mock import patch
 _REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(_REPO))
 from scrim import compworld  # noqa: E402
+from common.utils import local_python  # noqa: E402
 
 CREDS = {"ENGINE_IP": "10.0.0.253", "ADMIN_PW": "-u!c*i8btz-Bcn", "INJECT_PW": "",
          "BOX_PW": "n0t_sus1", "BOX_USER": "sysadmin", "KEY_PATH": "/k", "VM_USER": "ubuntu"}
@@ -33,3 +34,13 @@ class VerifyCmdTests(unittest.TestCase):
 
     def test_an_ordinary_password_uses_the_same_form(self):
         self.assertIn("--admin-password=Abc123", self._cmd("Abc123"))
+
+    def test_verify_uses_the_configured_local_python(self):
+        with patch.dict("os.environ", {"TEZ_PYTHON": "/opt/verify/bin/python"}):
+            self.assertEqual(self._cmd("Abc123")[0], local_python())
+            self.assertEqual(self._cmd("Abc123")[0], "/opt/verify/bin/python")
+
+    def test_verify_uses_the_harness_interpreter_by_default(self):
+        with patch.dict("os.environ", {"TEZ_PYTHON": ""}), \
+                patch.object(sys, "executable", "/usr/bin/python3"):
+            self.assertEqual(self._cmd("Abc123")[0], "/usr/bin/python3")

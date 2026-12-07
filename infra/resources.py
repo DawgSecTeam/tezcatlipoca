@@ -4,6 +4,7 @@ import re
 
 from infra.client import proxmox_api
 from estate import config
+from golden.golden_target_ops import resolve_template_name
 
 _CLOUDINIT_DISK_RE = re.compile(r"^(?:ide|scsi|sata)\d+$")
 
@@ -69,7 +70,7 @@ def cloudinit_gate(tagged_by_name, boxes, label=""):
     for box in boxes:
         if box.get("unmanaged"):
             continue  # unmanaged boxes get no cloud-init identity (the create path skips the block)
-        name = box.get("template")
+        name = resolve_template_name(tagged_by_name, box.get("template"))
         cands = tagged_by_name.get(name) or []
         if not cands or name in seen:
             continue
@@ -115,10 +116,12 @@ def tagged_templates(vms):
 
 def check_share_templates(share, boxes, vms):
     # A clone can only use templates that exist on its own node.
-    where = f"node '{share.name}' ({share.node})" if share.multi else "the cluster"
+    where = f"node '{share.name}' ({share.node})" if share.multi else f"node '{share.node}'"
     if share.check_templates:
-        tagged, tagged_by_name = tagged_templates(vms)
-        missing = sorted({b["template"] for b in boxes} - tagged)
+        tagged, tagged_by_name = tagged_templates(
+            vm for vm in vms if not vm.get("node") or vm["node"] == share.node)
+        missing = sorted({b["template"] for b in boxes
+                          if resolve_template_name(tagged, b["template"]) not in tagged})
         if missing:
             if share.multi:
                 raise SystemExit(
@@ -127,7 +130,7 @@ def check_share_templates(share, boxes, vms):
                     + f". Available there: {sorted(t for t in tagged if t) or '(none)'}. "
                       "Sync with sync-template.py or move the teams.")
             raise SystemExit(
-                "  ERROR: box template(s) with no tagged template on the cluster: "
+                f"  ERROR: box template(s) with no tagged template on {where}: "
                 + ", ".join(missing)
                 + ". Clones would fail mid-apply; available: "
                 + (", ".join(sorted(t for t in tagged if t)) or "(none)"))

@@ -45,21 +45,17 @@ def generate_stage_configs_and_hashes(ctx, comp_dir):
             base_template_ids[template] = int.from_bytes(
                 hashlib.sha256(base.encode()).digest()[:8], "big")
     else:
-        node = config.active().proxmox.node
-        # A multi-node range's box templates may exist only on the hosting satellite; resolve
-        # the id from whichever node in the placement actually has it (the value feeds the
-        # golden hash, and its host-specific vmid is what makes a template swap rebuild).
-        template_nodes = {node}
+        template_nodes = {config.active().proxmox.node}
         if ctx.placement:
-            template_nodes |= {rec["node"] for rec in ctx.placement["nodes"].values()}
+            template_nodes = {ctx.placement["nodes"][name]["node"]
+                              for name in ctx.placement["team_nodes"].values()}
         maps = {name: _template_vmid_map(name) for name in sorted(template_nodes)}
-        for box in ctx.boxes:
-            for host in sorted(maps):
-                if box["template"] in maps[host]:
-                    # accessor: an ambiguous name must not hash whichever vmid ordering chose
-                    base_template_ids[box["template"]] = template_vmid(maps[host],
-                                                                      box["template"])
-                    break
+        for template in {box["template"] for box in ctx.boxes}:
+            ids = {host: template_vmid(inventory, template) for host, inventory in maps.items()}
+            if len(ids) == 1:
+                base_template_ids[template] = next(iter(ids.values()))
+            elif ids:
+                base_template_ids[template] = ids
     ctx.golden_inputs, ctx.golden_hashes = golden_hash_entries(
         ctx.boxes, base_template_ids, golden_machines_by_box, golden_bundle,
         ctx.box_password, ctx.box_username, config.active().ssh.public_key,

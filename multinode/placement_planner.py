@@ -4,6 +4,7 @@ import os
 import time
 
 from common.constants import ENGINE_TEMPLATE_VMID_OFFSET, MAX_BOXES_PER_TEAM, comp_tag
+from golden.golden_target_ops import resolve_template_name
 from multinode.nodes_config import (JUMP_RESERVE_MB, MAX_SATELLITES, NODES_CONFIG_PATH,
                                     PLACEMENT_VERSION, load_nodes_config)
 from multinode.placement_record import (anchor_identifier, check_team_blocks,
@@ -44,7 +45,9 @@ def probe_node(record, need_templates, engine_vmid, team_identifiers, comp_name=
             probe["templates"][vm.get("name")] = vm["vmid"]
         if "tezcatlipoca" in tags and vm.get("status") == "running":
             probe["running_ours"] += 1
-    probe["missing_templates"] = sorted(set(need_templates) - set(probe["templates"]))
+    probe["missing_templates"] = sorted(name for name in need_templates
+                                        if resolve_template_name(probe["templates"], name)
+                                        not in probe["templates"])
 
     vm_by_vmid = {vm.get("vmid"): vm for vm in vms if vm.get("node") == record.node}
     existing = set(vm_by_vmid)
@@ -155,7 +158,8 @@ def compute_placement(records, balancing, teams, boxes, engine_vmid, comp_name,
         probe = probes[rec.name]
         if not probe["ok"]:
             return False
-        if not {b["template"] for b in boxes} <= set(probe["templates"]):
+        if any(resolve_template_name(probe["templates"], name) not in probe["templates"]
+               for name in need_templates):
             return False
         placed = sum(1 for n in team_nodes.values() if n == rec.name)
         return placed < rec.max_teams

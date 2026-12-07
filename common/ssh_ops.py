@@ -228,18 +228,26 @@ def wait_for_boxes_ssh(ctx, targets, timeout=300):
         # so every healthy Windows box read as unreachable and phase 4 aborted (live
         # 2026-11-28, scrim-one-gcp win02 golden: the same box answered `cmd /c echo ok`).
         probe = "cmd /c echo ok" if win_box else "true"
+        last_failure = ""
         while time.time() < deadline:
             try:
                 if windows:
                     ok = wait_for_guest_agent(node, t["vmid"], timeout=20)
                 else:
-                    ok = ssh_via_gateway(ctx, ip, probe, timeout=20, user=ctx.get("box_username", "ubuntu")).returncode == 0
+                    result = ssh_via_gateway(ctx, ip, probe, timeout=20,
+                                             user=ctx.get("box_username", "ubuntu"))
+                    ok = result.returncode == 0
+                    if not ok:
+                        output = (result.stderr or result.stdout or "").strip()
+                        last_failure = f"SSH exit {result.returncode}: {output[-200:]}"
                 if ok:
                     with PRINT_LOCK:
                         print(f"    {ip} reachable")
                     return True
-            except Exception:
-                pass
+            except subprocess.TimeoutExpired:
+                last_failure = "SSH probe timed out"
+            except Exception as exc:
+                last_failure = type(exc).__name__
             time.sleep(10)
         # Diagnose OUTSIDE the print lock: it is a 10 s API/guest poll, and holding the lock
         # across it stalls every other worker's progress line.
@@ -250,15 +258,20 @@ def wait_for_boxes_ssh(ctx, targets, timeout=300):
             diagnosis = diagnose_unreachable_box(node, t["vmid"])
         with PRINT_LOCK:
             print(f"    WARNING: {ip} not reachable within timeout — continuing")
+            if last_failure:
+                print(f"      last probe: {last_failure}")
             print(diagnosis)
-            record_degradation("box not reachable within timeout", f"{ip} (vmid {t['vmid']})")
+            detail = f"{ip} (vmid {t['vmid']})"
+            if last_failure:
+                detail += f": {last_failure}"
+            record_degradation("box not reachable within timeout", detail)
         return False
 
     results = run_concurrent(targets, _probe)
     if targets and all(r is not True for r in results):
         raise RuntimeError(
             f"All {len(targets)} team box(es) failed to become SSH-reachable — this looks systemic "
-            f"(see the guest-agent diagnosis above for each box), not a one-off timing fluke. "
+            f"(see the probe diagnostics above for each box), not a one-off timing fluke. "
             f"Aborting rather than burning through the DNS/auth/nakon retry loops for boxes "
             f"that are already known unreachable."
         )

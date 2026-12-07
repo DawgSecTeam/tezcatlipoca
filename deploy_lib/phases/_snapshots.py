@@ -22,7 +22,7 @@ def snap_base(ctx, t, phase=4):
         # Taking a machine image on GCP stops and restarts the instance; Windows boxes need
         # ~45-60s after restart before sshd answers again in phase 6.
         from common.ssh_ops import wait_for_boxes_ssh
-        wait_for_boxes_ssh([t], ctx.tf_ctx, timeout=300)
+        wait_for_boxes_ssh(ctx.tf_ctx, [t], timeout=300)
 
 
 def snap_ready(ctx, t):

@@ -80,6 +80,21 @@ class TemplateVmid(unittest.TestCase):
             template_vmid({"x": [109, 1016]}, "x")
         self.assertIn("ambiguous", str(cm.exception))
 
+    def test_node_template_aliases_use_the_same_source_in_preflight_and_cloning(self):
+        from golden.golden_target_ops import template_vmid
+
+        base = "base-debian13-lite"
+        fixed = f"{base}-fix"
+        with patch.object(preflight_templates, "proxmox_api",
+                          _api({"ostype": "l26", "ide2": "pool:cloudinit"})):
+            for requested, present in ((base, fixed), (fixed, base)):
+                with self.subTest(requested=requested):
+                    self.assertEqual(preflight_templates.cloudinit_gate(
+                        {present: [_vm(present)]}, [{"template": requested}]), 1)
+                    self.assertEqual(template_vmid({present: 920}, requested), 920)
+        self.assertEqual(template_vmid({base: 920, fixed: 921}, fixed), 921)
+        self.assertIsNone(template_vmid({"unrelated": 920}, "unrelated-fix"))
+
     def test_clone_stamps_source_and_parser_reads_it(self):
         # tonight's failure mode: a golden slot holding a full clone of some OTHER vm
         from infra.ownership import full_clone_data

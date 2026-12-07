@@ -81,7 +81,7 @@ recorded `deployed_endpoint` as a single-slot placement rather than re-balancing
 `common/targets.vm_id_for()` for team boxes — slot stride folded in by
 `placement_record.golden_vmid_for_slot()` / `jump_vmid_for()`. **Each satellite builds its own
 golden set** (linked clones can't cross hosts on separate storages) with identical planted content;
-hashes are slot-independent, so template reuse/rebuild works per node.
+hashes are slot-independent and include the resolved base template IDs on all team-hosting nodes.
 
 ## Deploy differences that matter
 
@@ -101,7 +101,9 @@ the usual.
 ## Template copies
 
 Satellites need their own copies of every box template plus an Alpine base (the jump clone source,
-name-matched by `jump_template`, default `alpine`):
+name-matched by `jump_template`, default `alpine`). Proxmox uses the requested box template name
+when present on that node. For `base-ubuntu24.04` and `base-debian13-lite`, it can use the alternate
+name with or without `-fix` when the requested name is absent.
 
 ```bash
 python3 sync-template.py --template <box-template> --from <node-a> --to <node-b> [--dry-run]

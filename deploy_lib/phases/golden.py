@@ -5,7 +5,7 @@ from functools import partial
 import providers
 
 from common.constants import SNAP_BASE
-from golden.golden_target_ops import _template_vmid_map
+from golden.golden_target_ops import _template_vmid_map, template_vmid
 from golden.golden_ops import windows_plan_features
 from guests.apt_dns_ops import fix_dns_on_boxes, prep_apt_on_boxes
 from guests.ubuntu_auth_ops import setup_ubuntu_auth
@@ -89,7 +89,7 @@ def apply_team_boxes(ctx, golden_ids, golden_ids_by_slot):
         box, node = target["box"], target["node"]
         if is_unmanaged(box):
             templates_by_node.setdefault(node, _template_vmid_map(node))
-            sources[target["vm_name"]] = int(templates_by_node[node][box["template"]])
+            sources[target["vm_name"]] = int(template_vmid(templates_by_node[node], box["template"]))
         else:
             sources[target["vm_name"]] = int(by_slot[target["slot"] or 0][box["name"]])
     with timed(ctx.comp_dir, 4, "apply_team_boxes"):

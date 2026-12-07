@@ -16,6 +16,7 @@ sys.path.insert(0, str(_REPO))
 import deploy  # noqa: E402
 from config import injects_config  # noqa: E402
 from _deploy_patch import dpatch  # noqa: E402
+from deploy_lib.phases import _snapshots  # noqa: E402
 from deploy_lib.phases import cleanup as dl_cleanup  # noqa: E402
 from deploy_lib.phases import engine as dl_engine  # noqa: E402
 from deploy_lib.phases import golden as dl_golden  # noqa: E402
@@ -126,6 +127,22 @@ class Phase3Order(unittest.TestCase):
                 dl_engine.phase3_prepare_engine(ctx)
         self.assertEqual(order, ["template", "event_conf", "nat", "remote_access"])
 
+
+
+def test_gcp_base_snapshot_probes_only_the_restarted_box(tmp_path):
+    ctx = types.SimpleNamespace(
+        platform="gcp", comp_dir=tmp_path,
+        tf_ctx={"platform": "gcp", "scoring_engine_ip": "192.0.2.10"},
+    )
+    target = {"vmid": 1200, "vm_name": "team1-web01", "ip": "192.0.2.20",
+              "box": {"template": "ubuntu"}}
+    provider = types.SimpleNamespace(restore_point_create=lambda *args, **kwargs: None)
+    result = types.SimpleNamespace(returncode=0)
+    with patch.object(_snapshots.providers, "of_ctx", return_value=provider), \
+            patch("common.ssh_ops.ssh_via_gateway", return_value=result) as ssh:
+        _snapshots.snap_base(ctx, target)
+
+    ssh.assert_called_once_with(ctx.tf_ctx, target["ip"], "true", timeout=20, user="ubuntu")
 
 
 class Phase6PredomainPass(unittest.TestCase):

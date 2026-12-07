@@ -37,11 +37,12 @@ def _box_settled(node, vmid):
         return None
 
 
-def _box_settled_via_ssh(ctx, t):
+def _box_settled_via_ssh(ctx, t, run=None):
     script = _SETTLE_CHECK
+    run = run or ssh_via_gateway
     try:
-        r = ssh_via_gateway(ctx, t["ip"], f"sudo bash -c {shlex.quote(script)}",
-                            timeout=20, user=ctx.get("box_username", "ubuntu"))
+        r = run(ctx, t["ip"], f"sudo bash -c {shlex.quote(script)}",
+                timeout=20, user=ctx.get("box_username", "ubuntu"))
     except Exception:
         return False
     return r.returncode == 0 and "SETTLED" in (r.stdout or "") and "BUSY" not in (r.stdout or "")
@@ -128,10 +129,10 @@ def wait_boxes_cloud_init(ctx, targets, timeout=None, run=None):
 
 
 def wait_boxes_settled(targets, node, timeout=240, ssh_fallback=None, *,
-                       cloud_init_ctx, cloud_init_timeout=None):
+                       cloud_init_ctx, cloud_init_timeout=None, cloud_init_run=None):
 # Polls every box until it settles after boot and returns the vmids that never settled (not
 # fatal). cloud_init_ctx is keyword-only because a box is not settled until cloud-init is done.
-    wait_boxes_cloud_init(cloud_init_ctx, targets, timeout=cloud_init_timeout)
+    wait_boxes_cloud_init(cloud_init_ctx, targets, timeout=cloud_init_timeout, run=cloud_init_run)
     deadline = time.time() + timeout
     # gcp boxes have no guest-agent channel (nothing runs the qemu agent on compute
     # engine): the PVE dial can only burn its 20s and, because a dead channel reads

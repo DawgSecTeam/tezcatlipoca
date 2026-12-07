@@ -4,12 +4,13 @@ proxmox-only channel — on gcp its pre-dial is a dead 120s stall (live, gcp-acc
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 _REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(_REPO))
 
-from guests import apt_dns_ops  # noqa: E402
+from guests import apt_dns_ops, box_settle_ops  # noqa: E402
 
 GCP_CTX = {"platform": "gcp", "box_username": "ubuntu", "scoring_engine_ip": "10.0.0.9"}
 TARGET = {"ip": "192.168.101.10", "vmid": 1210, "identifier": "101",
@@ -17,6 +18,28 @@ TARGET = {"ip": "192.168.101.10", "vmid": 1210, "identifier": "101",
 
 
 class AptPrepChannel(unittest.TestCase):
+    def test_gcp_engine_readiness_retries_busy_packages_over_the_supplied_ssh_channel(self):
+        responses = [
+            SimpleNamespace(returncode=0, stdout="status: done", stderr=""),
+            SimpleNamespace(returncode=0, stdout="BUSY\nSETTLED", stderr=""),
+            SimpleNamespace(returncode=0, stdout="SETTLED", stderr=""),
+        ]
+        with patch.object(box_settle_ops, "ssh_via_gateway",
+                          side_effect=AssertionError("unexpected team-box hop")), \
+                patch.object(box_settle_ops.time, "sleep"), \
+                patch("subprocess.run", side_effect=responses) as run:
+            from common.ssh_ops import ssh_on_gateway
+
+            def direct(ctx, _ip, command, *, timeout, user):
+                return ssh_on_gateway(ctx, command, timeout=timeout)
+
+            ctx = {**GCP_CTX, "ssh_key_path": "/tmp/test-key", "vm_username": "ubuntu"}
+            unsettled = box_settle_ops.wait_boxes_settled(
+                [TARGET], None, cloud_init_ctx=ctx, cloud_init_run=direct,
+                ssh_fallback=lambda target: box_settle_ops._box_settled_via_ssh(ctx, target, run=direct))
+        self.assertEqual(unsettled, set())
+        self.assertEqual(run.call_count, 3)
+
     def test_gcp_never_waits_on_the_guest_agent(self):
         prepared = []
 

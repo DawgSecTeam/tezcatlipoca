@@ -50,12 +50,25 @@ def _template_vmid_map(node):
 
 
 def template_vmid(template_map, name):
+    name = resolve_template_name(template_map, name)
     vmid = template_map.get(name)
     if isinstance(vmid, list):
         raise RuntimeError(
             f"template name '{name}' is ambiguous: vmids {vmid} are all stopped templates — "
             "rename the stale one; a clone would boot whichever ordering decides")
     return vmid
+
+
+def resolve_template_name(inventory, name):
+    """Resolve the two box template names that differ across Proxmox nodes."""
+    if name in inventory or not name:
+        return name
+    base = name.removesuffix("-fix")
+    if base in ("base-ubuntu24.04", "base-debian13-lite"):
+        alternate = base + "-fix" if name == base else base
+        if alternate in inventory:
+            return alternate
+    return name
 
 
 def golden_source_of(config):

@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from common import utils
-from common.ssh_ops import forget_engine_host_key, wait_for_ssh
+from common.ssh_ops import forget_engine_host_key, ssh_on_gateway, wait_for_ssh
 from common.timing import timed
 from providers.gcp import compute, image_ops, instance_ops, naming, network_ops
 from providers.gcp.golden_ops import _build_one_golden, _ssh_public_key, build_golden_sets
@@ -87,6 +87,7 @@ def engine_template(ctx):
     from engine.engine_bootstrap_ops import bootstrap_scoring_engine
     from engine.engine_identity_ops import clean_engine_for_template, stamp_engine_build
     from estate import config
+    from guests.box_settle_ops import _box_settled_via_ssh, wait_boxes_settled
 
     creds = _creds()
     prefix = _prefix(ctx)
@@ -153,7 +154,15 @@ def engine_template(ctx):
                      "box_username": username, "scoring_engine_ip": build_ip,
                      "platform": PLATFORM, "engine_build": {"name": vm_name}}
         stamp_engine_build(build_ctx, template_freeze.engine_template_vmid(ctx.engine_vmid))
-        if not _box_settled(build_ctx, build_ip, vmid=ctx.engine_vmid):
+
+        def build_ssh(ctx, _ip, cmd, *, timeout, user):
+            return ssh_on_gateway(ctx, cmd, timeout=timeout)
+
+        unsettled = wait_boxes_settled(
+            [{"vmid": ctx.engine_vmid, "ip": build_ip}], None, timeout=600,
+            ssh_fallback=lambda target: _box_settled_via_ssh(build_ctx, target, run=build_ssh),
+            cloud_init_ctx=build_ctx, cloud_init_run=build_ssh)
+        if unsettled:
             print("    WARNING: engine build VM never fully settled — proceeding")
             utils.record_degradation("engine build VM never fully settled", build_ip)
         bootstrap_scoring_engine(build_ctx, ctx.postgres_password, ctx.redis_password,
@@ -176,11 +185,6 @@ def engine_template(ctx):
     document.record("engine_template", compute.zone(), name)
     document.save()
     return name
-
-
-def _box_settled(build_ctx, ip, vmid):
-    from guests.box_settle_ops import _box_settled_via_ssh
-    return bool(_box_settled_via_ssh(build_ctx, {"vmid": vmid, "ip": ip}))
 
 
 def create_estate(ctx):
