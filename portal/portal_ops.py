@@ -9,7 +9,6 @@ Opt-in: Compfile `portal 1`. Everything here is NON-FATAL to the deploy — a po
 start records a degradation and the range is still a range.
 
   build_portal_config  pure: comp-dir facts -> portal.json payload
-  tunnel_decision      pure: may this run start cloudflared on the stable hostname?
   deploy_portal        phase 8: mint console tokens, push, compose up, wait healthy
   check_portal         engine-side end-to-end probe (verify-competition's portal gate)
   set_access / access_state   the operator gate, without the UI
@@ -25,12 +24,11 @@ import tarfile
 import time
 from pathlib import Path
 
-import requests
-
 from config.config_ops import write_text_atomic
 from engine.engine_cmd_ops import _run_engine_cmd
 from infra.console import (mint_console_tokens, node_targets, revoke_console_tokens,
                              team_node_key)
+from common.ssh_ops import DEFAULT_KNOWN_HOSTS
 from common.timing import timed
 from estate import config
 from common.utils import compfile_flag, compfile_value, is_in_path_fw, is_unmanaged, record_degradation
@@ -50,7 +48,7 @@ def portal_enabled(comp_dir):
 
 def build_portal_config(*, comp_name, run_id, event_name, scoreboard_url, teams, boxes,
                         targets, placement, default_node, nodes, tokens,
-                        firewall_console=True, public_host="", vpn=None):
+                        firewall_console=True, vpn=None):
     by_name = {b["name"]: b for b in boxes}
     out_teams = {k: {"identifier": str(v["identifier"]), "boxes": []} for k, v in teams.items()}
     for t in targets:
@@ -79,42 +77,15 @@ def build_portal_config(*, comp_name, run_id, event_name, scoreboard_url, teams,
                           "token": f"{tok['token_id']}={tok['secret']}",
                           "tls_fingerprint": node.get("tls_fingerprint") or ""}
     return {"comp": comp_name, "run_id": run_id, "event_name": event_name,
-            "scoreboard_url": scoreboard_url, "public_host": public_host,
+            "scoreboard_url": scoreboard_url,
             "nodes": out_nodes, "teams": out_teams, "vpn": vpn}
 
 
-def tunnel_decision(hostname, comp_name, run_id, tunnel_token, fetch=None):
-# One tunnel token is one stable hostname: two live connectors would split students across
-# ranges, so ask the hostname who owns it before starting ours.
-    if not tunnel_token:
-        return "skip", "TEZ_PORTAL_TUNNEL_TOKEN not set (LAN/ssh -L only)"
-    if not hostname:
-        return "skip", "TEZ_PORTAL_TUNNEL_TOKEN set but TEZ_PORTAL_HOSTNAME is not"
-    fetch = fetch or (lambda url: requests.get(url, timeout=10))
-    try:
-        r = fetch(f"https://{hostname}/healthz")
-        data = r.json() if r.status_code == 200 else None
-    except (requests.RequestException, ValueError):
-        data = None
-    if not isinstance(data, dict) or "comp" not in data:
-        return "start", f"{hostname} has no live owner"
-    if data.get("comp") == comp_name and data.get("run_id") == run_id:
-        return "start", f"{hostname} is already this run's"
-    return "skip", (f"{hostname} is owned by live range {data.get('comp')!r} "
-                    f"(run {data.get('run_id')!r}) — tear that down or unset the tunnel token")
-
-
-def _env_file(session_secret, open_gate, tunnel_token, cookie_secure=True,
-              ops_url="", ops_token=""):
-# cookie_secure must match how the browser reaches the portal: over `ssh -L` to a non-localhost
-# address the browser REJECTS a Secure cookie and login is impossible. TEZ_OPS_URL/TOKEN are set
-# only in the dashboard's deploy env; without them ops sync records locally and never reaches
-# the operator's bell.
+def _env_file(session_secret, open_gate, student_secret, ops_url="", ops_token=""):
     lines = [f"PORTAL_SECRET_KEY={session_secret}",
              f"PORTAL_OPEN={'1' if open_gate else '0'}",
-             f"PORTAL_COOKIE_SECURE={'1' if cookie_secure else '0'}"]
-    if tunnel_token:
-        lines.append(f"TUNNEL_TOKEN={tunnel_token}")
+             "PORTAL_COOKIE_SECURE=0",
+             f"PORTAL_STUDENT_SECRET={student_secret}"]
     if ops_url and ops_token:
         lines.append(f"TEZ_OPS_URL={ops_url}")
         lines.append(f"TEZ_OPS_TOKEN={ops_token}")
@@ -163,20 +134,18 @@ def _setting(env, knob, key):
     return str(getattr(getattr(config.active(), knob[0], None), knob[1], "") or "")
 
 
-def vpn_config(comp_dir, teams, env):
-# keys.json is keyed by identifier (its "team" is the identifier string); None hides the
-# dashboard's VPN section.
+def vpn_config(comp_dir, run_id, env):
     server_url = _setting(env, ("headscale", "url"), "TEZ_HEADSCALE_URL")
     keys_path = Path(comp_dir) / "remote-access" / "keys.json"
     if not (keys_path.exists() and server_url):
         return None
-    by_id = {str(v["identifier"]): k for k, v in teams.items()}
-    people = {}
-    for e in json.loads(keys_path.read_text()):
-        tk = by_id.get(str(e["team"]))
-        if tk:
-            people.setdefault(tk, []).append({"person": e["person"], "key": e["key"]})
-    return {"server_url": server_url, "teams": people}
+    data = json.loads(keys_path.read_text())
+    if not isinstance(data, dict) or data.get("run_id") != run_id:
+        return None
+    return {"server_url": server_url, "teams": {
+        team: {"key": e["key"], "expires_at": e["expires_at"]}
+        for team, e in data["teams"].items()
+    }}
 
 
 def _deploy_portal(ctx, env):
@@ -189,6 +158,7 @@ def _deploy_portal(ctx, env):
     tokens = {k: v for k, v in {**previous, **minted}.items() if k in nodes}
     ctx.state["portal_console_tokens"] = tokens
     ctx.state.setdefault("portal_session_secret", secrets.token_hex(32))
+    ctx.state.setdefault("portal_student_secret", secrets.token_hex(32))
     ctx.save_state()
     for p in problems:
         print(f"    console token: {p}")
@@ -197,17 +167,7 @@ def _deploy_portal(ctx, env):
         print("    WARNING: no console token on any node — the portal runs with logins and "
               "box lists only (docs/portal.md → Operating it)")
 
-    # tezcatlipoca.toml's [portal] section is the operator's surface; reading only os.environ
-    # meant a configured hostname/token was silently ignored.
-    hostname = _setting(env, ("portal", "hostname"), "TEZ_PORTAL_HOSTNAME")
-    tunnel_token = _setting(env, ("portal", "tunnel_token"), "TEZ_PORTAL_TUNNEL_TOKEN")
-    verdict, why = tunnel_decision(hostname, ctx.comp_name, ctx.run_id, tunnel_token)
-    print(f"    tunnel: {verdict} ({why})")
-    if verdict == "skip" and tunnel_token:
-        record_degradation("student portal tunnel", why)
-    use_tunnel = verdict == "start"
-
-    vpn = vpn_config(ctx.comp_dir, ctx.teams, env)
+    vpn = vpn_config(ctx.comp_dir, ctx.run_id, env)
 
     config = build_portal_config(
         comp_name=ctx.comp_name, run_id=ctx.run_id, event_name=ctx.name,
@@ -217,7 +177,7 @@ def _deploy_portal(ctx, env):
         nodes=nodes, tokens=tokens,
         firewall_console=bool(compfile_flag(ctx.comp_dir / "Compfile",
                                             "portal_firewall_console", 1)),
-        public_host=hostname if use_tunnel else "", vpn=vpn)
+        vpn=vpn)
     try:
         packet = (ctx.comp_dir / "packet.md").read_text(encoding="utf-8").strip()
     except FileNotFoundError:
@@ -232,24 +192,17 @@ def _deploy_portal(ctx, env):
     gate_open = _setting(env, ("portal", "open"), "TEZ_PORTAL_OPEN") in ("1", "true", "True")
     tar = bundle(config, _env_file(ctx.state["portal_session_secret"],
                                    gate_open,
-                                   tunnel_token if use_tunnel else "",
-                                   cookie_secure=use_tunnel,
+                                   ctx.state["portal_student_secret"],
                                    ops_url=env.get("TEZ_OPS_URL", ""),
                                    ops_token=env.get("TEZ_OPS_TOKEN", "")))
     _run_engine_cmd(ctx.tf_ctx,
                     f"sudo mkdir -p {REMOTE_DIR}/state && sudo tar xzf - -C {REMOTE_DIR} && "
                     f"sudo chmod 600 {REMOTE_DIR}/portal.json {REMOTE_DIR}/.env",
                     input=tar, timeout=60, step="portal push")
-    profile = "--profile tunnel " if use_tunnel else ""
-    if not use_tunnel:
-        # A re-run that lost the hostname must not leave an earlier run's connector up.
-        _run_engine_cmd(ctx.tf_ctx, f"cd {REMOTE_DIR} && sudo docker compose --profile tunnel "
-                        "rm -sf cloudflared >/dev/null 2>&1 || true",
-                        timeout=120, step="portal tunnel stop")
     # `restart portal` after `up`: portal.json is read once at startup and compose never
     # recreates an unchanged container, so a re-push would keep serving the old config.
-    _run_engine_cmd(ctx.tf_ctx, f"cd {REMOTE_DIR} && sudo docker compose {profile}up -d --build "
-                    f"&& sudo docker compose {profile}restart portal",
+    _run_engine_cmd(ctx.tf_ctx, f"cd {REMOTE_DIR} && sudo docker compose up -d --build --remove-orphans "
+                    f"&& sudo docker compose restart portal",
                     timeout=900, step="portal compose up")
     _run_engine_cmd(ctx.tf_ctx,
                     f"for i in $(seq 60); do curl -fsS http://127.0.0.1:{LOCAL_PORT}/healthz "
@@ -258,9 +211,14 @@ def _deploy_portal(ctx, env):
                     timeout=180, step="portal healthz")
 
     ctx.state["portal_up"] = True
-    ctx.state["portal_url"] = (f"https://{hostname}" if use_tunnel else
-                               f"http://127.0.0.1:{LOCAL_PORT} via ssh -L "
+    ctx.state["portal_url"] = (f"http://127.0.0.1:{LOCAL_PORT} via ssh -L "
                                f"{LOCAL_PORT}:127.0.0.1:{LOCAL_PORT} on the engine")
+    ctx.state["portal_origin"] = {
+        "host": ctx.tf_ctx["scoring_engine_ip"],
+        "user": ctx.tf_ctx["vm_username"],
+        "key_path": ctx.tf_ctx["ssh_key_path"],
+        "known_hosts": ctx.tf_ctx.get("known_hosts") or DEFAULT_KNOWN_HOSTS,
+    }
     ctx.save_state()
     consoles = sum(1 for t in config["teams"].values() for b in t["boxes"]
                    if b["node"] in config["nodes"])
@@ -297,18 +255,17 @@ def access_state(tf_ctx):
 # Runs ON the engine, stdlib only (its python3 has no websockets/requests), against the
 # portal's 127.0.0.1 listener; prints one JSON list of {check, ok, detail}.
 _CHECK_SCRIPT = r'''
-import base64, json, os, socket, ssl, sys, threading, urllib.error, urllib.request
+import base64, json, os, socket, sys, threading, urllib.error, urllib.request
 A = json.loads(base64.b64decode(sys.argv[1]))
 PORT = A["port"]
 BASE = f"http://127.0.0.1:{PORT}"
-PUBLIC = f"https://{A['public_host']}" if A.get("public_host") else ""
 out = []
 def rec(check, ok, detail=""):
     out.append({"check": check, "ok": bool(ok), "detail": str(detail)[:200]})
-def req(path, body=None, cookie=None, base=None):
+def req(path, body=None, cookie=None):
     data = None if body is None else json.dumps(body).encode()
     try:
-        r = urllib.request.Request((base or BASE) + path, data=data,
+        r = urllib.request.Request(BASE + path, data=data,
                                    method="GET" if body is None else "POST")
         if body is not None:
             r.add_header("Content-Type", "application/json")
@@ -324,17 +281,13 @@ def req(path, body=None, cookie=None, base=None):
         return e.code, e.headers, payload
     except (OSError, ValueError) as e:
         return 0, {}, {"detail": str(e)}
-def login(user, pw, base=None):
-    st, h, _ = req("/api/login", {"username": user, "password": pw, "display": "verify"},
-                   base=base)
+def login(user, pw):
+    st, h, _ = req("/api/login", {"username": user, "password": pw})
     return st, (h.get("Set-Cookie", "").split(";", 1)[0] if st == 200 else None)
-def ws_greeting(path, cookie, host="127.0.0.1", port=PORT, tls=False):
-    s = socket.create_connection((host, port), timeout=20)
-    if tls:
-        s = ssl.create_default_context().wrap_socket(s, server_hostname=host)
+def ws_greeting(path, cookie):
+    s = socket.create_connection(("127.0.0.1", PORT), timeout=20)
     key = base64.b64encode(os.urandom(16)).decode()
-    host_header = host if port == 443 else f"{host}:{port}"
-    s.sendall((f"GET {path} HTTP/1.1\r\nHost: {host_header}\r\nUpgrade: websocket\r\n"
+    s.sendall((f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{PORT}\r\nUpgrade: websocket\r\n"
                f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n"
                f"Sec-WebSocket-Protocol: binary\r\nCookie: {cookie}\r\n\r\n").encode())
     buf = b""
@@ -369,30 +322,6 @@ for node in A.get("missing_nodes") or []:
     rec(f"console {node}", False, f"no team box sample on node {node}")
 teams = A["teams"]
 first = teams[0]
-if PUBLIC:
-    st, _, pub_hz = req("/healthz", base=PUBLIC)
-    rec("tunnel healthz", st == 200 and pub_hz.get("comp") == A["comp"], f"{st} {pub_hz}")
-    st, _ = login(first["team"], first["password"], base=PUBLIC)
-    rec("tunnel team login", st == 200, f"{first['team']} via {A['public_host']}: HTTP {st}")
-    target = (A.get("relay_targets") or [None])[0]
-    if target:
-        st, pub_admin = login("admin", A["admin_password"], base=PUBLIC)
-        if st != 200:
-            rec("tunnel console relay", False, f"admin login HTTP {st}")
-        else:
-            st, _, minted = req("/api/console", {"team": target["team"], "box": target["box"]},
-                                cookie=pub_admin, base=PUBLIC)
-            if st != 200:
-                rec("tunnel console relay", False, f"mint HTTP {st} {minted.get('detail', '')}")
-            else:
-                try:
-                    ws_status, greeting = ws_greeting(minted["ws_path"], pub_admin,
-                                                      host=A["public_host"], port=443, tls=True)
-                    detail = f"wss {ws_status} greeting {greeting[:12]!r}"
-                except OSError as e:
-                    ws_status, greeting, detail = "error", b"", f"relay: {e}"
-                rec("tunnel console relay",
-                    ws_status == "101" and greeting.startswith(b"RFB 003."), detail)
 st, team_cookie = login(first["team"], first["password"])
 rec("team login", st == 200, f"{first['team']}: HTTP {st}")
 if team_cookie:
@@ -453,7 +382,7 @@ print(json.dumps(out))
 
 def check_args(comp_name, teams, admin_password, portal_config, concurrency=1):
 # The probe's input: per-team box names (from portal.json, the portal's own view), the
-#     team/admin credentials, the public host when the tunnel is up, and one sample box per
+#     team/admin credentials and one sample box per
 #     console node. Every node gets a sample (a node with none is a named FAIL); concurrency
 #     adds boxes beyond the per-node samples so N relays can open at once.
     nodes = portal_config.get("nodes") or {}
@@ -478,7 +407,6 @@ def check_args(comp_name, teams, admin_password, portal_config, concurrency=1):
                 targets.append(t)
                 seen.add((t["team"], t["box"]))
     return {"comp": comp_name, "port": LOCAL_PORT, "teams": t_list,
-            "public_host": portal_config.get("public_host") or "",
             "admin_password": admin_password, "node_samples": samples,
             "relay_targets": targets,
             "missing_nodes": [n for n in nodes if n not in first_box],

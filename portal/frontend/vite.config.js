@@ -8,6 +8,7 @@ import tailwindcss from '@tailwindcss/vite'
 const portal = 'http://127.0.0.1:8443'
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  base: './',
   build: { target: 'es2022' },
   server: {
     proxy: {

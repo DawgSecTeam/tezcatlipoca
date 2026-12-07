@@ -1,67 +1,44 @@
-# Remote access — participants reach their own team network over headscale
+# Team VPN access
 
-Every deploy enrolls the scoring engine as a **headscale subnet router** advertising every team
-`/24`, and hands each participant a key that reaches **only their own team's subnet** plus the
-scoreboard. `net/remote_access_ops.py` is the only writer of the ACL policy; `render_policy`
-rebuilds it whole on every deploy and teardown that touches remote access. Pre-existing tailnet
-users (the LDAP-backed accounts) keep tailnet-wide access through `group:full-access`.
+The scoring engine advertises each team's subnet and the scoreboard address through Headscale.
+Each team gets a run-scoped Headscale user and one expiring, reusable enrollment key.
+The user can reach its team subnet and the scoreboard on port 80. Device registrations
+remain separate under the shared team user.
 
-Control plane: the estate's headscale instance (URL, host and credentials:
-`infrastructure-status.md`). Version and CLI quirks are
-[environment-facts.md](environment-facts.md#headscale) — not repeated here.
+Use a Headscale v0.29 instance without pre-existing range enrollments for rollout and
+staging. The pipeline writes the range portion of its file-mode ACL policy and preserves
+unmanaged grants and group definitions. See [Headscale environment facts](environment-facts.md#headscale)
+for the runtime and CLI contract.
 
-**One router advertises ALL team subnets** — per-team router VMs are not needed: tailscaled on the
-engine enforces the ACL per destination subnet before a packet ever reaches a team bridge.
+## Enrollment and device removal
 
-**Why usernames, not tags.** Headscale never expands tag *sources* into the routers' packet
-filters, so every tag-sourced dial black-holes at the router even though the node's own netmap
-routes look right. Participant devices therefore enroll UNTAGGED (a single-use preauth key per
-person, TTL `headscale.key_ttl`; users `comp-<id>-<person>`, engine node `eng-<comp-id>`
-`tag:range-router`, roster `people.json` in the comp dir) and each team's grant names its people's
-`@`-suffixed usernames.
+- Students copy their team's VPN command from the [student portal](portal.md), or an
+  operator shares that team's command from `remote-access/enrollment.md` in the run
+  workspace. The command includes `--accept-routes` and is the same on every device.
+  Both that file and `remote-access/keys.json` contain secrets and are written with mode
+  `0600`. Set the enrollment window with `headscale.key_ttl`.
+- To remove one device, identify its node ID with `headscale nodes list` on the control
+  plane and use `headscale nodes delete -i <id> --force`. If the shared command was
+  disclosed, expire its key with `headscale preauthkeys expire -i <key-id>`.
+- `remote_access 0` in the Compfile opts out. Deploy refuses subnets or a scoreboard
+  host route already advertised by another router.
+- Full-access membership comes from `full_access` in
+  `tezcatlipoca-remote-access.json` on the Headscale host. Managed team accounts receive
+  separate explicit grants.
 
-Participant traffic is SNATed to the team gateway `192.168.<id>.1` on the engine
-(`remote_access_firewall_script`) — box sshd accepts gateway-IP auth only, so traffic must arrive
-as the gateway. **Satellite teams** SNAT to the engine's *mgmt IP* instead; the satellite jump
-(which owns `.1` there) re-SNATs to the gateway with its existing engine-source rule.
+## Verification and teardown
 
-tailscaled re-applies its ruleset whenever an interface gains an address and takes the POSTROUTING
-chain with it (Docker also wipes iptables on restart), so per-deploy `range-remote-access*`
-services on the engine watch for the event and re-assert, with a timer as fallback. The engine
-template is untouched — no template hash churn. Isolation stays triple-layered: the headscale ACL,
-the engine's `192.168/16 → 192.168/16` FORWARD DROP, and the portless team bridges.
+The verifier checks that the router is enrolled, the team and scoreboard routes are
+serving, the engine has the team SNAT rules, and every team has its scoped grants and
+a reusable key with an active expiration. Use two devices on the same team command
+to test reachability to its own boxes and the scoreboard, then confirm both devices
+are denied access to another team's subnet.
 
-## Gate and refusal semantics
+Teardown removes this run's grants and expires its reusable keys, then removes its
+router and team devices. Deleting the run's team users removes their keys. The teardown
+journal leaves a failed Headscale step eligible for retry.
 
-`infra/gates.py::remote_access_gate` requires the `TEZ_HEADSCALE_*` config present and the control
-plane reachable — remote access ships with every deploy, so a dead control plane must stop the
-deploy at the gate, not mid-phase-3. The deploy then **refuses** a live router elsewhere
-advertising an overlapping `/24`: two routers on one `/24` are one HA route group and would
-cross-route each other's participants. Use disjoint `TEZ_TEAM_IDENTIFIERS` or tear the other range
-down. The engine's routes auto-approve via the control plane's `autoApprovers`. Creating users
-re-applies the whole ACL policy: the control plane restarts for seconds; the WireGuard data plane
-rides through.
-
-Teardown (`destroy-competition.py`) deletes the engine's headscale node (revoking its key), then
-**each participant's devices before their users** — headscale refuses `users destroy` while a user
-still owns nodes — then the comp's participant users, and re-applies the policy without this comp.
-Warn-and-proceed like the rest of teardown.
-
-## Running it
-
-- **Enrollment** lands in `competitions/<id>/remote-access/`: `enrollment.md` (per-person
-  `tailscale up --login-server … --authkey … --accept-routes` commands — the flag is what makes the
-  team `/24` a subnet route on the participant, without it the router is visible in the netmap but
-  no box answers) and `keys.json` (gitignored, 0600). The
-  student portal surfaces the same ([portal.md](portal.md)).
-- **Opt out** per comp: `remote_access 0` in the Compfile (practice/capacity runs that must not
-  touch the production tailnet).
-- **Roster**: absent `people.json` = no participant grants; the router still enrolls and
-  pre-existing users keep full access to the range.
-- **Verify**: `verify-competition.py` runs the `remote_access` gate (engine enrolled, subnets
-  SERVING, SNAT lines present, policy scoped). Proving what a participant can/cannot reach needs
-  a real enrolled device — enroll one from `enrollment.md`, then check: own-team SSH works, other
-  team's `/24` times out, `10.0.0.0/24` unreachable except the scoreboard `:80`.
-- **Full access membership**: edit `full_access` in the headscale host's
-  `tezcatlipoca-remote-access.json` policy state (the next deploy/teardown re-applies it). New
-  LDAP users must be added there until the limiting-by-groups work lands.
+The engine SNATs traffic for local teams to their provider-specific gateway address.
+Traffic for satellite teams is SNATed to the engine's management address and then
+to the gateway by the satellite jump. The engine's remote-access units re-assert
+these rules on interface changes, with a timer as fallback.

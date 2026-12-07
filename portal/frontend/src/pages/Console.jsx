@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import RFB from '@novnc/novnc/core/rfb.js'
 import keysyms from '@novnc/novnc/core/input/keysymdef.js'
-import { api, kindOf } from '../api'
+import { portalPath, api, kindOf } from '../api'
 import { Button, Modal, PlatformBadge, ThemeToggle } from '../components/ui'
 import { Icon, Logo } from '../components/kit'
 
@@ -90,7 +90,7 @@ export default function Console() {
     setInfo(minted.box)
     const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws'
     screen.current.replaceChildren()
-    const r = new RFB(screen.current, `${scheme}://${window.location.host}${minted.ws_path}`, {
+    const r = new RFB(screen.current, `${scheme}://${window.location.host}${portalPath(minted.ws_path)}`, {
       credentials: { password: minted.password },
       shared: true,
       wsProtocols: ['binary'],

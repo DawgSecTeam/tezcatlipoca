@@ -4,6 +4,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import './index.css'
 import { initTheme } from './components/ui'
 import { ConfirmProvider, ToastProvider } from './components/kit'
+import { portalPath } from './api'
 import Home from './pages/Home'
 import Console from './pages/Console'
 
@@ -11,7 +12,7 @@ initTheme()
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>
-    <BrowserRouter>
+    <BrowserRouter basename={portalPath('/').replace(/\/$/, '') || '/'}>
       <ToastProvider>
       <ConfirmProvider>
       <Routes>

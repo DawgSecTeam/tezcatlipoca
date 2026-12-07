@@ -264,10 +264,11 @@ class EstateStep(Step):
 
 
 class RemoteAccessStep(Step):
-    """Headscale: revoke the engine's tailnet node, delete this comp's participant users, re-apply the policy; a dead headscale host never blocks destroying a range."""
+    """Remove the run’s Headscale routes, devices, team users, and keys."""
     name = "remote_access"
+    resumable = True
 
     def run(self, ctx):
         from net.remote_access_ops import teardown_remote_access
-        teardown_remote_access(ctx.comp_dir, state=ctx.deployed_state)
-        return StepResult(self.name, "ok")
+        problems = teardown_remote_access(ctx.comp_dir, state=ctx.deployed_state)
+        return StepResult(self.name, "failed", "; ".join(problems)) if problems else StepResult(self.name, "ok")

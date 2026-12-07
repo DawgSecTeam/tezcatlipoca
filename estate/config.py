@@ -37,8 +37,6 @@ _SPEC = {
     "headscale.ssh_password": "",
     "headscale.infra_user": "cyberrange-infra",
     "headscale.key_ttl": "72h",
-    "portal.hostname": "",
-    "portal.tunnel_token": "",
     "portal.open": False,
     "knobs.box_dns": "1.1.1.1 8.8.8.8",
     "knobs.thin_headroom": 1.0,

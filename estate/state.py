@@ -77,6 +77,7 @@ _FLAT_SECTION = {
     "teams": "secrets", "admin_password": "secrets", "scoring_password": "secrets",
     "postgres_password": "secrets", "redis_password": "secrets", "box_password": "secrets",
     "box_creds": "secrets", "domain_creds": "secrets", "inject_password": "secrets",
+    "portal_student_secret": "secrets",
     "engine_build_info": "templates", "engine_template_vmid": "templates",
     "engine_template_hash": "templates", "golden_template_ids": "templates",
     "golden_ids_by_slot": "templates", "golden_hashes": "templates",

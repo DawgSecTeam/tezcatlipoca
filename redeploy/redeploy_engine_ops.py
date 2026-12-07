@@ -153,9 +153,14 @@ def engine_recovery(name, comp_dir, teams, boxes, state, assume_yes=False):
             local_strs = [str(i) for i in local_ids]
             sat_ids = [i for i in all_ids if i not in local_strs]
             ra_rec = state["remote_access"]
+            def record_router_key(key_id):
+                ra_rec.setdefault("router_key_ids", []).append(key_id)
+                estate_state.write_flat(comp_dir, state)
+
             remote_access_ops.enroll_engine_router(
                 ctx, ra_rec.get("comp_id") or competition_name(comp_dir), all_ids,
-                router_name=ra_rec.get("router_node") or "")
+                router_name=ra_rec.get("router_node") or "", scoreboard_ip=ra_rec.get("engine_ip") or "",
+                record_key=record_router_key)
             remote_access_ops.push_remote_access_firewall(
                 ctx, ctx["scoring_engine_ip"], local_strs, sat_ids)
 

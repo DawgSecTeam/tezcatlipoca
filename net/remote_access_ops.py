@@ -1,14 +1,18 @@
 """Remote access: the engine becomes a headscale subnet router; participants reach only their own team's network."""
 
 import base64
+import fcntl
+import ipaddress
 import json
-import os
 import re
 import subprocess
 import time
+from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 
 from common.constants import comp_slug
+from common.fs import write_text_atomic
 from estate import state as estate_state
 from estate import config
 
@@ -38,15 +42,12 @@ POLICY_STATE_FILE = "/home/sysadmin/headscale/config/tezcatlipoca-remote-access.
 POLICY_FILE = "/home/sysadmin/headscale/config/acl.hujson"
 POLICY_FILE_IN_CONTAINER = "/etc/headscale/acl.hujson"
 
-PERSON_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,62}$")
-
-
 def team_subnet(identifier):
     return f"192.168.{identifier}.0/24"
 
 
-def team_tag(comp_id, identifier):
-    return f"tag:comp-{comp_id}-team-{identifier}"
+def _team_user(policy_key, identifier):
+    return f"comp-{policy_key}-team-{identifier}"
 
 
 def router_node_name(comp_id, run_id=""):
@@ -55,37 +56,6 @@ def router_node_name(comp_id, run_id=""):
     suffix = "".join(c for c in str(run_id or "").lower().removeprefix("run-")
                      if c in "0123456789abcdef")[:8]
     return f"eng-{comp_slug(comp_id)}-{suffix}" if suffix else f"eng-{comp_slug(comp_id)}"
-
-
-def load_roster(comp_dir):
-    # people.json: {"team1": ["alice", ...]}, optional. Names become headscale usernames and argv fragments, so validated hard: [a-z0-9._-], unique, and a known team.
-    path = Path(comp_dir) / "people.json"
-    if not path.exists():
-        return {}
-    try:
-        raw = json.loads(path.read_text())
-    except ValueError as e:
-        raise SystemExit(f"  ERROR: people.json is not valid JSON: {e}")
-    if not isinstance(raw, dict):
-        raise SystemExit("  ERROR: people.json must be an object of {team: [people]}")
-    seen = set()
-    roster = {}
-    for team, people in raw.items():
-        if not isinstance(people, list) or not all(isinstance(p, str) for p in people):
-            raise SystemExit(f"  ERROR: people.json[{team!r}] must be a list of names")
-        cleaned = []
-        for person in people:
-            name = person.strip().lower().replace(" ", "-")
-            if not PERSON_RE.match(name):
-                raise SystemExit(
-                    f"  ERROR: people.json[{team!r}] name {person!r} is not usable as a "
-                    f"headscale username (lowercase letters/digits/._- only)")
-            if name in seen:
-                raise SystemExit(f"  ERROR: person {name!r} appears twice in people.json")
-            seen.add(name)
-            cleaned.append(name)
-        roster[team] = cleaned
-    return roster
 
 
 def _strip_hujson(text):
@@ -174,7 +144,7 @@ def render_policy(full_access_users, comps, preserved_grants=None, preserved_gro
     out.append("  // the tailnet ran with NO policy (allow-all) before the first seed; the")
     out.append("  // full-access grant preserves that for the pre-existing users.")
     users = ", ".join(f'"{u}"' for u in full_access_users)
-    group_rows = [f'"group:full-access": [{users},]']
+    group_rows = [f'"group:full-access": [{users}]']
     # A preserved grant may name a group the live file never defined (the roster and the
     # groups block are edited by different hands). headscale refuses the whole policy for an
     # undefined group -- 'group not defined in policy: "group:alumni"' (run-06274eab) -- so
@@ -198,25 +168,23 @@ def render_policy(full_access_users, comps, preserved_grants=None, preserved_gro
         group_rows.append(f'"{name}": [{row}]')
     out.append("  \"groups\": {" + ", ".join(group_rows) + "},")
     out.append("  \"tagOwners\": {")
-    out.append('    "tag:range-router": ["cyberrange-infra@"],')
+    infra = config.active().headscale.infra_user or INFRA_USER_DEFAULT
+    out.append(f'    "tag:range-router": {json.dumps([infra + "@"])},')
     out.append("  },")
-    out.append('  "autoApprovers": {"routes": {"192.168.0.0/16": ["tag:range-router"]}},')
+    routes = {"192.168.0.0/16": ["tag:range-router"]}
+    routes.update({f"{c['engine_ip']}/32": ["tag:range-router"] for c in comps})
+    out.append(f'  "autoApprovers": {json.dumps({"routes": routes})},')
     out.append('  "grants": [')
     out.append('    {"src": ["group:full-access"], "dst": ["*"], "ip": ["*"]},')
     for g in (preserved_grants or []):
         out.append(f"    {json.dumps(g)},")
     for comp in sorted(comps, key=lambda c: c["comp_id"]):
-        ip = str(comp["engine_ip"])
-        scoreboard = f'"{ip if "." in ip else "10.0.0." + ip}"'
-        user_prefix = comp.get("user_prefix") or comp["comp_id"]
-        for team in sorted(comp["teams"], key=lambda t: str(t["identifier"])):
-            if not team["participants"]:
-                continue
-            srcs = ", ".join(f'"comp-{user_prefix}-{p}@"'
-                             for p in sorted(team["participants"]))
-            out.append(f'    {{"src": [{srcs}], '
-                       f'"dst": ["{team_subnet(team["identifier"])}"], "ip": ["*"]}},')
-            out.append(f'    {{"src": [{srcs}], "dst": [{scoreboard}], "ip": ["80"]}},')
+        for identifier in sorted(comp["identifiers"]):
+            user = _team_user(comp["comp_id"], identifier)
+            out.append(f'    {{"src": ["{user}@"], '
+                       f'"dst": ["{team_subnet(identifier)}"], "ip": ["*"]}},')
+            out.append(f'    {{"src": ["{user}@"], '
+                       f'"dst": ["{comp["engine_ip"]}"], "ip": ["80"]}},')
     out.append("  ],")
     out.append("}")
     return "\n".join(out) + "\n"
@@ -302,24 +270,13 @@ def remote_access_monitor_unit():
 
 
 def enrollment_markdown(comp_id, server_url, entries):
-    # entries: [{"person","team","key"}].
-    lines = [f"# {comp_id} — remote access enrollment",
-             "",
-             "Each command enrolls ONE device as that person. A key is single-use:",
-             "a second device needs a fresh key (re-run the deploy step or mint one",
-             "with `headscale preauthkeys create`).",
+    lines = [f"# {comp_id} — remote access enrollment", "",
+             "Share each command only with its team. Run it on each device before the key expires.",
              ""]
-    for e in entries:
-        lines.append(f"## {e['person']} (team {e['team']})")
-        lines.append("")
-        lines.append("```")
-        # --accept-routes: the team /24 is a subnet route on the engine; without it the
-        # participant sees the router in the netmap but cannot reach a single box (validated
-        # on the headscale VPS: `tailscale ping 192.168.107.1` said "no matching peer").
-        lines.append(f"tailscale up --login-server {server_url} --authkey {e['key']} "
-                     f"--accept-routes")
-        lines.append("```")
-        lines.append("")
+    for team, entry in entries.items():
+        lines.extend([f"## {team}", "", f"Expires {entry['expires_at']}", "", "```",
+                      f"tailscale up --login-server {server_url} --authkey {entry['key']} "
+                      "--accept-routes", "```", ""])
     return "\n".join(lines)
 
 
@@ -361,13 +318,11 @@ def _hs_ssh(cmd, password, input_text="", timeout=90, check=True, capture=True):
             break
         time.sleep(_HS_SSH_RETRY_DELAY)
     if check and r.returncode != 0:
-        raise subprocess.CalledProcessError(r.returncode, argv, r.stdout, r.stderr)
+        raise subprocess.CalledProcessError(r.returncode, "Headscale SSH command", r.stdout, r.stderr)
     return r
 
 
 def hs_cli(args, timeout=90, check=True):
-    # `headscale <args>` inside the container. `args` is a pre-validated single string — only
-    # module-generated comp ids/person names reach it (PERSON_RE).
     env = _headscale_env()
     pw = env["TEZ_HEADSCALE_SSH_PASSWORD"]
     return _hs_ssh(f"sudo -S -p '' docker exec headscale headscale {args}", pw,
@@ -376,18 +331,8 @@ def hs_cli(args, timeout=90, check=True):
 
 def hs_json(args, timeout=90, check=True):
     r = hs_cli(f"{args} -o json", timeout=timeout, check=check)
-    return json.loads(r.stdout)
-
-
-def _infra_user_id():
-    # The router nodes' owning service user (TEZ_HEADSCALE_INFRA_USER).
-    name = (config.active().headscale.infra_user or INFRA_USER_DEFAULT)
-    for u in hs_json("users list"):
-        if u.get("name") == name:
-            return u["id"]
-    raise SystemExit(f"  ERROR: headscale user '{name}' not found — create it once "
-                     f"(`headscale users create {name}`) or point "
-                     f"TEZ_HEADSCALE_INFRA_USER at the router-owner user.")
+    result = json.loads(r.stdout)
+    return [] if result is None else result
 
 
 def _ensure_user(name):
@@ -401,29 +346,37 @@ def _ensure_user(name):
     raise SystemExit(f"  ERROR: headscale users create {name} did not yield a user")
 
 
-def _mint_preauth_key(user_id, tags, expiration):
+def _key_expiration(key):
+    # Headscale CLI uses Go's JSON encoding of protobuf timestamps.
+    return datetime.fromtimestamp(key["expiration"]["seconds"], timezone.utc)
+
+
+def _mint_preauth_key(user_id, tags, expiration, *, reusable=False):
     # `tags` None for an untagged key (node keeps its user identity), else a comma-separated list.
-    args = f"preauthkeys create -u {user_id} --expiration {expiration}"
+    args = f"preauthkeys create --expiration {expiration}"
+    if user_id:
+        args += f" -u {user_id}"
     if tags:
         args += f" --tags {tags}"
+    if reusable:
+        args += " --reusable"
     out = hs_json(args)
     key = out.get("key")
     if not key:
         raise SystemExit(f"  ERROR: preauthkeys create returned no key material: "
                          f"{sorted(out)}")
-    return key
+    return out
 
 
 def _read_policy_state():
     env = _headscale_env()
     pw = env["TEZ_HEADSCALE_SSH_PASSWORD"]
-    r = _hs_ssh(f"sudo -S -p '' cat {POLICY_STATE_FILE}", pw, input_text=pw + "\n",
-                check=False)
-    if r.returncode == 0 and r.stdout.strip():
+    script = f"if test -e {POLICY_STATE_FILE}; then cat {POLICY_STATE_FILE}; fi"
+    r = _hs_ssh(f"sudo -S -p '' sh -c '{script}'", pw, input_text=pw + "\n")
+    if r.stdout.strip():
         return json.loads(r.stdout)
-    # Seed on first contact: the foundation policy grants these users the tailnet's previous (allow-all) behavior.
-    return {"full_access": [f"{u}@" for u in (INFRA_USER_DEFAULT, "hnasher1", "dipam1",
-                                              "sdavis24", "ckegly")],
+    policy = _read_live_policy()
+    return {"full_access": (policy.get("groups") or {}).get("group:full-access", []),
             "comps": {}}
 
 
@@ -432,47 +385,53 @@ def _write_policy_state(state):
     env = _headscale_env()
     pw = env["TEZ_HEADSCALE_SSH_PASSWORD"]
     remote = (f"cat > /tmp/tez-ra-state.json <<'TEZEOF'\n{payload}\nTEZEOF\n"
-              f"sudo -S -p '' cp /tmp/tez-ra-state.json {POLICY_STATE_FILE}")
+              f"sudo -S -p '' install -m 600 /tmp/tez-ra-state.json {POLICY_STATE_FILE}.next && "
+              f"sudo -n mv {POLICY_STATE_FILE}.next {POLICY_STATE_FILE}")
     _hs_ssh(remote, pw, input_text=pw + "\n", timeout=60)
 
 
 def _apply_policy(full_access, comps):
-    # Render, stage, validate, restart; the WireGuard data plane flows through a control-plane restart.
+    # Validate inside the container before replacing the active policy.
     env = _headscale_env()
     pw = env["TEZ_HEADSCALE_SSH_PASSWORD"]
     groups, preserved = _read_live_grants()
     policy = render_policy(full_access, comps, preserved_grants=preserved,
                            preserved_groups=groups)
     remote = (f"cat > /tmp/acl.next.hujson <<'TEZEOF'\n{policy}TEZEOF\n"
-              f"sudo -S -p '' cp /tmp/acl.next.hujson /home/sysadmin/headscale/config/acl.hujson")
+              f"sudo -S -p '' cp /tmp/acl.next.hujson {POLICY_FILE}.next")
     _hs_ssh(remote, pw, input_text=pw + "\n", timeout=60)
-    r = hs_cli(f"policy check --file {POLICY_FILE_IN_CONTAINER}", check=False)
+    r = hs_cli(f"policy check --file {POLICY_FILE_IN_CONTAINER}.next", check=False)
     if r.returncode != 0:
         raise SystemExit(f"  ERROR: generated headscale policy failed validation:\n"
                          f"{r.stdout}{r.stderr}")
-    hs_cli("policy get", timeout=30, check=False)  # smoke: CLI can read it
-    _hs_ssh("sudo -S -p '' docker restart headscale", pw, input_text=pw + "\n", timeout=120)
-    r = hs_cli("health", timeout=60, check=False)
-    if r.returncode != 0:
-        raise SystemExit("  ERROR: headscale did not come back healthy after policy "
-                         "apply — check acl.hujson on the headscale host (rollback: "
-                         "config.yaml.bak-tezcatlipoca-20261008 there).")
+    remote = (f"sudo -S -p '' sh -c 'mv {POLICY_FILE}.next {POLICY_FILE} && "
+              "docker kill --signal HUP headscale'")
+    _hs_ssh(remote, pw, input_text=pw + "\n")
+    live = hs_cli("policy get").stdout
+    if json.loads(_strip_hujson(live)) != json.loads(_strip_hujson(policy)):
+        raise SystemExit("  ERROR: Headscale did not load the staged team policy")
 
 
-def policy_upsert_comp(comp_id, engine_ip, teams, *, policy_key="", user_prefix=""):
-    # teams: [{"identifier", "participants"}] — insert/replace this comp's entry and re-apply.
-    key = policy_key or comp_id
-    state = _read_policy_state()
-    entry = {"engine_ip": engine_ip, "teams": teams}
-    if user_prefix and user_prefix != key:
-        entry["user_prefix"] = user_prefix
-    state.setdefault("comps", {})[key] = entry
+@contextmanager
+def _policy_lock():
+    path = Path.home() / ".tezcatlipoca" / "headscale-policy.lock"
+    path.parent.mkdir(exist_ok=True)
+    with path.open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def _update_policy(state, policy_key, entry):
+    if entry is None:
+        state["comps"].pop(policy_key, None)
+    else:
+        state["comps"][policy_key] = entry
     _write_policy_state(state)
     _apply_policy(state["full_access"], [dict(v, comp_id=k)
                                          for k, v in sorted(state["comps"].items())])
 
 
-def route_conflicts(comp_id, planned_identifiers, *, router_name=""):
+def route_conflicts(comp_id, planned_identifiers, *, router_name="", scoreboard_ip=""):
     # Advertised subnet routes from OTHER nodes overlapping this deploy's team subnets: two routers
     # advertising the same /24 are one HA route group, so this is a refusal. Our own router is excluded.
     ours = router_name or router_node_name(comp_id)
@@ -482,7 +441,10 @@ def route_conflicts(comp_id, planned_identifiers, *, router_name=""):
         name = entry.get("name", "")
         if name == ours:
             continue
-        live = set(entry.get("approved_routes") or []) | set(entry.get("subnet_routes") or [])
+        live = set().union(*(entry.get(k) or [] for k in
+                             ("available_routes", "approved_routes", "subnet_routes")))
+        if scoreboard_ip and f"{scoreboard_ip}/32" in live:
+            conflicts.append(f"scoreboard {scoreboard_ip}/32 advertised by {name!r}")
         for identifier in planned_identifiers:
             subnet = team_subnet(identifier)
             if subnet in live:
@@ -512,16 +474,21 @@ def engine_tailscale_enrolled(ctx, server_url):
     return host in (control_url, (tailnet.get("Name") or "").rstrip("/"))
 
 
-def enroll_engine_router(ctx, comp_id, all_identifiers, *, router_name=""):
+def enroll_engine_router(ctx, comp_id, all_identifiers, *, router_name="", scoreboard_ip="", record_key=None):
     # Install (once) + enroll/update the engine as tag:range-router advertising every team subnet; a fresh single-use key each run is deliberate.
     server_url = config.require("headscale.url").rstrip("/")
-    routes = ",".join(team_subnet(i) for i in all_identifiers)
+    subnets = [team_subnet(i) for i in all_identifiers]
+    if scoreboard_ip:
+        subnets.append(f"{scoreboard_ip}/32")
+    routes = ",".join(subnets)
     hostname = router_name or router_node_name(comp_id)
     if not engine_tailscale_enrolled(ctx, server_url):
         print("  Installing tailscale on the engine (first run)...")
         _engine_cmd(ctx, TAILSCALE_INSTALL_CMD, timeout=900, step="install tailscale")
-        user_id = _infra_user_id()
-        key = _mint_preauth_key(user_id, "tag:range-router", "12h")
+        minted = _mint_preauth_key(None, "tag:range-router", "12h")
+        if record_key:
+            record_key(minted["id"])
+        key = minted["key"]
         print(f"  Enrolling engine as headscale node '{hostname}' "
               f"({len(all_identifiers)} team subnets)...")
         _engine_cmd(ctx,
@@ -571,145 +538,119 @@ def push_remote_access_firewall(tf_ctx, engine_mgmt_ip, local_ids, satellite_ids
                 timeout=30, step="assert remote-access SNAT rules")
 
 
-def _comp_teams(ctx):
-    # [{"identifier", "participants"}] for every team, participants from people.json.
-    roster = load_roster(ctx.comp_dir)
-    teams = []
-    for team_key in sorted(ctx.teams):
-        identifier = str(ctx.teams[team_key]["identifier"])
-        participants = roster.get(team_key, [])
-        teams.append({"identifier": identifier, "participants": participants})
-    unknown = set(roster) - set(ctx.teams)
-    if unknown:
-        raise SystemExit(f"  ERROR: people.json names teams this competition does not "
-                         f"have: {', '.join(sorted(unknown))} "
-                         f"(known: {', '.join(sorted(ctx.teams))})")
-    return teams
+def require_team_policy(policy):
+    if any("identifiers" not in comp for comp in policy["comps"].values()):
+        raise SystemExit("  ERROR: team VPN enrollment requires a Headscale instance without legacy range enrollments")
 
 
 def setup_remote_access(ctx):
     env = _headscale_env()
-    # Every identifier below (headscale user, node tag, policy key) is an identifier, not a
-    # display name: slug once here so the policy/teardown agree with the deploy.
     comp_id = comp_slug(ctx.comp_name)
-    run_id = getattr(ctx, "run_id", "") or ""
-    run_suffix = "".join(c for c in str(run_id).lower().removeprefix("run-")
-                         if c in "0123456789abcdef")[:8]
-    scope_key = f"{comp_id}-{run_suffix}" if run_suffix else comp_id
-    router_name = router_node_name(comp_id, run_id)
+    if not re.fullmatch(r"run-[0-9a-f]{8}", ctx.run_id):
+        raise SystemExit("  ERROR: remote access requires a deploy run id")
+    scope_key = f"{comp_id}-{ctx.run_id.removeprefix('run-')}"
+    router_name = router_node_name(comp_id, ctx.run_id)
     platform = getattr(ctx, "platform", "") or "proxmox"
-    teams = _comp_teams(ctx)
-    all_ids = [t["identifier"] for t in teams]
-    engine_ip = ctx.tf_ctx.get("scoring_engine_ip") or ctx.engine_mgmt_ip
-    placement = ctx.placement or {}
-    team_slots = placement.get("team_slots", {})
-    team_keys_by_id = {str(ctx.teams[k]["identifier"]): k for k in ctx.teams}
-    satellite_ids = [i for i in all_ids if team_slots.get(team_keys_by_id.get(i), 0) != 0]
+    teams = {team: str(data["identifier"]) for team, data in sorted(ctx.teams.items())}
+    all_ids = list(teams.values())
+    engine_ip = str(ipaddress.IPv4Address(ctx.tf_ctx["scoring_engine_ip"]))
+    team_slots = (ctx.placement or {}).get("team_slots", {})
+    satellite_ids = [identifier for team, identifier in teams.items() if team_slots.get(team, 0) != 0]
     local_ids = [i for i in all_ids if i not in satellite_ids]
 
-    print(f"  Remote access: enrolling engine router '{router_name}' at "
-          f"{env['TEZ_HEADSCALE_URL']}")
-    conflicts = route_conflicts(comp_id, all_ids, router_name=router_name)
-    if conflicts:
-        raise SystemExit(
-            "  ERROR: headscale already has live subnet route(s) overlapping this "
-            "competition's team subnets — two routers advertising the same /24 would "
-            "cross-route each other's participants:\n    "
-            + "\n    ".join(conflicts)
-            + "\n  Tear down the other range first, or move this competition to "
-              "disjoint team identifiers (TEZ_TEAM_IDENTIFIERS).")
+    with _policy_lock():
+        policy = _read_policy_state()
+        require_team_policy(policy)
+        conflicts = route_conflicts(comp_id, all_ids, router_name=router_name, scoreboard_ip=engine_ip)
+        if conflicts:
+            raise SystemExit("  ERROR: overlapping Headscale routes: " + "; ".join(conflicts))
 
-    enroll_engine_router(ctx.tf_ctx, comp_id, all_ids, router_name=router_name)
-    print("  Pushing range-remote-access units (tailnet->team SNAT: re-asserted on interface "
-          "change, 30s timer fallback)...")
+        previous = ctx.state.get("remote_access") or {}
+        ctx.state["remote_access"] = {
+            "enabled": True, "comp_id": comp_id, "run_id": ctx.run_id,
+            "policy_key": scope_key, "engine_ip": engine_ip, "router_node": router_name,
+            "teams": teams,
+            "router_key_ids": previous.get("router_key_ids", []) if previous.get("run_id") == ctx.run_id else [],
+        }
+        ctx.save_state()
+
+        out_dir = ctx.comp_dir / "remote-access"
+        out_dir.mkdir(exist_ok=True, mode=0o700)
+        keys_path = out_dir / "keys.json"
+        saved = json.loads(keys_path.read_text()) if keys_path.exists() else {}
+        entries = saved.get("teams", {}) if isinstance(saved, dict) and saved.get("run_id") == ctx.run_id else {}
+        for team, identifier in teams.items():
+            user = _team_user(scope_key, identifier)
+            uid = _ensure_user(user)
+            if (entries.get(team) or {}).get("user") == user:
+                continue
+            # Headscale only returns the secret at creation. Revoke an orphaned key from
+            # an interrupted mint before retrying with the same run-owned team identity.
+            for orphan in hs_json("preauthkeys list"):
+                if (orphan.get("user") or {}).get("name") == user:
+                    hs_cli(f"preauthkeys delete -i {int(orphan['id'])}")
+            key = _mint_preauth_key(uid, None, config.active().headscale.key_ttl, reusable=True)
+            # A lost SSH response can cause the command itself to retry after a successful mint.
+            for other in hs_json("preauthkeys list"):
+                if other["id"] != key["id"] and (other.get("user") or {}).get("name") == user:
+                    hs_cli(f"preauthkeys delete -i {int(other['id'])}")
+            entries[team] = {"user": user, "key": key["key"], "key_id": str(key["id"]),
+                             "expires_at": _key_expiration(key).isoformat()}
+            write_text_atomic(keys_path, json.dumps({"run_id": ctx.run_id, "teams": entries}, indent=2))
+
+        _update_policy(policy, scope_key, {"engine_ip": engine_ip, "identifiers": all_ids})
+        def record_key(key_id):
+            ctx.state["remote_access"]["router_key_ids"].append(key_id)
+            ctx.save_state()
+
+        enroll_engine_router(ctx.tf_ctx, comp_id, all_ids, router_name=router_name,
+                             scoreboard_ip=engine_ip, record_key=record_key)
+
     push_remote_access_firewall(ctx.tf_ctx, ctx.engine_mgmt_ip, local_ids, satellite_ids,
                                 platform=platform)
-
-    entries = []
-    for team in teams:
-        for person in team["participants"]:
-            user = f"comp-{scope_key}-{person}"
-            uid = _ensure_user(user)
-            ttl = config.active().headscale.key_ttl
-            # Deliberately UNTAGGED: headscale v0.29 does not expand tag sources into routers'
-            # packet filters, so the username is the grant key.
-            key = _mint_preauth_key(uid, None, ttl)
-            entries.append({"person": person, "team": team["identifier"], "key": key,
-                            "user": user})
-    policy_upsert_comp(comp_id, engine_ip,
-                       [{"identifier": t["identifier"], "participants": t["participants"]}
-                        for t in teams],
-                       policy_key=scope_key, user_prefix=scope_key)
-
-    out_dir = ctx.comp_dir / "remote-access"
-    out_dir.mkdir(exist_ok=True)
-    (out_dir / "enrollment.md").write_text(
-        enrollment_markdown(comp_id, env["TEZ_HEADSCALE_URL"], entries))
-    keys_path = out_dir / "keys.json"
-    keys_path.write_text(json.dumps(entries, indent=2))
-    os.chmod(keys_path, 0o600)
-
-    ctx.state["remote_access"] = {
-        "enabled": True,
-        "comp_id": comp_id,
-        "policy_key": scope_key,
-        "engine_ip": engine_ip,
-        "router_node": router_name,
-        "teams": {team_keys_by_id[t["identifier"]]: t["identifier"] for t in teams},
-        "participants": [e["user"] for e in entries],
-    }
-    print(f"  Remote access ready: {len(entries)} participant key(s) in "
-          f"competitions/{comp_id}/remote-access/ (full access for pre-existing "
-          f"users is untouched).")
+    write_text_atomic(out_dir / "enrollment.md",
+                      enrollment_markdown(comp_id, env["TEZ_HEADSCALE_URL"], entries))
+    print(f"  Remote access ready: {len(entries)} shared team keys.")
 
 
 def teardown_remote_access(comp_dir, state=None):
-    # Destroy-path cleanup: warn-and-proceed. Reads the state document's `remote_access` record.
     if state is None:
         state = estate_state.load_flat(comp_dir)
-    ra = (state or {}).get("remote_access")
-    if not ra or not ra.get("enabled"):
-        return
-    comp_id = comp_slug(ra["comp_id"])
-    print(f"\nCleaning up headscale remote access for '{comp_id}' (warn-and-proceed)...")
+    ra = (state or {}).get("remote_access") or {}
+    if not ra.get("enabled"):
+        return []
+    policy_key = ra.get("policy_key")
+    run_id = state.get("run_id")
+    if (not re.fullmatch(r"run-[0-9a-f]{8}", run_id or "") or ra.get("run_id") != run_id
+            or policy_key != f"{comp_slug(ra.get('comp_id'))}-{run_id.removeprefix('run-')}"
+            or ra.get("router_node") != router_node_name(ra.get("comp_id"), run_id)):
+        return ["Headscale cleanup requires the recorded team enrollment and run id"]
+    owned_users = {_team_user(policy_key, identifier) for identifier in ra["teams"].values()}
     try:
-        for entry in hs_json("nodes list"):
-            if entry.get("name") == ra.get("router_node") or entry.get(
-                    "hostname") == ra.get("router_node"):
-                hs_cli(f"nodes delete -i {entry['id']} --force")
-                print(f"  Deleted headscale node '{ra['router_node']}' "
-                      "(revokes the engine's tailnet key).")
-    except (subprocess.SubprocessError, ValueError, OSError, KeyError) as e:
-        print(f"  WARNING: could not delete the engine's headscale node: {e}")
-    # headscale refuses `users destroy` while the user still owns nodes, so devices go first.
-    owned_users = set(ra.get("participants") or [])
-    policy_key = ra.get("policy_key") or comp_id
-    try:
-        prefix = f"comp-{policy_key}-"
-        for entry in hs_json("nodes list"):
-            owner = (entry.get("user") or {}).get("name") or ""
-            if owner in owned_users or (not owned_users and owner.startswith(prefix)):
-                hs_cli(f"nodes delete -i {entry['id']} --force")
-                print(f"  Deleted participant device '{entry.get('name')}' "
-                      f"(user {owner}).")
-    except (subprocess.SubprocessError, ValueError, OSError, KeyError) as e:
-        print(f"  WARNING: could not delete participant devices: {e}")
-    for user in ra.get("participants", []):
-        try:
-            hs_cli(f"users destroy -n {user} --force")
-            print(f"  Deleted headscale user '{user}'.")
-        except (subprocess.SubprocessError, OSError) as e:
-            print(f"  WARNING: could not delete headscale user '{user}': {e}")
-    try:
-        state = _read_policy_state()
-        if policy_key in state.get("comps", {}):
-            del state["comps"][policy_key]
-            _write_policy_state(state)
-            _apply_policy(state["full_access"], [dict(v, comp_id=k)
-                                                 for k, v in sorted(state["comps"].items())])
-        print("  Removed this competition's ACL block (policy re-applied).")
-    except (subprocess.SubprocessError, ValueError, OSError, SystemExit) as e:
-        print(f"  WARNING: could not re-apply the headscale policy without this comp: {e}")
+        with _policy_lock():
+            policy = _read_policy_state()
+            require_team_policy(policy)
+            _update_policy(policy, policy_key, None)
+            # Expire reusable keys before taking the device inventory so a team cannot
+            # enroll a replacement device between the inventory and user deletion.
+            for key in hs_json("preauthkeys list"):
+                if (key.get("user") or {}).get("name") in owned_users:
+                    hs_cli(f"preauthkeys expire -i {int(key['id'])}")
+            for node in hs_json("nodes list"):
+                owner = (node.get("user") or {}).get("name")
+                router = ("tag:range-router" in node.get("tags", [])
+                          and ra["router_node"] in (node.get("name"), node.get("hostname")))
+                if owner in owned_users or router:
+                    hs_cli(f"nodes delete -i {int(node['id'])} --force")
+            for key in hs_json("preauthkeys list"):
+                if key["id"] in ra.get("router_key_ids", []) and key.get("acl_tags") == ["tag:range-router"]:
+                    hs_cli(f"preauthkeys delete -i {int(key['id'])}")
+            for user in hs_json("users list"):
+                if user["name"] in owned_users:
+                    hs_cli(f"users destroy -i {int(user['id'])} --force")
+    except (subprocess.SubprocessError, ValueError, OSError, KeyError, SystemExit) as exc:
+        return [f"Headscale cleanup for {policy_key} failed ({type(exc).__name__})"]
+    return []
 
 
 def verify_remote_access(state, comp_id, planned_identifiers):
@@ -721,13 +662,21 @@ def verify_remote_access(state, comp_id, planned_identifiers):
         return None, ["remote access not enabled for this deploy"]
     if ra.get("comp_id") != comp_id:
         problems.append(f"state names comp '{ra.get('comp_id')}', expected '{comp_id}'")
+    if not ra.get("policy_key") or ra.get("run_id") != state.get("run_id") or not ra.get("run_id"):
+        return False, ["state does not carry this run’s team enrollment"]
+    if set(ra.get("teams", {}).values()) != set(planned_identifiers):
+        problems.append("recorded teams do not match the range placement")
     try:
         found = route_conflicts(comp_id, planned_identifiers,
-                                router_name=ra.get("router_node") or "")
+                                router_name=ra.get("router_node") or "",
+                                scoreboard_ip=ra.get("engine_ip") or "")
     except (subprocess.SubprocessError, ValueError, OSError) as e:
         return None, [f"headscale unreachable for route check: {e}"]
     if found:
         problems.append("our team subnets are ALSO advertised elsewhere: " + "; ".join(found))
+    required_routes = {team_subnet(i) for i in planned_identifiers}
+    if ra.get("engine_ip"):
+        required_routes.add(f"{ra['engine_ip']}/32")
     # autoApprovers act on the advertisement, not before it: a read taken straight after the
     # deploy's `tailscale set --advertise-routes` can precede approval and read a healthy router
     # as unapproved (live 2026-11-28, tiny-linux: verify failed the team subnet, and the same
@@ -747,22 +696,30 @@ def verify_remote_access(state, comp_id, planned_identifiers):
         # subnets (live 2026-11-28, tiny-linux: a stale offline 121-run node shadowed the live one,
         # whose /24 was SERVING).
         current = [e for e in ours
-                   if {team_subnet(i) for i in planned_identifiers}
-                   & set(e.get("available_routes") or [])]
+                   if required_routes & set(e.get("available_routes") or [])]
         serving = set().union(*(set(e.get("subnet_routes") or []) for e in current or ours))
-        missing = [i for i in planned_identifiers if team_subnet(i) not in serving]
+        missing = sorted(required_routes - serving)
         if not missing:
             break
         if time.time() >= deadline:
-            problems.extend(f"team subnet 192.168.{i}.0/24 not SERVING on the router "
+            problems.extend(f"route {i} not SERVING on the router "
                             f"(advertised but not approved?)" for i in missing)
             break
         time.sleep(ROUTE_POLL_S)
     try:
-        policy_text = hs_cli("policy get", check=False).stdout
-    except (subprocess.SubprocessError, OSError) as e:
-        return None, [f"headscale unreachable for policy check: {e}"]
-    for user in ra.get("participants", []):
-        if f'"{user}@"' not in policy_text:
-            problems.append(f"policy does not carry this comp's grant for {user}")
+        policy = json.loads(_strip_hujson(hs_cli("policy get").stdout))
+        keys = hs_json("preauthkeys list")
+    except (subprocess.SubprocessError, OSError, ValueError) as e:
+        return None, [f"headscale unreachable for policy or key check: {type(e).__name__}"]
+    for identifier in planned_identifiers:
+        user = _team_user(ra["policy_key"], identifier)
+        grants = [g for g in policy.get("grants", []) if f"{user}@" in g.get("src", [])]
+        expected = {((team_subnet(identifier),), ("*",)), ((ra["engine_ip"],), ("80",))}
+        if {(tuple(g.get("dst", [])), tuple(g.get("ip", []))) for g in grants} != expected:
+            problems.append(f"policy does not carry the exclusive team and scoreboard grants for {user}")
+        team_keys = [k for k in keys if (k.get("user") or {}).get("name") == user]
+        if len(team_keys) != 1 or not team_keys[0].get("reusable") or not team_keys[0].get("expiration"):
+            problems.append(f"{user} does not have exactly one reusable, expiring key")
+        elif _key_expiration(team_keys[0]) <= datetime.now(timezone.utc):
+            problems.append(f"{user}'s enrollment key has expired")
     return (not problems), problems

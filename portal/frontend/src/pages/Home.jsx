@@ -31,8 +31,8 @@ function TopBar({ me, onLogout, onPacket }) {
       </div>
       <div className="flex flex-wrap items-center gap-2">
         {me && (
-          <span className="chip gap-1.5 border border-line bg-sunken text-muted" title={me.display ? `signed in as ${me.user} (${me.display})` : `signed in as ${me.user}`}>
-            <span className="h-1.5 w-1.5 rounded-full bg-accent" />{me.user}{me.display && <span className="text-faint">· {me.display}</span>}
+          <span className="chip gap-1.5 border border-line bg-sunken text-muted" title={`Signed in as ${me.user}`}>
+            <span className="h-1.5 w-1.5 rounded-full bg-accent" />{me.user}
           </span>
         )}
         {me?.scoreboard_url && (
@@ -41,6 +41,7 @@ function TopBar({ me, onLogout, onPacket }) {
         {me?.scoreboard_url && (
           <a className="btn" href={`${me.scoreboard_url.replace(/\/+$/, '')}/injects`} target="_blank" rel="noopener noreferrer"><Icon name="injects" />Injects</a>
         )}
+        {document.baseURI.includes('/event/') && <a className="btn" href="/">Competitions</a>}
         <ThemeToggle />
         {me && <Button variant="ghost" onClick={onLogout}>Sign out</Button>}
       </div>
@@ -49,7 +50,7 @@ function TopBar({ me, onLogout, onPacket }) {
 }
 
 function Login({ onDone }) {
-  const [form, setForm] = useState({ username: '', password: '', display: '' })
+  const [form, setForm] = useState({ username: '', password: '' })
   const [err, setErr] = useState(null)
   const [busy, setBusy] = useState(false)
   const [event, setEvent] = useState(null)
@@ -59,7 +60,7 @@ function Login({ onDone }) {
     e.preventDefault()
     setBusy(true); setErr(null)
     try {
-      await api.login(form.username.trim(), form.password, form.display.trim())
+      await api.login(form.username.trim(), form.password)
       onDone()
     } catch (e) { setErr(e) } finally { setBusy(false) }
   }
@@ -68,14 +69,11 @@ function Login({ onDone }) {
       <PageHeader title={event || 'Range portal'} sub="Sign in with your team's scoreboard login to reach your boxes." />
       <form onSubmit={submit} className="panel rise rise-1 space-y-4 p-5">
         <ErrorBanner error={err} />
-        <Field label="Team">
-          <input className={`${inputCls} font-mono`} value={form.username} onChange={set('username')} required autoFocus autoComplete="username" placeholder="team1" />
+        <Field label="Team number">
+          <input className={`${inputCls} font-mono`} value={form.username} onChange={set('username')} required autoFocus autoComplete="username" placeholder="1" />
         </Field>
         <Field label="Password">
           <input className={inputCls} type="password" value={form.password} onChange={set('password')} required autoComplete="current-password" />
-        </Field>
-        <Field label="Your name" hint="Optional. Your team shares one login; this is how the access log tells you apart.">
-          <input className={inputCls} value={form.display} onChange={set('display')} maxLength={40} placeholder="Ada" />
         </Field>
         <div className="flex justify-end pt-2">
           <Button variant="primary" disabled={busy}>{busy ? <Spinner /> : <Icon name="chevron" />}Sign in</Button>
@@ -124,7 +122,8 @@ function BoxCard({ team, box, enabled, i = 0, reqState, requesting, onRequest })
 
 function VpnSetup({ vpn }) {
   const toast = useToast()
-  const copy = async (cmd) => {
+  const cmd = `tailscale up --login-server ${vpn.server_url} --authkey ${vpn.key} --accept-routes`
+  const copy = async () => {
     if (await copyText(cmd)) toast('Command copied')
     else toast('Could not copy command', 'error')
   }
@@ -135,28 +134,15 @@ function VpnSetup({ vpn }) {
         <a className="btn" href="https://tailscale.com/download" target="_blank" rel="noopener noreferrer"><Icon name="net" />Get Tailscale</a>
       </div>
       <p className="mt-2 text-sm text-muted">
-        To reach your boxes over the network (SSH, RDP) and the scoreboard, install Tailscale
-        and enroll your device: find your name below, run its command once, one device per key.
-        <code>--accept-routes</code> is required — without it the range router is visible in
-        Tailscale but no box answers.
+        Run the same command on each device your team uses to reach its boxes and the scoreboard.
+        Enroll before the key expires{vpn.expires_at ? ` (${new Date(vpn.expires_at).toLocaleString()})` : ''}.
       </p>
-      <div className="mt-4 space-y-2">
-        {vpn.people.map((p) => {
-          const cmd = `tailscale up --login-server ${vpn.server_url} --authkey ${p.key} --accept-routes`
-          return (
-            <div key={p.person} className="flex flex-col gap-1.5 sm:flex-row sm:items-baseline sm:gap-3">
-              <span className="shrink-0 truncate font-mono text-xs text-faint sm:w-28 sm:text-right">{p.person}</span>
-              <div className="flex min-w-0 flex-1 items-center gap-2">
-                <code className="block min-w-0 flex-1 overflow-x-auto rounded-ui border border-line bg-sunken px-3 py-2 font-mono text-[12px] shadow-inset">
-                  {cmd}
-                </code>
-                <Button variant="ghost" type="button" onClick={() => copy(cmd)}>Copy</Button>
-              </div>
-            </div>
-          )
-        })}
+      <div className="mt-4 flex min-w-0 items-center gap-2">
+        <code className="block min-w-0 flex-1 overflow-x-auto rounded-ui border border-line bg-sunken px-3 py-2 font-mono text-[12px] shadow-inset">
+          {cmd}
+        </code>
+        <Button variant="ghost" type="button" onClick={copy}>Copy</Button>
       </div>
-      <p className="mt-3 text-xs text-faint">It worked when your boxes' 192.168 addresses answer and other teams' don't.</p>
     </section>
   )
 }

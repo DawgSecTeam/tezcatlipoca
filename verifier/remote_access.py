@@ -84,6 +84,6 @@ def check_remote_access(comp_dir, teams, ctx):
         for p in problems:
             print(f"  FAIL  — {p}")
         return gate_fail("remote_access", "; ".join(problems)[:200])
-    print("  PASS  router serving every team subnet; policy carries this comp's grants")
+    print("  PASS  router serving team subnets and the scoreboard; team grants and keys verified")
     return gate_pass("remote_access",
-                     f"{len(identifiers)} subnet(s) serving, policy scoped")
+                     f"{len(identifiers)} team subnet(s) and scoreboard serving, team keys and grants verified")

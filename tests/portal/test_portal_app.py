@@ -42,8 +42,8 @@ CONFIG = {
              "node": "pve", "firewall": False}]},
     },
     "vpn": {"server_url": "https://hs.example",
-            "teams": {"team1": [{"person": "alice", "key": "k1"}],
-                      "team2": [{"person": "bob", "key": "k2"}]}},
+            "teams": {"team1": {"key": "k1", "expires_at": "2030-01-01T00:00:00Z"},
+                      "team2": {"key": "k2", "expires_at": "2030-01-01T00:00:00Z"}}},
 }
 EVENT_CONF = {"admin": [{"name": "admin", "pw": "adminpw"}, {"name": "scoring", "pw": "s"}],
               "team": [{"name": "team1", "pw": "t1pw"}, {"name": "team2", "pw": "t2pw"}]}
@@ -114,6 +114,24 @@ class PortalApp(unittest.TestCase):
                              headers={"Origin": "https://evil.example"})
         self.assertEqual(r.status_code, 403)
 
+    def test_public_origin_accepts_only_team_logins_and_its_own_sessions(self):
+        self.make(student_secret="student-origin")
+        headers = {"x-tez-student-key": "student-origin", "x-tez-student-event": "a" * 32}
+        self.assertEqual(self.login("admin", "adminpw").status_code, 200)
+        self.assertEqual(self.client.get("/api/me", headers=headers).status_code, 401)
+        self.assertEqual(self.client.get("/api/admin/teams", headers=headers).status_code, 404)
+        self.assertEqual(self.client.post("/api/login", headers=headers,
+                         json={"username": "admin", "password": "adminpw"}).status_code, 401)
+        self.assertEqual(self.client.post("/api/login", headers=headers,
+                         json={"username": "1", "password": "t1pw", "display": "Individual"}).status_code, 200)
+        self.assertEqual(self.client.get("/api/me", headers=headers).json()["team"], "team1")
+        self.assertEqual(self.client.get("/api/me").status_code, 401)
+        self.assertEqual(self.client.get("/api/me", headers={
+            **headers, "x-tez-student-event": "b" * 32}).status_code, 401)
+        reset = self.client.post("/api/requests", headers=headers, json={"box": "web01"})
+        self.assertEqual(reset.json()["by"], "team1")
+        self.assertNotIn("Individual", (self.state / "access.log").read_text())
+
     # team scoping (the isolation boundary)
     def test_team_sees_only_its_own_boxes_and_no_vmids(self):
         self.login("team1", "t1pw")
@@ -150,12 +168,13 @@ class PortalApp(unittest.TestCase):
         self.assertEqual(r.status_code, 403)
         self.assertEqual(self.broker.minted, [])
 
-    # the vpn enrollment is scoped like the boxes: a team sees only its own people's keys
+    # the vpn enrollment is scoped like the boxes: a session sees only its own team's key
     def test_vpn_enrollment_is_scoped_to_the_session_team(self):
         self.login("team1", "t1pw")
         me = self.client.get("/api/me").json()
         self.assertEqual(me["vpn"]["server_url"], "https://hs.example")
-        self.assertEqual([p["person"] for p in me["vpn"]["people"]], ["alice"])
+        self.assertEqual(me["vpn"]["key"], "k1")
+        self.assertNotIn("k2", json.dumps(me))
 
 
 

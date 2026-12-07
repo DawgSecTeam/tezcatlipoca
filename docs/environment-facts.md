@@ -30,7 +30,7 @@ External headscale instance the pipeline administers over ssh+sudo (`TEZ_HEADSCA
 - Runtime `headscale/headscale` (v0.29.x) container with an sqlite DB; `docker` is root-only, so every CLI call is `sudo docker exec headscale headscale …`. Embedded DERP on. MagicDNS on, base domain `<tailnet-base-domain>` (live value: `infrastructure-status.md`).
 - **Policy**: `policy.mode: file`; the pipeline regenerates the whole policy from `tezcatlipoca-remote-access.json` beside it; pre-existing nodes are untagged and keep access via `group:full-access`.
 - **v0.29 CLI**: no `routes` command (approvals ride the policy's `autoApprovers`; list with `nodes list-routes`); version-2 policy group/grant sources need `@`-suffixed usernames (a bare name parses as a host reference); `policy check` wants `--file`; `users destroy -n <name> --force` refuses while the user owns nodes.
-- **Tag-sourced grants do not reach routers' packet filters** — a tag-sourced dial black-holes at the router even though the node's own routes are filtered correctly; user/group sources work. tezcatlipoca keys participant grants on usernames, not tags ([remote-access.md](remote-access.md)). Upstream-worthy defect.
+- **Tag-sourced grants do not reach routers' packet filters** — a tag-sourced dial black-holes at the router even though the node's own routes are filtered correctly; user/group sources work. tezcatlipoca keys team grants on untagged usernames ([remote-access.md](remote-access.md)). Upstream-worthy defect.
 - The VPS is itself a tailnet node and runs the mgmt-LAN subnet router; probe service ports, never ping (the ICMP-without-forwarding trap again).
 
 ## Node runtime behavior

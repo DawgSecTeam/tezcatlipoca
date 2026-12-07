@@ -1,4 +1,4 @@
-"""Portal deploy side (portal_ops): portal.json, tunnel ownership, bundle, phase-8 hook."""
+"""Portal deploy side (portal_ops): portal.json, private origin, bundle, phase-8 hook."""
 
 import contextlib
 import io
@@ -69,38 +69,8 @@ class BuildConfig(unittest.TestCase):
 
 
 
-class _R:
-    def __init__(self, status, data):
-        self.status_code, self._data = status, data
-
-    def json(self):
-        if self._data is None:
-            raise ValueError("not json")
-        return self._data
-
-
-class TunnelDecision(unittest.TestCase):
-    def test_no_token_never_starts(self):
-        self.assertEqual(portal_ops.tunnel_decision("h", "c", "r", "")[0], "skip")
-
-
-    def test_unowned_hostname_starts(self):
-        for resp in (_R(530, None), _R(200, None), _R(200, {"x": 1})):
-            self.assertEqual(portal_ops.tunnel_decision("h", "c", "r", "tok",
-                                                        fetch=lambda u, r=resp: r)[0], "start")
-
-    def test_this_run_restarts_but_another_range_is_refused(self):
-        mine = _R(200, {"comp": "c", "run_id": "r"})
-        theirs = _R(200, {"comp": "other", "run_id": "r2"})
-        self.assertEqual(portal_ops.tunnel_decision("h", "c", "r", "t", fetch=lambda u: mine)[0],
-                         "start")
-        verdict, why = portal_ops.tunnel_decision("h", "c", "r", "t", fetch=lambda u: theirs)
-        self.assertEqual(verdict, "skip")
-        self.assertIn("other", why)
-
-
-def _probe_config(nodes=("pve-a", "pve-b"), public_host=""):
-    return {"comp": "probe", "public_host": public_host, "nodes": {n: {} for n in nodes},
+def _probe_config(nodes=("pve-a", "pve-b")):
+    return {"comp": "probe", "nodes": {n: {} for n in nodes},
             "teams": {"team1": {"boxes": [{"name": "web01", "node": "pve-a"},
                                           {"name": "web02", "node": "pve-a"},
                                           {"name": "db01", "node": "pve-b"}]},
@@ -108,14 +78,6 @@ def _probe_config(nodes=("pve-a", "pve-b"), public_host=""):
 
 
 class ProbeArgs(unittest.TestCase):
-    def test_public_host_is_carried_only_when_the_tunnel_is_up(self):
-        self.assertEqual(
-            portal_ops.check_args("probe", PROBE_TEAMS, "admin",
-                                  _probe_config(public_host="portal.example"))["public_host"],
-            "portal.example")
-        self.assertEqual(portal_ops.check_args("probe", PROBE_TEAMS, "admin",
-                                               _probe_config())["public_host"], "")
-
     def test_every_node_contributes_a_sample(self):
         args = portal_ops.check_args("probe", PROBE_TEAMS, "admin", _probe_config())
         self.assertEqual({s["node"] for s in args["node_samples"]}, {"pve-a", "pve-b"})
@@ -155,26 +117,12 @@ class Bundle(unittest.TestCase):
                              for n in members))
 
 
-class EnvFileCookieSecure(unittest.TestCase):
-    """`PORTAL_COOKIE_SECURE` must follow how the browser actually reaches the portal.
-
-    Secure cookies are rejected over plain HTTP on any host that is not localhost (a secure
-    context), so a hardcoded Secure made login impossible on the documented tunnel-less
-    `ssh -L` path (caught live). Behind cloudflared the public side IS https, so
-    the flag is still on there.
-    """
-
-    def test_follows_the_tunnel(self):
-        with_tunnel = portal_ops._env_file("s", True, "tunnel-token", cookie_secure=True)
-        no_tunnel = portal_ops._env_file("s", True, "", cookie_secure=False)
-        self.assertIn("PORTAL_COOKIE_SECURE=1", with_tunnel)
-        self.assertIn("TUNNEL_TOKEN=tunnel-token", with_tunnel)
-        self.assertIn("PORTAL_COOKIE_SECURE=0", no_tunnel)
-        self.assertNotIn("TUNNEL_TOKEN", no_tunnel)
-
-
-
-
+def test_private_origin_gets_its_own_secret():
+    env = portal_ops._env_file("session-key", True, "student-key")
+    assert "PORTAL_STUDENT_SECRET=student-key" in env
+    assert "PORTAL_SECRET_KEY=session-key" in env
+    assert "PORTAL_COOKIE_SECURE=0" in env
+    assert b"cloudflared" not in (ROOT / "portal" / "compose.yaml").read_bytes()
 
 
 # deploy_portal is opt-in and must never fail the deploy

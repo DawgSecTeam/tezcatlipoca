@@ -1,4 +1,4 @@
-"""remote_access_ops: policy/firewall renderers (golden), roster validation, and the
+"""remote_access_ops: policy/firewall renderers and the
 headscale IO paths against a patched _hs_ssh/hs_json — all offline."""
 
 import json
@@ -17,31 +17,23 @@ from net import remote_access_ops as ra  # noqa: E402
 from estate import state as estate_state  # noqa: E402
 
 
-COMPS_ONE = [{"comp_id": "cde-2026", "engine_ip": "10.0.0.248",
-              "teams": [{"identifier": "101", "participants": ["alice", "bob"]},
-                        {"identifier": "102", "participants": []}]}]
-
-COMPS_TWO = [{"comp_id": "cde-2026", "engine_ip": "10.0.0.248",
-              "teams": [{"identifier": "101", "participants": ["alice"]}]},
-             {"comp_id": "scrim-two", "engine_ip": "10.0.0.250",
-              "teams": [{"identifier": "130", "participants": ["carol"]}]}]
+COMPS_ONE = [{"comp_id": "spring-aaaaaaaa", "engine_ip": "198.51.100.2",
+              "identifiers": ["101", "102"]}]
+COMPS_TWO = COMPS_ONE + [{"comp_id": "fall-bbbbbbbb", "engine_ip": "198.51.100.3",
+                         "identifiers": ["130"]}]
 
 FULL_ACCESS = ["cyberrange-infra@", "hnasher1@", "dipam1@", "sdavis24@", "ckegly@"]
 
 
 class RenderPolicyTest(unittest.TestCase):
 
-    def test_participant_team_gets_scoped_grants(self):
-        text = ra.render_policy(FULL_ACCESS, COMPS_ONE)
-        # participants keyed by USERNAME (@-form), not node tag
-        self.assertIn('"comp-cde-2026-alice@"', text)
-        self.assertIn('"comp-cde-2026-bob@"', text)
-        self.assertIn('{"src": ["comp-cde-2026-alice@", "comp-cde-2026-bob@"], '
-                      '"dst": ["192.168.101.0/24"], "ip": ["*"]},', text)
-        self.assertIn('"dst": ["10.0.0.248"], "ip": ["80"]},', text)
-        # team 102 has no participants: no grant lines
-        self.assertNotIn("192.168.102.0/24", text)
-        self.assertEqual(text.count('"src"'), 3)
+    def test_each_team_gets_only_its_subnet_and_scoreboard(self):
+        policy = json.loads(ra._strip_hujson(ra.render_policy(FULL_ACCESS, COMPS_TWO)))
+        self.assertEqual([g for g in policy["grants"] if "comp-spring-aaaaaaaa-team-101@" in g["src"]], [
+            {"src": ["comp-spring-aaaaaaaa-team-101@"], "dst": ["192.168.101.0/24"], "ip": ["*"]},
+            {"src": ["comp-spring-aaaaaaaa-team-101@"], "dst": ["198.51.100.2"], "ip": ["80"]},
+        ])
+        self.assertIn("198.51.100.3/32", policy["autoApprovers"]["routes"])
 
     def test_preserved_grants_carry_their_groups(self):
         # A preserved grant naming group:team-friends is invalid without that group's
@@ -120,37 +112,8 @@ class FirewallScriptTest(unittest.TestCase):
 
 
 
-class LoadRosterTest(unittest.TestCase):
-
-    def test_valid_roundtrip_and_normalization(self):
-        with tempfile.TemporaryDirectory() as td:
-            (Path(td) / "people.json").write_text(
-                json.dumps({"team1": ["Alice Smith", "BOB"], "team2": ["Carol"]}))
-            roster = ra.load_roster(Path(td))
-        self.assertEqual(roster, {"team1": ["alice-smith", "bob"], "team2": ["carol"]})
-
-    def test_bad_name_refused(self):
-        with tempfile.TemporaryDirectory() as td:
-            (Path(td) / "people.json").write_text('{"team1": ["bad name!"]}')
-            with self.assertRaises(SystemExit):
-                ra.load_roster(Path(td))
-
-    def test_duplicate_refused(self):
-        with tempfile.TemporaryDirectory() as td:
-            (Path(td) / "people.json").write_text('{"team1": ["alice"], "team2": ["alice"]}')
-            with self.assertRaises(SystemExit):
-                ra.load_roster(Path(td))
-
-    def test_unknown_team_refused(self):
-        ctx = SimpleNamespace(comp_dir=Path(tempfile.mkdtemp()), teams={"team1": {"identifier": 101}})
-        (ctx.comp_dir / "people.json").write_text('{"team9": ["alice"]}')
-        with self.assertRaises(SystemExit):
-            ra._comp_teams(ctx)
-
-
-
 @contextmanager
-def _hs_patch(routes=None, nodes=None, users=None, policy_text="", settle=0):
+def _hs_patch(routes=None, nodes=None, users=None, policy_text='{"grants": []}', settle=0):
     # patches both IO surfaces (hs_json and hs_cli) — offline, no sshpass anywhere
     def fake_hs_json(args, timeout=90, check=True):
         if args.startswith("nodes list-routes"):
@@ -161,6 +124,9 @@ def _hs_patch(routes=None, nodes=None, users=None, policy_text="", settle=0):
             return nodes or []
         if args.startswith("users list"):
             return users or []
+        if args == "preauthkeys list":
+            return [{"user": {"name": "comp-mine-aaaaaaaa-team-101"}, "id": 4, "reusable": True,
+                     "expiration": {"seconds": 2147483600}}]
         raise AssertionError(f"unexpected hs_json call: {args}")
 
     def fake_hs_cli(args, timeout=90, check=True):
@@ -189,17 +155,17 @@ class RouteConflictTest(unittest.TestCase):
 
 
 class VerifyRemoteAccessTest(unittest.TestCase):
-    STATE = {"remote_access": {"enabled": True, "comp_id": "mine",
-                               "router_node": "eng-mine",
-                               "participants": ["comp-mine-alice"]}}
+    STATE = {"run_id": "run-aaaaaaaa",
+             "remote_access": {"enabled": True, "comp_id": "mine", "run_id": "run-aaaaaaaa",
+                               "router_node": "eng-mine", "policy_key": "mine-aaaaaaaa",
+                               "engine_ip": "198.51.100.2", "teams": {"team1": "101"}}}
+    POLICY = ra.render_policy(FULL_ACCESS, [{"comp_id": "mine-aaaaaaaa",
+                               "engine_ip": "198.51.100.2", "identifiers": ["101"]}])
 
-
-
-    def test_policy_missing_participant_fails(self):
+    def test_missing_team_grants_fail(self):
         routes = [{"name": "eng-mine",
-                   "approved_routes": ["192.168.101.0/24"],
-                   "subnet_routes": ["192.168.101.0/24"]}]
-        with _hs_patch(routes=routes, policy_text=""):
+                   "subnet_routes": ["192.168.101.0/24", "198.51.100.2/32"]}]
+        with _hs_patch(routes=routes):
             ok, problems = ra.verify_remote_access(self.STATE, "mine", ["101"])
         self.assertFalse(ok)
         self.assertTrue(any("grant" in p for p in problems))
@@ -222,8 +188,8 @@ class VerifyRemoteAccessTest(unittest.TestCase):
         routes = [{"name": "eng-mine", "available_routes": ["192.168.121.0/24"],
                    "subnet_routes": []},
                   {"name": "eng-mine", "available_routes": ["192.168.101.0/24"],
-                   "subnet_routes": ["192.168.101.0/24"]}]
-        with _hs_patch(routes=routes, policy_text='"comp-mine-alice@"'):
+                   "subnet_routes": ["192.168.101.0/24", "198.51.100.2/32"]}]
+        with _hs_patch(routes=routes, policy_text=self.POLICY):
             ok, problems = ra.verify_remote_access(self.STATE, "mine", ["101"])
         self.assertTrue(ok, problems)
 
@@ -232,9 +198,9 @@ class VerifyRemoteAccessTest(unittest.TestCase):
         # SERVING the next (live 2026-11-28: headscale auto-approved mid-verify).
         reads = iter([[{"name": "eng-mine", "subnet_routes": []}],
                       [{"name": "eng-mine", "subnet_routes": []}],
-                      [{"name": "eng-mine", "subnet_routes": ["192.168.101.0/24"]}]])
+                      [{"name": "eng-mine", "subnet_routes": ["192.168.101.0/24", "198.51.100.2/32"]}]])
         with _hs_patch(routes=reads, settle=60,
-                       policy_text='"comp-mine-alice@"'), patch("time.sleep"):
+                       policy_text=self.POLICY), patch("time.sleep"):
             ok, problems = ra.verify_remote_access(self.STATE, "mine", ["101"])
         self.assertTrue(ok, problems)
 
@@ -282,8 +248,7 @@ class TailscaleInstallTest(unittest.TestCase):
         with patch.object(ra, "_engine_cmd",
                           side_effect=lambda ctx, cmd, **kw: calls.append(cmd)), \
              patch.object(ra, "engine_tailscale_enrolled", return_value=False), \
-             patch.object(ra, "_infra_user_id", return_value=7), \
-             patch.object(ra, "_mint_preauth_key", return_value="hskey"), \
+             patch.object(ra, "_mint_preauth_key", return_value={"key": "hskey"}), \
              patch.object(ra.config, "require", return_value="https://hs.example"):
             ra.enroll_engine_router(SimpleNamespace(), "comp", ["151"])
         return next(c for c in calls if "install.sh" in c)

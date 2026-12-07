@@ -1,8 +1,10 @@
 // Thin fetch wrapper: every call throws an Error
 // carrying the server's `detail` message, plus the HTTP status (the portal's 401/403/423 mean
 // different things to the UI).
+export const portalPath = (path) => new URL(path.slice(1), document.baseURI).pathname
+
 async function request(method, path, body) {
-  const res = await fetch(path, {
+  const res = await fetch(portalPath(path), {
     method,
     credentials: 'same-origin',
     headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
@@ -21,7 +23,7 @@ export const api = {
   health: () => request('GET', '/healthz'),
   me: () => request('GET', '/api/me'),
   packet: () => request('GET', '/api/packet'),
-  login: (username, password, display) => request('POST', '/api/login', { username, password, display }),
+  login: (username, password) => request('POST', '/api/login', { username, password }),
   logout: () => request('POST', '/api/logout', {}),
   console: (team, box) => request('POST', '/api/console', { team, box }),
   access: () => request('GET', '/api/admin/access'),

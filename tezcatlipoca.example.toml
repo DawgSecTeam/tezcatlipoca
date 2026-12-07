@@ -64,11 +64,8 @@ username = "sysadmin"
 # infra_user = "cyberrange-infra"
 # key_ttl = "72h"
 
-# Student portal (Compfile `portal 1`). Put the tunnel pair ONLY in the event's profile:
-# a practice profile that carries it would claim the stable public hostname.
+# Student portal (Compfile `portal 1`). Manage public access from the private dashboard.
 [portal]
-# hostname = "range.example.com"
-# tunnel_token = ""
 # open = false
 
 [knobs]

@@ -67,6 +67,7 @@ INTERNAL_ENV = {
     # Written by portal_ops into /opt/tez-portal/.env (or portal/compose.yaml defaults) and read
     # only inside the container by portal/app.py; operators configure the portal via [portal].
     "PORTAL_SECRET_KEY": "portal container env (portal_ops -> /opt/tez-portal/.env)",
+    "PORTAL_STUDENT_SECRET": "per-run dashboard-to-portal credential set by portal_ops",
     "PORTAL_CONFIG": "portal container env (path default /config/portal.json)",
     "PORTAL_EVENT_CONF": "portal container env (path default /config/event.conf)",
     "PORTAL_STATE_DIR": "portal container env (path default /state)",

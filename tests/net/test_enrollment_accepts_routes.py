@@ -13,5 +13,5 @@ from net.remote_access_ops import enrollment_markdown
 
 def test_the_enrollment_command_accepts_subnet_routes():
     md = enrollment_markdown("cde-2026", "https://headscale.example",
-                             [{"person": "alice", "team": "team1", "key": "abc"}])
+                             {"team1": {"key": "abc", "expires_at": "2030-01-01T00:00:00Z"}})
     assert "tailscale up --login-server https://headscale.example --authkey abc --accept-routes" in md

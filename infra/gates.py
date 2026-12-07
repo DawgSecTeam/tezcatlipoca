@@ -334,6 +334,7 @@ def remote_access_gate(plan):
             "access ships with every deploy, so the headscale host must be reachable "
             "before the deploy touches Proxmox. Fix TEZ_HEADSCALE_* in .env or set "
             "`remote_access 0` in the Compfile to opt out.")
+    remote_access_ops.require_team_policy(remote_access_ops._read_policy_state())
 
 
 def run_preflight(plan):

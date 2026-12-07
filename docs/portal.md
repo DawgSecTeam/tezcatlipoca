@@ -4,7 +4,7 @@ Blue teams log in with their **Quotient team credentials** and get a **browser c
 VM's own screen, through Proxmox) on each of their team's boxes. Opt-in per competition, deployed
 on the scoring engine, non-fatal to the deploy: a portal that can't start is recorded as a
 degradation and the range carries on — verify's `degradations` gate reports it as a failure.
-Remaining unproven paths (named tunnel, multi-node): [known-issues.md](known-issues.md).
+Open deployment checks are tracked in [known-issues.md](known-issues.md).
 
 ## Turning it on
 
@@ -14,17 +14,14 @@ from teams (they own their pfSense by default); `portal_scoreboard_url <url>` ov
 scoreboard link; `portal_hostname <host>` is printed in the competitor packet's *Web console*
 section (packet text only).
 
-Env: `TEZ_PORTAL_TUNNEL_TOKEN` (Cloudflare token — without it the portal is reachable only
-through `ssh -L`), `TEZ_PORTAL_HOSTNAME` (the tunnel's stable public name, used for the ownership
-check), `TEZ_PORTAL_OPEN=1` (start with the gate open, for practice runs). These are `_SPEC` keys
-`portal.tunnel_token` / `portal.hostname` / `portal.open` ([usage-people.md](usage-people.md#configure-the-event)).
-**The tunnel pair goes in the event's own env file, never a practice worktree's** — starting the
-tunnel claims the public hostname (below).
+Use `TEZ_PORTAL_OPEN=1` or `[portal] open = true` to start with the console gate open.
+Set the packet's `portal_hostname` to the dashboard's student hostname when students should
+start from the competition chooser.
 
 ## How it works
 
 The portal (FastAPI/uvicorn, `portal/`) is published on `127.0.0.1:8443` on the engine only —
-team subnets reach nothing; cloudflared dials out. It reads `/opt/quotient/config/event.conf`
+the dashboard reaches it over SSH forwarding, and operators can forward it through their own SSH session. It reads `/opt/quotient/config/event.conf`
 (read-only bind mount) and `portal.json` (boxes, nodes, console tokens), keeps gate state and the
 audit trail in `state/access.json` / `state/access.log`, and relays
 `WS /console/ws/<one-shot id>` to `wss://<node>:8006/…/vncwebsocket`. Deploy side:
@@ -33,20 +30,16 @@ audit trail in `state/access.json` / `state/access.log`, and relays
 
 ### Logins never touch Quotient
 
-The portal adds no Quotient sessions and doesn't need Quotient up to let a team in — it reads the
-same `event.conf` Quotient reads and compares against its `[[team]]`/`[[admin]]` entries,
-re-reading on mtime change so a rotated password takes effect without a restart. Roles: **team**
-(its own boxes only), **admin**/white team (every team's boxes, plus the gate); `scoring` and
-`[[inject]]` accounts are refused. Accounts are shared per team, so the display name typed at
-login is the only per-student attribution — recorded in the access log.
+The portal reads Quotient's `[[team]]` and `[[admin]]` accounts from `event.conf`,
+re-reading on file modification. Students sign in with their team number and existing
+Quotient team password. The team account identifies logins, console activity, and reset
+requests. The private portal also accepts white-team accounts. The public proxy and the
+range origin restrict public sessions to team accounts.
 
-### The dashboard's VPN panel
+### VPN setup
 
-With remote access on ([remote-access.md](remote-access.md)), phase 8 folds enrollment into
-`portal.json` (`vpn`: login server plus each team's per-person keys from
-`remote-access/keys.json`), and `/api/me` hands a team session only its own people — a team never
-sees another team's keys, like boxes. The team view shows a **VPN setup** panel above the console
-grid; no remote access (or no roster) means no panel.
+With [remote access](remote-access.md) enabled, phase 8 includes each team's shared
+enrollment command in the portal. Only that team's session can read its key.
 
 ### Competitor packet
 
@@ -96,18 +89,22 @@ python3 portal-access.py <comp> status | open | close
 portal container (`portal.json` is read once at startup), so open consoles drop and need a
 reconnect.
 
-### The stable hostname has one owner
+### Public student access
 
-Two cloudflared connectors on one tunnel token would split students between two ranges at random,
-so before starting cloudflared phase 8 asks `https://$TEZ_PORTAL_HOSTNAME/healthz` who owns the
-name (`portal_ops.tunnel_decision`): free or this run → start; another comp or run → skip the
-tunnel, record a degradation, and stop any cloudflared this comp left behind — the portal stays
-reachable through `ssh -L` only.
+In the private dashboard, open the deployed range's **Overview** and switch on
+**Public student portal**. The chooser at the public hostname lists one published run per
+competition. The range must have `portal 1` and be deployed with the student origin support.
+Students use the chooser or the published event link. Each publication has its own path
+and browser session. Switching the toggle off removes the link and closes its public
+consoles. Republishing issues a new link and requires a fresh login.
 
-**One-time Cloudflare setup** (by hand; the repo only consumes the token): create a remotely
-managed tunnel in Zero Trust; add a public hostname → service `http://portal:8000` (cloudflared
-runs in the portal's compose network, so the service name resolves); put the token and hostname
-in the event env file.
+The dashboard deployment owns the Cloudflare Tunnel connector. Its public hostname must
+route to the dashboard's separate student-only loopback port. Set `TEZ_STUDENT_PORTAL_HOST`
+and `TEZ_STUDENT_PORTAL_PORT` on the dashboard service and configure the connector on the
+same host or in the same container network namespace. The engine profile only needs
+`[portal] open` when the gate should start open. Remove the former per-engine `hostname`
+and `tunnel_token` profile entries before deploying this version. See the
+[dashboard deployment instructions](https://github.com/DawgSecTeam/tezcatlipoca-dashboard#public-student-portal).
 
 ## Operating it
 
@@ -163,11 +160,10 @@ console websocket to `127.0.0.1:8443` — a local uvicorn portal, or a real engi
 ## Verification
 
 `verify-competition.py` runs the `portal` gate when the Compfile enables it, probing the engine's
-`127.0.0.1` listener the way cloudflared reaches it — health, a team login sees exactly its own
+`127.0.0.1` listener for health, a team login sees exactly its own
 boxes, the gate (423 while closed), cross-team console refused (403), an admin login, one console
 relayed per node in `portal.json` far enough to read the `RFB 003.` greeting (a node with no box
-sample is a named FAIL), and a relay id refused on reuse; with `public_host` set it repeats the
-probe through `https://<public_host>` (a broken tunnel is a FAIL row, not a crash). Probe list:
-`portal_ops.check_portal`. `--portal-concurrency N` opens N relays at once across team boxes so
+sample is a named FAIL), and a relay id refused on reuse. Check the Cloudflare route separately
+with a published staging range. The engine probe is `portal_ops.check_portal`. `--portal-concurrency N` opens N relays at once across team boxes so
 `pveproxy` is exercised at event size instead of one at a time (`verifier/cli.py`). Offline
 coverage: `tests/portal/` (`test_portal_*.py`, `test_pve_console_ops.py`).

@@ -2,7 +2,7 @@
 #
 # The portal is published on 127.0.0.1 ONLY: team boxes reach the engine on 192.168.<id>.1,
 # and anything bound wider would put the console relay (and its Proxmox token) one hop from
-# every team. Students arrive through cloudflared, which dials out; operators use
+# every team. The dashboard forwards student traffic over SSH. Operators use
 #   ssh -L 8443:127.0.0.1:8443 <user>@<engine>
 services:
   portal:
@@ -26,15 +26,3 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
-
-  # Started only with `--profile tunnel` (TEZ_PORTAL_TUNNEL_TOKEN set and the stable hostname
-  # not owned by another live range — portal_ops.tunnel_decision).
-  cloudflared:
-    image: cloudflare/cloudflared:2026.9.1
-    profiles: ["tunnel"]
-    restart: unless-stopped
-    command: tunnel --no-autoupdate run
-    environment:
-      TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
-    depends_on:
-      - portal
