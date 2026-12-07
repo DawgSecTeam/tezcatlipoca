@@ -22,15 +22,15 @@ from redeploy.redeploy_select_ops import box_platform
 
 
 def _take_point(rctx, target, name, description):
-    """The restore point is the provider's: PVE snapshots in place, gcp marks a machine image
-    (which stops and starts the instance, so the point is only taken once the box is settled)."""
-    if (rctx.state.get("platform") or "proxmox") == "gcp":
-        from redeploy.redeploy_reset_ops import _gcp_restore
-        impl, ctx = _gcp_restore(rctx)
-        impl.restore_point_create(ctx, target, name, description)
-        return
-    pipeline_api.take_snapshot(target.get("node") or rctx.node, target["vmid"], name,
-                               description=description)
+    """The restore point is the provider's: PVE snapshots in place, gcp marks a machine image."""
+    import types
+    import providers
+    platform = rctx.state.get("platform") or providers.PROXMOX
+    impl = providers.resolve(platform)
+    ctx = types.SimpleNamespace(
+        comp_name=rctx.comp_name, run_id=rctx.state.get("run_id") or "",
+        comp_dir=rctx.comp_dir, node=rctx.node)
+    impl.restore_point_create(ctx, target, name, description)
 
 
 def _nakon_jobs(comp_dir):

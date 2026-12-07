@@ -65,6 +65,9 @@ class FakePVE:
             return {"data": None}
         if tail == "resize":
             return {"data": None}
+        if tail == "status/current" and method == "GET":
+            vm = next((v for v in self.vms if v["vmid"] == vmid), None)
+            return {"data": {"status": vm["status"]} if vm else None}
         if tail and tail.startswith("status/"):
             vm = next(v for v in self.vms if v["vmid"] == vmid)
             vm["status"] = "running" if tail.endswith("start") else "stopped"

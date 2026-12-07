@@ -290,9 +290,8 @@ class RebuildDelegationTests(unittest.TestCase):
             env = {"TEZ_PROXMOX_NODE": "pve", "TEZ_SSH_PUBLIC_KEY": "ssh-ed25519 AAA",
                    "TEZ_ENGINE_USERNAME": "ops"}
             with patch.dict(os.environ, env), \
-                 patch.object(redeploy_rebuild_ops, "destroy_vm_if_exists"), \
-                 patch.object(redeploy_rebuild_ops.estate_apply, "create_team_box",
-                              side_effect=fake_create), \
+                 patch("infra.ownership.destroy_vm_if_exists"), \
+                 patch("estate.apply.create_team_box", side_effect=fake_create), \
                  patch.object(redeploy_rebuild_ops, "stored_template_hash",
                               return_value="abc"), \
                  patch.object(redeploy_rebuild_ops, "post_base_converge"), \
@@ -321,15 +320,19 @@ class GcpRebuildTests(unittest.TestCase):
         # A gcp box is replaced from its golden image by the provider; the PVE clone path
         # would dial a vmid the platform does not have.
         state = {"box_password": "pw", "run_id": "run-beefcafe", "platform": "gcp"}
+        impl = MagicMock()
         with tempfile.TemporaryDirectory() as tmp, \
-             patch.object(redeploy_rebuild_ops, "_gcp_rebuild",
-                          return_value=[T1]) as gcp, \
-             patch.object(redeploy_rebuild_ops, "destroy_vm_if_exists") as pve:
+             patch("providers.resolve", return_value=impl) as res, \
+             patch("infra.ownership.destroy_vm_if_exists") as pve, \
+             patch.object(redeploy_rebuild_ops, "post_base_converge"), \
+             patch.object(pipeline_api, "wait_for_boxes_ssh"), \
+             patch.object(pipeline_api, "wait_for_cloud_init"):
             with redirect_stdout(io.StringIO()):
                 got = redeploy_rebuild_ops.mode_rebuild(
                     [T1], _rctx(ctx=CTX, comp_dir=Path(tmp), state=state), None, None)
         self.assertEqual(got, [T1])
-        gcp.assert_called_once()
+        res.assert_called_once_with("gcp")
+        impl.recreate_box.assert_called_once()
         pve.assert_not_called()
 
 
@@ -338,11 +341,12 @@ class GcpRebuildTests(unittest.TestCase):
 class RestorePointDispatchTests(unittest.TestCase):
     def test_a_gcp_point_is_a_machine_image_not_a_pve_snapshot(self):
         impl = MagicMock()
-        with patch.object(redeploy_reset_ops, "_gcp_restore", return_value=(impl, None)), \
-             patch.object(pipeline_api, "take_snapshot") as pve:
+        with patch("providers.resolve", return_value=impl) as res, \
+             patch("infra.lifecycle.take_snapshot") as pve:
             redeploy_plant_ops._take_point(
                 _rctx(ctx=CTX, comp_dir=Path("/tmp/c"), state={"platform": "gcp"}),
                 T1, "tz-ready", "d")
+        res.assert_called_once_with("gcp")
         impl.restore_point_create.assert_called_once()
         pve.assert_not_called()
 

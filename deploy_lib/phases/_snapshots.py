@@ -100,7 +100,12 @@ def snap_prepared(ctx):
     fresh = [t for t in ctx.all_targets if SNAP_READY not in _points(t)]
     if fresh:
         print(f"  Snapshotting {len(fresh)} box(es) as '{SNAP_READY}' (prepared)...")
-        run_concurrent(fresh, partial(snap_ready, ctx), max_workers=4)
+        results = run_concurrent(fresh, partial(snap_ready, ctx), max_workers=4)
+        errors = [(t, r) for t, r in zip(fresh, results) if isinstance(r, Exception)]
+        for t, r in errors:
+            print(f"  WARNING: snapshot '{SNAP_READY}' failed on {t['vm_name']}: {r}")
+        if errors:
+            raise errors[0][1]
     red = ctx.state.get("red") or {}
     # The vm_name is the platform's instance stem (gcp names the machine after it), so it is
     # the engine's and red01's real stems, not the role words.

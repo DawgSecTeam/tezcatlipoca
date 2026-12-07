@@ -99,6 +99,9 @@ def start_engine_clock(comp_dir, engine_ip=None):
 
 
 def _persist_state(comp_dir, state):
+    if hasattr(estate_state, "write_flat"):
+        estate_state.write_flat(comp_dir, state)
+        return
     document = estate_state.EstateState.load(comp_dir)
     document.absorb(state)
     document.save()

@@ -65,9 +65,7 @@ def do_freeze(comp_dir, args, gate, coverage_passed):
         "verify_report": {"gates": gate, "plant_coverage": coverage_passed},
     }
     from estate import state
-    document = state.EstateState.load(comp_dir)
-    document.section("templates")["frozen"] = record
-    document.save()
+    state.update(comp_dir, lambda doc: doc.section("templates").__setitem__("frozen", record))
     print(f"  FROZEN — {state.state_path(comp_dir)} written. Engine + "
           f"{len(hashes['golden'])} golden hash(es) recorded. Rebuild is now refused on "
           f"config drift; a full teardown needs --end-of-competition.")
@@ -80,10 +78,9 @@ def do_unfreeze(comp_dir, confirm):
               "defeats the freeze; it is meant for use BEFORE the competition starts.")
         return False
     from estate import state
-    document = state.EstateState.load(comp_dir)
-    if not document.section("templates").pop("frozen", None):
+    removed = state.update(comp_dir, lambda doc: bool(doc.section("templates").pop("frozen", None)))
+    if not removed:
         print("  Nothing to unfreeze.")
         return True
-    document.save()
     print("  UNFROZEN — the freeze record is gone.")
     return True

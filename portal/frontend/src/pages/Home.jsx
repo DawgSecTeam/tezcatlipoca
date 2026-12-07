@@ -9,13 +9,13 @@ import { EmptyState, Icon, Logo, useConfirm, useToast } from '../components/kit'
 
 function TopBar({ me, onLogout }) {
   return (
-    <div className="rise mb-12 flex items-center justify-between gap-4">
+    <div className="rise mb-12 flex flex-wrap items-center justify-between gap-4">
       <div className="flex min-w-0 items-center gap-2.5">
         <Logo className="h-7 w-7" />
         <span className="text-sm font-semibold tracking-tight">tezcatlipoca</span>
         {me?.event_name && <span className="truncate text-sm text-faint">· {me.event_name}</span>}
       </div>
-      <div className="flex shrink-0 items-center gap-3">
+      <div className="flex flex-wrap items-center gap-3">
         {me && (
           <span className="chip gap-1.5 bg-sunken text-muted" title={me.display ? `signed in as ${me.user} (${me.display})` : `signed in as ${me.user}`}>
             <span className="h-1.5 w-1.5 rounded-full bg-accent" />{me.user}{me.display && <span className="text-faint">· {me.display}</span>}
@@ -37,7 +37,7 @@ function TopBar({ me, onLogout }) {
 function Hero({ title, sub }) {
   return (
     <div className="rise rise-1 mb-10 text-center">
-      <h1 className="display text-6xl">{title}</h1>
+      <h1 className="display text-4xl sm:text-6xl break-words">{title}</h1>
       {sub && <p className="mt-3 text-muted">{sub}</p>}
     </div>
   )
@@ -89,7 +89,7 @@ const RESET_LABEL = {
   failed: 'reset failed',
 }
 
-function BoxCard({ team, box, enabled, i = 0, reqState, onRequest }) {
+function BoxCard({ team, box, enabled, i = 0, reqState, requesting, onRequest }) {
   const kind = kindOf(box)
   const active = reqState === 'pending' || reqState === 'approved'
   return (
@@ -101,12 +101,12 @@ function BoxCard({ team, box, enabled, i = 0, reqState, onRequest }) {
         </div>
         <PlatformBadge platform={kind} />
       </div>
-      <div className="mt-auto flex items-center justify-between gap-3 pt-6">
+      <div className="mt-auto flex flex-wrap items-center justify-between gap-3 pt-6">
         <span className="text-xs text-faint">{kind === 'windows' ? 'Ctrl-Alt-Del from the toolbar' : kind === 'firewall' ? 'the appliance console menu' : 'log in with your box credentials'}</span>
         <div className="flex shrink-0 items-center gap-2">
           {reqState && <span className="chip bg-sunken text-muted" title="Ask the white team to restore this box to its starting state">{RESET_LABEL[reqState] || reqState}</span>}
           {onRequest && !active && (
-            <Button variant="ghost" onClick={() => onRequest(box.name)}>Request reset</Button>
+            <Button variant="ghost" disabled={requesting} onClick={() => onRequest(box.name)}>Request reset</Button>
           )}
           {enabled
             ? <Link to={consolePath(team, box.name)} target="_blank" rel="noopener" className="btn btn-primary"><Icon name="terminal" />Console</Link>
@@ -118,6 +118,10 @@ function BoxCard({ team, box, enabled, i = 0, reqState, onRequest }) {
 }
 
 function VpnSetup({ vpn }) {
+  const toast = useToast()
+  const copy = (cmd) => navigator.clipboard.writeText(cmd)
+    .then(() => toast('Command copied'))
+    .catch(() => toast('Could not copy command', 'error'))
   return (
     <section className="panel rise rise-2 mb-12 p-6">
       <div className="flex items-center justify-between gap-3">
@@ -131,14 +135,20 @@ function VpnSetup({ vpn }) {
         Tailscale but no box answers.
       </p>
       <div className="mt-4 space-y-2">
-        {vpn.people.map((p) => (
-          <div key={p.person} className="flex items-baseline gap-3">
-            <span className="w-28 shrink-0 truncate text-right font-mono text-xs text-faint">{p.person}</span>
-            <code className="block min-w-0 flex-1 overflow-x-auto rounded-xl bg-sunken px-3 py-2 font-mono text-[12px] shadow-inset">
-              tailscale up --login-server {vpn.server_url} --authkey {p.key} --accept-routes
-            </code>
-          </div>
-        ))}
+        {vpn.people.map((p) => {
+          const cmd = `tailscale up --login-server ${vpn.server_url} --authkey ${p.key} --accept-routes`
+          return (
+            <div key={p.person} className="flex flex-col gap-1.5 sm:flex-row sm:items-baseline sm:gap-3">
+              <span className="shrink-0 truncate font-mono text-xs text-faint sm:w-28 sm:text-right">{p.person}</span>
+              <div className="flex min-w-0 flex-1 items-center gap-2">
+                <code className="block min-w-0 flex-1 overflow-x-auto rounded-xl bg-sunken px-3 py-2 font-mono text-[12px] shadow-inset">
+                  {cmd}
+                </code>
+                <Button variant="ghost" type="button" onClick={() => copy(cmd)}>Copy</Button>
+              </div>
+            </div>
+          )
+        })}
       </div>
       <p className="mt-3 text-xs text-faint">It worked when your boxes' 192.168 addresses answer and other teams' don't.</p>
     </section>
@@ -150,16 +160,24 @@ function TeamView({ me }) {
   const usable = open && me.console
   const toast = useToast()
   const [reqs, setReqs] = useState({})
+  const [requesting, setRequesting] = useState({})
   const reloadReqs = useCallback(() => api.requests()
-    .then((d) => setReqs(Object.fromEntries(d.requests.map((r) => [r.box, r]))))
+    .then((d) => {
+      const latest = {}
+      for (const r of d.requests) if (!(r.box in latest)) latest[r.box] = r
+      setReqs(latest)
+    })
     .catch(() => {}), [])
   useEffect(() => { reloadReqs(); const t = setInterval(reloadReqs, 15000); return () => clearInterval(t) }, [reloadReqs])
   const requestReset = async (box) => {
+    if (requesting[box]) return
+    setRequesting((prev) => ({ ...prev, [box]: true }))
     try {
       await api.requestReset(box)
       toast('Reset requested — the white team will take a look')
       reloadReqs()
     } catch (e) { toast(e.message, 'error') }
+    finally { setRequesting((prev) => { const n = { ...prev }; delete n[box]; return n }) }
   }
   return (
     <>
@@ -178,7 +196,7 @@ function TeamView({ me }) {
         <h2 className="display mb-5 text-3xl">VM access</h2>
         <div className="grid grid-cols-1 gap-8 md:grid-cols-2">
           {me.boxes.map((b, i) => <BoxCard key={b.name} team={me.team} box={b} enabled={usable} i={i}
-            reqState={reqs[b.name]?.status} onRequest={requestReset} />)}
+            reqState={reqs[b.name]?.status} requesting={!!requesting[b.name]} onRequest={requestReset} />)}
         </div>
         {!me.boxes.length && <EmptyState icon="boxes" title="No boxes">This team has no boxes in this competition.</EmptyState>}
       </section>
@@ -188,7 +206,10 @@ function TeamView({ me }) {
 
 function AccessLog() {
   const [entries, setEntries] = useState(null)
-  const load = useCallback(() => api.log().then((d) => setEntries(d.entries)).catch(() => setEntries([])), [])
+  const [err, setErr] = useState(null)
+  const load = useCallback(() => api.log()
+    .then((d) => { setEntries(d.entries); setErr(null) })
+    .catch((e) => setErr(e)), [])
   useEffect(() => { load(); const t = setInterval(load, 10000); return () => clearInterval(t) }, [load])
   const rows = (entries || []).slice(-80).reverse()
   return (
@@ -197,7 +218,8 @@ function AccessLog() {
         <h2 className="display text-2xl">Access log</h2>
         <Button variant="ghost" onClick={load}>Refresh</Button>
       </div>
-      {!entries ? <Spinner /> : !rows.length ? <p className="text-sm text-faint">Nothing yet.</p> : (
+      <ErrorBanner error={err} />
+      {!entries && !err ? <Spinner /> : !rows.length && !err ? <p className="text-sm text-faint">Nothing yet.</p> : rows.length > 0 && (
         <div className="max-h-96 overflow-auto rounded-2xl bg-sunken p-4 font-mono text-[12px] leading-relaxed text-muted shadow-inset">
           {rows.map((e, i) => {
             const { at, event, ...rest } = e
@@ -223,7 +245,7 @@ function AdminView({ me, reload }) {
     const ok = await confirm({
       title: open ? 'Close box access?' : 'Open box access?',
       body: open
-        ? 'Every team loses the Console button immediately. Consoles already open stay connected.'
+        ? 'Every team loses the Console button and any open team consoles are disconnected immediately.'
         : 'Every team can open consoles on its boxes from now on.',
       confirm: open ? 'Close access' : 'Open access', danger: open,
     })
@@ -275,7 +297,7 @@ export default function Home() {
   const logout = async () => { await api.logout().catch(() => {}); setMe(null) }
 
   return (
-    <div className="mx-auto max-w-6xl px-8 py-10">
+    <div className="mx-auto max-w-6xl px-4 sm:px-8 py-10">
       <TopBar me={me} onLogout={logout} />
       <ErrorBanner error={err} onClose={() => setErr(null)} />
       {me === undefined && <div className="flex justify-center py-20"><Spinner /></div>}

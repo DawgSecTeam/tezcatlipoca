@@ -15,9 +15,7 @@ def load_teardown_journal(comp_dir):
 
 def save_teardown_journal(comp_dir, journal):
     from estate import state
-    document = state.EstateState.load(comp_dir)
-    document.section("teardown").update(journal)
-    document.save()
+    state.update(comp_dir, lambda doc: doc.section("teardown").update(journal))
 
 
 @dataclass

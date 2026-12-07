@@ -16,10 +16,26 @@ snapshot_support_hint, live_units, preflight hooks and teardown).
 
 import importlib
 import os
+from typing import Protocol, runtime_checkable
 
 PROXMOX = "proxmox"
 GCP = "gcp"
 KNOWN = (PROXMOX, GCP)
+
+
+@runtime_checkable
+class Provider(Protocol):
+    """Minimal contract every provider pipeline module implements."""
+
+    PLATFORM: str
+
+    def gateway_octet(self) -> int: ...
+    def box_ip(self, identifier: int, last_octet: int) -> str: ...
+    def engine_nic_name(self, index: int) -> str: ...
+    def exec_linux(self, node: str, vmid: int, cmd: str, timeout: int = 120): ...
+    def exec_windows(self, node: str, vmid: int, script: str, timeout: int = 120): ...
+    def recreate_box(self, ctx, target): ...
+    def standing_owned(self, comp_name: str, run_id: str, full: bool = True) -> list[str]: ...
 
 
 def resolve(platform):

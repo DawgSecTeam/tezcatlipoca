@@ -13,6 +13,7 @@ from pathlib import Path
 
 from common.constants import (DEFAULT_ENGINE_MGMT_GW, ENGINE_TEMPLATE_NAME,
                               SNAP_BASE, SNAP_READY, red_bridge_name)
+from common.targets import has_in_path_firewall, slot_team_identifiers
 from common.timing import timed
 from common.utils import run_concurrent
 from golden.golden_target_ops import _template_vmid_map
@@ -22,18 +23,64 @@ from multinode.placement_record import record_of, resolved_mgmt_bridge
 PLATFORM = "proxmox"
 
 
+# ---- Provider Protocol: topology, guest exec, box replacement, post-teardown ----
+
+def gateway_octet() -> int:
+    return 1
+
+
+def box_ip(identifier: int, last_octet: int) -> str:
+    return f"192.168.{identifier}.{last_octet}"
+
+
+def engine_nic_name(index: int) -> str:
+    return f"ens{19 + index}"
+
+
+def exec_linux(node, vmid, cmd, timeout=120):
+    from infra.guest_exec import exec_linux as _exec_linux
+    return _exec_linux(node, vmid, cmd, timeout=timeout)
+
+
+def exec_windows(node, vmid, script, timeout=120):
+    from infra.guest_exec import exec_windows as _exec_windows
+    return _exec_windows(node, vmid, script, timeout=timeout)
+
+
+def recreate_box(ctx, target):
+    from common.windows_ops import is_windows_template
+    from estate import apply as estate_apply, config as estate_config
+    from golden.golden_ops import windows_plan_features
+    from infra.ownership import Ownership, destroy_vm_if_exists
+    tnode = target.get("node") or ctx.node
+    ownership = Ownership(ctx.comp_name, ctx.run_id)
+    destroy_vm_if_exists(tnode, target["vmid"], expect_tags=ownership.tags)
+    estate_apply.create_team_box(
+        ctx.document(), ownership, {**target, "node": tnode},
+        source_vmid=ctx.source_vmid,
+        box_username=ctx.box_username, box_password=ctx.box_password,
+        ssh_public_key=estate_config.active().ssh.public_key)
+    if is_windows_template(target["box"]["template"]):
+        windows_bootstrap(ctx, target,
+                          features=windows_plan_features(ctx.comp_dir, target["box"]["name"]))
+
+
+def standing_owned(comp_name, run_id, full=True):
+    from estate import config as estate_config
+    from infra.ownership import Ownership
+    from teardown.inventory import Inventory
+    inv = Inventory.scan([estate_config.active().proxmox.node])
+    own = Ownership(comp_name, run_id)
+    problems = []
+    for node, vm in inv.owned(own):
+        tags = set(vm.get("tags") or ())
+        if not full and (tags & {"golden", "engine-template"}):
+            continue
+        problems.append(f"vmid {vm['vmid']} on {node} still carries this run's tags")
+    return problems
+
+
 # ---- shared context helpers (pre-split _estate.py) ----
-
-def slot_team_identifiers(ctx):
-    # Sorted order is load-bearing: it decides the engine's NIC order and the netplan ens numbering.
-    slots = (ctx.placement or {}).get("team_slots") or {}
-    return [ctx.teams[key]["identifier"] for key in sorted(ctx.teams)
-            if slots.get(key, 0) == 0]
-
-
-def has_in_path_firewall(ctx):
-    return any(box.get("in_path") for box in ctx.boxes)
-
 
 def planned_vmids(ctx):
     # The reclaim scan is filtered to these — phase 1 never hunts a node for things to delete.
@@ -50,19 +97,22 @@ def planned_vmids(ctx):
 
 def _team_bridges(ctx, document, node, identifiers, in_path):
     from estate import apply as estate_apply
+    from infra.client import apply_network
     for identifier in identifiers:
         estate_apply.create_bridge(
             document, node, f"vmbr{identifier}",
             comment=bridge_comment(ctx.comp_name, ctx.run_id,
                                    f"Quotient team {identifier} — isolated, no uplink"),
-            comp_name=ctx.comp_name, run_id=ctx.run_id)
+            comp_name=ctx.comp_name, run_id=ctx.run_id, apply=False)
         if in_path:
             estate_apply.create_bridge(
                 document, node, f"vmbrW{identifier}",
                 comment=bridge_comment(ctx.comp_name, ctx.run_id,
                                        f"Quotient team {identifier} — transit to in-path "
                                        f"firewall"),
-                comp_name=ctx.comp_name, run_id=ctx.run_id)
+                comp_name=ctx.comp_name, run_id=ctx.run_id, apply=False)
+    if identifiers:
+        apply_network(node)
 
 
 def engine_build_ctx(ctx):
@@ -283,14 +333,15 @@ def golden_coverage_recorder(ctx):
     return _golden_coverage
 
 
-def build_golden_sets(ctx, stored, coverage_recorder):
+def build_golden_sets(ctx, stored, coverage_recorder, rebuild_gate=None):
     """Slot 0 is the engine node's map; drift rebuilds unless frozen, matching hashes
     short-circuit. Satellites build ON each satellite from their own templates — linked
     clones can't cross hosts on separate storages."""
     from common.ssh_ops import wait_for_boxes_ssh  # noqa: F401 (import parity with pre-split)
-    from deploy_lib.golden_plan import golden_rebuild_gate
     from golden.golden_ops import build_golden_set
     from nakonops.nakon_config_ops import generate_slot_golden_config
+    if rebuild_gate is None:
+        from deploy_lib.golden_plan import golden_rebuild_gate as rebuild_gate
 
     _golden_coverage = coverage_recorder or golden_coverage_recorder(ctx)
     # slot-0 goldens exist only when the engine node hosts teams — its vmbr<id> bridges live on the satellite hosts
@@ -301,9 +352,9 @@ def build_golden_sets(ctx, stored, coverage_recorder):
             for n in ctx.placement["team_nodes"].values()))
     golden_ids = {}
     if engine_has_teams:
-        golden_rebuild_gate(ctx.comp_dir, ctx.node, 0, ctx.boxes, ctx.engine_vmid,
-                            stored, ctx.golden_hashes, ctx.golden_inputs, ctx.comp_name,
-                            run_tag=ctx.reclaim_tag)
+        rebuild_gate(ctx.comp_dir, ctx.node, 0, ctx.boxes, ctx.engine_vmid,
+                     stored, ctx.golden_hashes, ctx.golden_inputs, ctx.comp_name,
+                     run_tag=ctx.reclaim_tag)
         golden_ids = build_golden_set(ctx.node, ctx.teams, ctx.boxes, ctx.tf_ctx, ctx.comp_dir,
                                       ctx.engine_vmid, ctx.box_password,
                                       ctx.golden_config_path, ctx.ssh_key, ctx.scoring_user,
@@ -318,10 +369,10 @@ def build_golden_sets(ctx, stored, coverage_recorder):
             sat_rec = record_of(ctx.placement, sat["name"])
             slot = sat["slot"]
             anchor = sat["anchor_identifier"]
-            golden_rebuild_gate(ctx.comp_dir, sat_rec.node, slot, ctx.boxes,
-                                ctx.engine_vmid, stored, ctx.golden_hashes,
-                                ctx.golden_inputs, ctx.comp_name,
-                                run_tag=ctx.reclaim_tag)
+            rebuild_gate(ctx.comp_dir, sat_rec.node, slot, ctx.boxes,
+                         ctx.engine_vmid, stored, ctx.golden_hashes,
+                         ctx.golden_inputs, ctx.comp_name,
+                         run_tag=ctx.reclaim_tag)
             slot_config = generate_slot_golden_config(ctx.comp_dir, ctx.boxes,
                                                       ctx.unbooted, anchor, slot)
             print(f"  Golden set on satellite '{sat['name']}' (slot {slot}, "
@@ -447,12 +498,12 @@ def live_unit_numbers():
     return live_vmids()
 
 
-def destroy_estate(document, *, full=True, nodes=None, log=print):
+def destroy_estate(document, *, full=True, nodes=None, keep_red=False, log=print):
     from estate.destroy import destroy_estate as _destroy
     return _destroy(document, full=full, nodes=nodes, log=log)
 
 
-def sweep_tagged_leftovers(nodes, ownership, keep_templates=False):
+def sweep_tagged_leftovers(nodes, ownership, keep_templates=False, keep_red=False):
     from teardown.machinery import sweep_tagged_leftovers as _sweep
     return _sweep(nodes, ownership, keep_templates=keep_templates)
 

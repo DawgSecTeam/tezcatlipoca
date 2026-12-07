@@ -12,10 +12,10 @@
   --sunken: #e4e4e4;      /* inputs, wells */
   --fg: #1d1d1f;
   --muted: #5f6368;
-  --faint: #9a9da3;
+  --faint: #5f6368;
   --edge: #ffffff;        /* the bright rim on floating panels */
   --line: #dcdcdc;        /* dividers inside a panel */
-  --accent: #0f766e;      /* jade */
+  --accent: #0b635c;      /* jade */
   --accent-soft: #d5ebe7;
   --accent-fg: #ffffff;
   --danger: #b42318;
@@ -35,7 +35,7 @@
   --sunken: #17181b;
   --fg: #ececec;
   --muted: #a3a6ad;
-  --faint: #6c7078;
+  --faint: #8e939d;
   --edge: #34363c;
   --line: #2d2f34;
   --accent: #2dd4bf;
@@ -104,7 +104,7 @@ body { transition: background-color .2s, color .2s; }
   .field { @apply w-full rounded-xl border-2 border-transparent bg-sunken px-3 py-2 text-sm text-fg shadow-inset placeholder:text-faint focus:border-accent focus:outline-none; }
   .label { @apply mb-1.5 block text-[11px] font-semibold uppercase tracking-[0.12em] text-faint; }
 
-  .btn { @apply inline-flex items-center justify-center gap-1.5 rounded-full border-2 border-edge bg-bg px-4 py-2 text-sm font-medium text-fg shadow-tile transition duration-200 hover:-translate-y-0.5 active:translate-y-0 disabled:pointer-events-none disabled:opacity-45; }
+  .btn { @apply inline-flex items-center justify-center gap-1.5 rounded-full border-2 border-edge bg-bg px-4 py-2 text-sm font-medium text-fg shadow-tile transition duration-200 hover:-translate-y-0.5 active:translate-y-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:pointer-events-none disabled:opacity-45; }
   .btn-primary { @apply border-transparent bg-accent text-accent-fg; }
   .btn-danger { @apply text-danger; }
   .btn-ghost { @apply border-transparent bg-transparent shadow-none hover:bg-sunken hover:translate-y-0; }

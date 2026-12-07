@@ -14,7 +14,7 @@ from multinode.placement_record import record_of
 from common.ssh_ops import wait_for_boxes_ssh, wait_for_cloud_init
 from engine.template_freeze import load_template_hashes, save_template_hashes
 from common.timing import timed
-from common.utils import is_unmanaged, run_concurrent
+from common.utils import is_unmanaged, record_degradation, run_concurrent
 from common.windows_ops import bootstrap_windows_box  # bound here: tests patch the phase's proxmox call
 
 from guests.converge_ops import record_coverage
@@ -124,7 +124,11 @@ def bootstrap_clones(ctx):
         prep_apt_on_boxes(ctx.linux_targets, ctx.tf_ctx, use_proxy=ctx.apt_cache)
 
     print(f"  Snapshotting all managed boxes as '{SNAP_BASE}' (pre-sweep restore point)...")
-    run_concurrent(ctx.managed_targets, partial(snap_base, ctx), max_workers=4)
+    snap_results = run_concurrent(ctx.managed_targets, partial(snap_base, ctx), max_workers=4)
+    for t, r in zip(ctx.managed_targets, snap_results):
+        if isinstance(r, Exception):
+            print(f"  WARNING: snapshot '{SNAP_BASE}' failed on {t['vm_name']}: {r}")
+            record_degradation(f"snapshot '{SNAP_BASE}' failed", f"{t['vm_name']}: {r}")
 
 
 def phase4_golden_set(ctx):

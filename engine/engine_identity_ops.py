@@ -3,7 +3,7 @@
 import time
 
 from engine.engine_cmd_ops import _run_engine_cmd, start_quotient
-from common.utils import dns_fix_cmd
+from common.utils import ctx_platform, dns_fix_cmd
 from engine.engine_bootstrap_ops import _install_firewall_and_healthcheck, push_quotient_env
 
 
@@ -66,7 +66,7 @@ def prepare_engine_from_template(ctx, postgres_password, redis_password):
                     step="grow engine root filesystem")
     # Same baked-in 8.8.8.8 as the build path: the clone inherits the image's resolved drop-in,
     # so the placement list must be written before anything resolves a name.
-    _run_engine_cmd(ctx, dns_fix_cmd(), timeout=60, step="fix engine DNS")
+    _run_engine_cmd(ctx, dns_fix_cmd(ctx_platform(ctx)), timeout=60, step="fix engine DNS")
     push_quotient_env(ctx, postgres_password, redis_password)
     start_quotient(ctx)
     _run_engine_cmd(ctx, (

@@ -80,11 +80,9 @@ class SSH:
         key = (ip, user)
         client = self._clients.get(key)
         if client is not None:
-            try:
-                client.transport.is_active()
+            transport = client.get_transport()
+            if transport is not None and transport.is_active():
                 return client
-            except Exception:
-                pass
             self._close_client(key, client)  # dead: a dropped client owns a socket + a thread
         client = self._connect(ip, user, password, key_path=key_path)
         self._clients[key] = client

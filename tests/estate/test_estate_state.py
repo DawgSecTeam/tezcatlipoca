@@ -129,7 +129,10 @@ class TheDocumentIsTheOnlyWriter(unittest.TestCase):
         write_placement(self.comp, {"version": 1, "engine_node": "n1"})
         save_teardown_journal(self.comp, {"run_id": "run-abc12345", "done": {"red01": {}}})
 
-        self.assertEqual(sorted(p.name for p in self.comp.iterdir()), ["estate-state.json"])
+        self.assertEqual(
+            sorted(p.name for p in self.comp.iterdir() if p.name != ".estate-state.lock"),
+            ["estate-state.json"],
+        )
         document = state.EstateState.load(self.comp)
         self.assertEqual(document.section("roster")["targets"]["team1-web01"]["vmid"], 1210)
         self.assertEqual(document.section("templates")["engine"]["hash"], "e" * 64)

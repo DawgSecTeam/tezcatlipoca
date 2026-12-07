@@ -130,17 +130,18 @@ class NoTrackedSecrets(unittest.TestCase):
 
     def test_infrastructure_status_is_gitignored_and_untracked(self):
     # A force-add has defeated a .gitignore line in this repo before, so check the tracked set too.
-        r = subprocess.run(
-            ["git", "check-ignore", "-q", "infrastructure-status.md"],
-            cwd=_REPO, capture_output=True,
-        )
-        self.assertEqual(r.returncode, 0, "infrastructure-status.md is not gitignored")
-        offenders = [f for f in _tracked_files() if Path(f).name == "infrastructure-status.md"]
-        self.assertEqual(
-            offenders, [],
-            "estate ground truth tracked — it names endpoints, tokens-by-reference and live "
-            "vmid ownership:\n  " + "\n  ".join(offenders),
-        )
+        for name in ("infrastructure-status.md", ".infrastatus"):
+            r = subprocess.run(
+                ["git", "check-ignore", "-q", name],
+                cwd=_REPO, capture_output=True,
+            )
+            self.assertEqual(r.returncode, 0, f"{name} is not gitignored")
+            offenders = [f for f in _tracked_files() if Path(f).name == name]
+            self.assertEqual(
+                offenders, [],
+                f"estate ground truth tracked ({name}) — it names endpoints, tokens and live "
+                "vmid ownership:\n  " + "\n  ".join(offenders),
+            )
 
     def test_no_tracked_file_contains_a_secret(self):
         hits = []
@@ -233,6 +234,13 @@ class NoTrackedSecrets(unittest.TestCase):
             for m in re.finditer(r"project\s+`([a-z][a-z0-9-]{5,})`", raw):
                 banned.add(m.group(1))
             for m in re.finditer(r"https://(\d+\.\d+\.\d+\.\d+):8006", raw):
+                banned.add(m.group(1))
+        # The working ledger holds the dashboard's bearer token by value; a copy of it in a
+        # tracked file is the worst leak this repo can have, so ban the literal.
+        ledger = _REPO / ".infrastatus"
+        if ledger.exists():
+            for m in re.finditer(r"\b([0-9a-f]{32,})\b",
+                                 ledger.read_text(encoding="utf-8", errors="ignore")):
                 banned.add(m.group(1))
         hits = []
         for f in _tracked_files():

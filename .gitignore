@@ -13,6 +13,10 @@ tezcatlipoca.*.toml
 # local only, never published. Tracked docs and prompts point here instead of carrying
 # infrastructure specifics. Enforced by tests/test_secret_hygiene.py.
 infrastructure-status.md
+# The working estate ledger beside it: live occupancy as measured, API tokens by value, the
+# dashboard's address and token, per-run parameters that worked. Same rule as above, plus an
+# actual credential — never force-add it. Enforced by tests/test_secret_hygiene.py.
+.infrastatus
 # Per-stream git worktrees used for parallel development/merges
 .worktrees/
 venv/

@@ -13,15 +13,53 @@ Two views exist and they are strictly separated:
   the old append-only merge left wiped Phase-8 flags behind forever.
 """
 
+import fcntl
 import json
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from config.config_ops import write_text_atomic
+from common.fs import write_text_atomic
 
 SCHEMA_VERSION = 2
 STATE_NAME = "estate-state.json"
+
+_LOCKS_GUARD = threading.Lock()
+_DIR_LOCKS: dict[Path, threading.RLock] = {}
+
+
+def _dir_lock(comp_dir: Path) -> threading.RLock:
+    key = comp_dir.resolve()
+    with _LOCKS_GUARD:
+        lock = _DIR_LOCKS.get(key)
+        if lock is None:
+            lock = threading.RLock()
+            _DIR_LOCKS[key] = lock
+        return lock
+
+
+def update(comp_dir, mutator):
+    """Serialized load -> mutator(doc) -> save under per-comp_dir RLock + flock."""
+    comp_dir = Path(comp_dir)
+    with _dir_lock(comp_dir):
+        try:
+            comp_dir.mkdir(parents=True, exist_ok=True)
+            fh = open(comp_dir / ".estate-state.lock", "a+")
+        except OSError:
+            doc = EstateState.load(comp_dir)
+            result = mutator(doc)
+            doc.save()
+            return result
+        with fh:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            try:
+                doc = EstateState.load(comp_dir)
+                result = mutator(doc)
+                doc.save()
+                return result
+            finally:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
 
 _LIST_SECTIONS = {"resources"}
 # `red` is written by two owners (red01_ops' identity, tlaloc_ops' run summary) and read
@@ -201,10 +239,12 @@ def clear_teardown_journal(comp_dir):
     tell the new range from the retired one — and its "done" entries would skip this
     range's evidence collection and red verdict.
     """
-    document = EstateState.load(comp_dir)
-    if document.data.get("teardown"):
-        document.data["teardown"] = {}
-        document.save()
+    if not state_path(comp_dir).exists():
+        return
+    def _clear(document):
+        if document.data.get("teardown"):
+            document.data["teardown"] = {}
+    update(comp_dir, _clear)
 
 
 def load_all(comps_root):
@@ -230,6 +270,4 @@ def team_vmids(comp_dir):
 
 
 def write_flat(comp_dir, flat):
-    document = EstateState.load(comp_dir)
-    document.absorb(flat)
-    document.save()
+    update(comp_dir, lambda document: document.absorb(flat))

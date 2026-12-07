@@ -158,9 +158,12 @@ def _wait_ssh(ssh_key, ip, timeout, user=RED_USER):
     import time
     deadline = time.time() + timeout
     while time.time() < deadline:
-        if _run(ssh_argv(ssh_key, ip, "true", timeout=10, user=user),
-                timeout=25).returncode == 0:
-            return True
+        try:
+            if _run(ssh_argv(ssh_key, ip, "true", timeout=10, user=user),
+                    timeout=25).returncode == 0:
+                return True
+        except subprocess.TimeoutExpired:
+            pass
         time.sleep(5)
     return False
 

@@ -3,6 +3,7 @@
 import providers
 
 from common.constants import DEFAULT_ENGINE_MGMT_GW
+from common.targets import has_in_path_firewall, slot_team_identifiers
 from engine.engine_template_ops import _discover_vm_ipv4
 from infra.guest_exec import wait_for_guest_agent
 from estate import config
@@ -35,17 +36,6 @@ def engine_context(ctx):
     return {**engine_ctx, "box_username": ctx.box_username, "event_name": ctx.name}
 
 
-def slot_team_identifiers(ctx):
-    # Sorted order is load-bearing: it decides the engine's NIC order and the netplan ens numbering.
-    slots = (ctx.placement or {}).get("team_slots") or {}
-    return [ctx.teams[key]["identifier"] for key in sorted(ctx.teams)
-            if slots.get(key, 0) == 0]
-
-
-def has_in_path_firewall(ctx):
-    return any(box.get("in_path") for box in ctx.boxes)
-
-
 def create_engine_and_bridges(ctx):
     providers.of_ctx(ctx).create_estate(ctx)
 
@@ -63,7 +53,7 @@ def configure_engine_network(ctx, engine_ctx):
     platform = providers.platform_of_ctx(ctx)
     teams = slot_team_identifiers(ctx)
     # On gcp the red subnet's .1 is the VPC gateway too: the engine holds .2 there.
-    red_gw = "10.200.0.2" if platform == providers.GCP else "10.200.0.1"
+    red_gw = f"10.200.0.{providers.resolve(platform).gateway_octet()}"
     engine_setup.configure_engine_network(
         engine_ctx, teams, teams if has_in_path_firewall(ctx) else [],
         satellite_routes_for(ctx.placement) if ctx.placement else [],
