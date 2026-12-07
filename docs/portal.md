@@ -99,7 +99,8 @@ and browser session. Switching the toggle off removes the link and closes its pu
 consoles. Republishing issues a new link and requires a fresh login.
 
 Route the Cloudflare Tunnel hostname to the dashboard's separate student-only listener.
-Set `TEZ_STUDENT_PORTAL_HOST` and `TEZ_STUDENT_PORTAL_PORT` on the dashboard service.
+Set `TEZ_STUDENT_PORTAL_PORT` on the dashboard service. The listener accepts requests for
+any hostname; `TEZ_STUDENT_PORTAL_HOST` is optional and only supplies a preferred operator link.
 For a connector on another host, also set `TEZ_STUDENT_PORTAL_BIND` to an address it can reach.
 The engine profile only needs
 `[portal] open` when the gate should start open. Remove the former per-engine `hostname`
