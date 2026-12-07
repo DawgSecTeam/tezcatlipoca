@@ -1,0 +1,9 @@
+{
+  "source": "tezcatlipoca-dashboard/web/src/ui-kit",
+  "files": {
+    "MarkdownView.jsx": "6a8ad0881e74a61bcc3d2141c2987dfcc75e6ea4583f92f81f2db8d8a7bb6462",
+    "kit.jsx": "5e5e08474b25bb47ac24156c08806d5abf8555a51c5098a7081c36f5655c6628",
+    "tokens.css": "180517a5883725c08d8a5afd454b6ab13149912b42b1bfe71536cb8d32f522b5",
+    "ui.jsx": "20cd0ceaccc234b304a0077def4b07ff4930a201d1ba5c1f77cbfd8117ba5964"
+  }
+}

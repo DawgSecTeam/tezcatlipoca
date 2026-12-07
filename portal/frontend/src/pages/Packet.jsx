@@ -1,9 +1,8 @@
 import { useEffect, useState } from 'react'
-import Markdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
 import { api } from '../api'
-import { Button, ErrorBanner, Spinner } from '../components/ui'
-import { EmptyState } from '../components/kit'
+import { Button, ErrorBanner, Spinner } from '../ui-kit/ui'
+import { EmptyState } from '../ui-kit/kit'
+import MarkdownView from '../ui-kit/MarkdownView'
 
 export default function Packet({ hasPacket, onSessionExpired }) {
   const [markdown, setMarkdown] = useState(null)
@@ -41,15 +40,8 @@ export default function Packet({ hasPacket, onSessionExpired }) {
   }
 
   return (
-    <main className="packet-content panel rise mx-auto max-w-4xl p-5 sm:p-10 lg:p-12">
-      <Markdown
-        remarkPlugins={[remarkGfm]}
-        skipHtml
-        disallowedElements={['img']}
-        components={{ table: ({ children }) => (
-          <div className="overflow-x-auto"><table>{children}</table></div>
-        ) }}
-      >{markdown}</Markdown>
+    <main className="panel rise mx-auto max-w-4xl p-5 sm:p-10 lg:p-12">
+      <MarkdownView disallowedElements={['img']}>{markdown}</MarkdownView>
     </main>
   )
 }

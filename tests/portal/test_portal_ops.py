@@ -107,7 +107,8 @@ class Bundle(unittest.TestCase):
                      "Dockerfile", "compose.yaml",
                      "frontend/package.json", "frontend/package-lock.json",
                      "frontend/src/pages/Console.jsx", "frontend/src/pages/Packet.jsx",
-                     "frontend/src/components/kit.jsx",
+                     "frontend/src/ui-kit/kit.jsx", "frontend/src/ui-kit/ui.jsx",
+                     "frontend/src/ui-kit/tokens.css", "frontend/src/ui-kit/MarkdownView.jsx",
                      "portal.json", ".env"):
             self.assertIn(name, members)
         self.assertEqual(members[".env"].mode, 0o600)

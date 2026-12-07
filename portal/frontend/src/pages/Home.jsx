@@ -1,15 +1,15 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
 import { Link, NavLink, useMatch } from 'react-router-dom'
 import { api, consolePath, kindOf } from '../api'
-import { Button, ErrorBanner, Field, PlatformBadge, Spinner, ThemeToggle, inputCls } from '../components/ui'
-import { copyText, EmptyState, Icon, Logo, PageHeader, useConfirm, useToast } from '../components/kit'
+import { Button, ErrorBanner, Field, PlatformBadge, Spinner, ThemeToggle, inputCls } from '../ui-kit/ui'
+import { copyText, EmptyState, Icon, Logo, PageHeader, useConfirm, useToast } from '../ui-kit/kit'
 const Packet = lazy(() => import('./Packet'))
 
 // One page, three states: signed out (Quotient team/admin login), a team's boxes, or the white
 // team's view of every team plus the access gate. /api/me decides which.
 
 const tab = ({ isActive }) =>
-  `rounded-ui px-3 py-1.5 text-sm font-medium transition ${isActive
+  `rounded-full px-3 py-1.5 text-sm font-medium transition ${isActive
     ? 'bg-accent-soft font-semibold text-accent'
     : 'text-muted hover:bg-sunken hover:text-fg'}`
 
@@ -138,7 +138,7 @@ function VpnSetup({ vpn }) {
         Enroll before the key expires{vpn.expires_at ? ` (${new Date(vpn.expires_at).toLocaleString()})` : ''}.
       </p>
       <div className="mt-4 flex min-w-0 items-center gap-2">
-        <code className="block min-w-0 flex-1 overflow-x-auto rounded-ui border border-line bg-sunken px-3 py-2 font-mono text-[12px] shadow-inset">
+        <code className="block min-w-0 flex-1 overflow-x-auto rounded-field border border-line bg-sunken px-3 py-2 font-mono text-[12px] shadow-inset">
           {cmd}
         </code>
         <Button variant="ghost" type="button" onClick={copy}>Copy</Button>
@@ -175,7 +175,7 @@ function TeamView({ me }) {
     <>
       <PageHeader title={me.team} sub={`${me.event_name ? `${me.event_name} · ` : ''}${me.boxes.length} ${me.boxes.length === 1 ? 'box' : 'boxes'} · ${open ? 'access open' : 'access opens at the start'}`} />
       {!open && (
-        <div role="status" className="rise rise-2 mb-6 flex items-center gap-3 rounded-ui border border-warn/25 bg-warn-soft px-4 py-2.5 text-sm text-warn">
+        <div role="status" className="rise rise-2 mb-6 flex items-center gap-3 rounded-field border border-warn/25 bg-warn-soft px-4 py-2.5 text-sm text-warn">
           <Icon name="clock" className="h-5 w-5 shrink-0" />
           Box access hasn't opened yet. Your consoles unlock when the competition starts. This page updates on its own.
         </div>
@@ -212,7 +212,7 @@ function AccessLog() {
       </div>
       <ErrorBanner error={err} />
       {!entries && !err ? <Spinner /> : !rows.length && !err ? <p className="text-sm text-faint">Nothing yet.</p> : rows.length > 0 && (
-        <div className="max-h-96 overflow-auto rounded-ui border border-line bg-sunken p-4 font-mono text-[12px] leading-relaxed text-muted shadow-inset">
+        <div className="max-h-96 overflow-auto rounded-field border border-line bg-sunken p-4 font-mono text-[12px] leading-relaxed text-muted shadow-inset">
           {rows.map((e, i) => {
             const { at, event, ...rest } = e
             return (

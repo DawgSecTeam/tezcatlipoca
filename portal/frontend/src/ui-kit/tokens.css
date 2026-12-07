@@ -1,0 +1,171 @@
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/fraunces";
+@import "@fontsource-variable/jetbrains-mono";
+@import "tailwindcss";
+
+/* Single semantic design system shared by dashboard, student portal, and public chooser. */
+@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
+
+:root {
+  --bg: #f4f5f7;          /* page canvas */
+  --surface: #ffffff;     /* elevated cards, panels, modals, nav */
+  --sunken: #eceef2;      /* inputs, inset wells, table headers */
+  --fg: #14171c;
+  --muted: #525965;
+  --faint: #676f7d;       /* >= 4.7:1 on --surface and --bg */
+  --edge: #e2e5eb;        /* standard subtle surface border */
+  --line: #e4e7ec;        /* internal dividers */
+  --accent: #0d7a6f;      /* jade */
+  --accent-soft: #e3f4f1;
+  --accent-fg: #ffffff;
+  --warn: #b45309;        /* amber for pending / held / check */
+  --warn-soft: #fef3c7;
+  --danger: #c4281c;
+  --danger-soft: #fde8e7;
+  --win: #2563eb;
+  --lin: #c2410c;
+  --fw: #be123c;
+  --eng: #7c3aed;
+  --shadow-sm: 0 1px 3px rgb(15 23 42 / 0.06), 0 1px 2px rgb(15 23 42 / 0.04);
+  --shadow-md: 0 8px 20px -8px rgb(15 23 42 / 0.13), 0 2px 6px -3px rgb(15 23 42 / 0.07);
+  --shadow-lg: 0 22px 52px -16px rgb(15 23 42 / 0.22), 0 8px 18px -8px rgb(15 23 42 / 0.10);
+  --shadow-float: inset 0 1px 0 rgb(255 255 255 / 0.8), 0 1px 3px rgb(15 23 42 / 0.04), 0 18px 40px -18px rgb(15 23 42 / 0.20), 0 32px 64px -32px rgb(15 23 42 / 0.13);
+  --shadow-tile: 0 6px 16px -8px rgb(15 23 42 / 0.14), 0 2px 5px -2px rgb(15 23 42 / 0.07);
+  --shadow-inset: inset 0 1px 3px rgb(15 23 42 / 0.06);
+  color-scheme: light;
+}
+
+:root[data-theme=dark] {
+  --bg: #121418;
+  --surface: #1a1d23;
+  --sunken: #14171c;
+  --fg: #eef0f4;
+  --muted: #9da4b0;
+  --faint: #848c9a;       /* >= 4.8:1 on --surface */
+  --edge: #292e38;
+  --line: #252a33;
+  --accent: #2dd4bf;
+  --accent-soft: #133633;
+  --accent-fg: #081c1a;
+  --warn: #f59e0b;
+  --warn-soft: #362712;
+  --danger: #f87171;
+  --danger-soft: #3a1c1e;
+  --win: #60a5fa;
+  --lin: #fb923c;
+  --fw: #fb7185;
+  --eng: #a78bfa;
+  --shadow-sm: 0 1px 3px rgb(0 0 0 / 0.36), 0 1px 2px rgb(0 0 0 / 0.26);
+  --shadow-md: 0 10px 24px -8px rgb(0 0 0 / 0.50), 0 3px 8px -4px rgb(0 0 0 / 0.34);
+  --shadow-lg: 0 26px 60px -16px rgb(0 0 0 / 0.66), 0 10px 22px -8px rgb(0 0 0 / 0.42);
+  --shadow-float: inset 0 1px 0 rgb(255 255 255 / 0.05), 0 2px 4px rgb(0 0 0 / 0.40), 0 22px 48px -20px rgb(0 0 0 / 0.65), 0 40px 80px -36px rgb(0 0 0 / 0.48);
+  --shadow-tile: 0 8px 18px -10px rgb(0 0 0 / 0.52), 0 2px 6px -3px rgb(0 0 0 / 0.36);
+  --shadow-inset: inset 0 2px 4px rgb(0 0 0 / 0.34);
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-sunken: var(--sunken);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-edge: var(--edge);
+  --color-line: var(--line);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-fg: var(--accent-fg);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-win: var(--win);
+  --color-lin: var(--lin);
+  --color-fw: var(--fw);
+  --color-eng: var(--eng);
+  --shadow-sm: var(--shadow-sm);
+  --shadow-md: var(--shadow-md);
+  --shadow-lg: var(--shadow-lg);
+  --shadow-float: var(--shadow-float);
+  --shadow-tile: var(--shadow-tile);
+  --shadow-inset: var(--shadow-inset);
+  --radius-panel: 20px;
+  --radius-tile: 14px;
+  --radius-field: 12px;
+  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-display: 'Fraunces Variable', ui-serif, Georgia, serif;
+  --font-mono: 'JetBrains Mono Variable', ui-monospace, monospace;
+}
+
+html, body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  font-feature-settings: 'cv11', 'ss01';
+  -webkit-font-smoothing: antialiased;
+}
+::selection { background: var(--accent-soft); color: var(--fg); }
+
+.display { font-family: var(--font-display); font-variation-settings: 'SOFT' 80, 'WONK' 0; letter-spacing: -0.02em; font-weight: 600; }
+
+@keyframes rise { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+.rise { animation: rise .22s cubic-bezier(.2,.7,.2,1) backwards; }
+.rise-1 { animation-delay: .03s; } .rise-2 { animation-delay: .06s; } .rise-3 { animation-delay: .09s; } .rise-4 { animation-delay: .12s; }
+@keyframes toast-in { from { opacity: 0; transform: translateY(10px) scale(.98); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .rise, .toast, .animate-sweep { animation: none !important; } }
+
+kbd { @apply rounded-md border border-line bg-sunken px-1.5 py-0.5 font-mono text-[10px] text-muted; }
+body { transition: background-color .15s, color .15s; }
+
+@layer components {
+  .panel { @apply rounded-panel border border-edge bg-surface shadow-float; }
+  .tile { @apply rounded-tile border border-edge bg-surface shadow-tile; }
+  .tile-hover { @apply transition duration-200 ease-out hover:-translate-y-px hover:border-accent/40 hover:shadow-md; }
+  .field { @apply w-full rounded-field border border-edge bg-sunken/70 px-3 py-2 text-sm text-fg transition placeholder:text-faint hover:border-faint/50 focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20; }
+  .label { @apply mb-1.5 block text-[11px] font-semibold uppercase tracking-[0.09em] text-faint; }
+
+  .btn { @apply inline-flex items-center justify-center gap-1.5 rounded-full border border-edge bg-surface px-3.5 py-1.5 text-sm font-medium text-fg shadow-tile transition duration-150 ease-out hover:-translate-y-px hover:border-faint/50 hover:bg-sunken/50 active:translate-y-0 disabled:pointer-events-none disabled:opacity-45; }
+  .btn-primary { @apply border-transparent bg-accent text-accent-fg shadow-tile hover:border-transparent hover:bg-accent/90; }
+  .btn-danger { @apply border-danger/30 bg-surface text-danger hover:border-danger/50 hover:bg-danger-soft/60; }
+  .btn-ghost { @apply border-transparent bg-transparent shadow-none hover:translate-y-0 hover:border-transparent hover:bg-sunken hover:text-fg hover:shadow-none; }
+
+  .chip { @apply inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold leading-tight; }
+}
+
+.hatched {
+  background-color: var(--accent-soft);
+  border-color: color-mix(in oklab, var(--accent) 45%, transparent);
+}
+
+.page-shell { width: min(100%, 1380px); margin-inline: auto; padding: 1.5rem 1.75rem 3.5rem; }
+
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.table-scroll { overflow-x: auto; scrollbar-gutter: stable; }
+.table-scroll thead th { background: var(--surface); }
+
+@media (max-width: 639px) {
+  .page-shell { padding: 1rem 1rem 3rem; }
+}
+
+* { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+
+/* Unified Markdown rendering (editor preview, artifact preview, and student packet). */
+.prose-tez { @apply space-y-4 break-words text-sm leading-relaxed text-fg; }
+.prose-tez h1 { @apply text-balance font-display text-2xl font-semibold tracking-tight sm:text-3xl; }
+.prose-tez h2 { @apply mt-7 border-t border-line pt-4 font-display text-xl font-semibold sm:text-2xl; }
+.prose-tez h3 { @apply mt-5 text-base font-semibold; }
+.prose-tez p, .prose-tez li { @apply text-muted; }
+.prose-tez strong { @apply font-semibold text-fg; }
+.prose-tez ul { @apply list-disc space-y-1.5 pl-6; }
+.prose-tez ol { @apply list-decimal space-y-1.5 pl-6; }
+.prose-tez a { @apply text-accent underline underline-offset-4; }
+.prose-tez code { @apply rounded-md bg-sunken px-1.5 py-0.5 font-mono text-[12px] text-fg; }
+.prose-tez pre { @apply overflow-x-auto rounded-field border border-line bg-sunken; }
+.prose-tez pre code { @apply block bg-transparent p-4; }
+.prose-tez blockquote { @apply border-l-4 border-accent pl-4 italic text-muted; }
+.prose-tez hr { @apply border-line; }
+.prose-tez table { @apply w-full text-sm; }
+.prose-tez th, .prose-tez td { @apply border-b border-line px-3 py-2 text-left align-top; }
+.prose-tez th { @apply bg-sunken font-semibold text-fg; }

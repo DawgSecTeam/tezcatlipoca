@@ -149,13 +149,16 @@ re-run `python3 create-competition.py --competition <comp> --from-phase 8 --yes`
 
 ## Frontend
 
-`portal/frontend/` shares the dashboard's stack and UI kit by in-tree copy (the image builds on
-`portal/` alone, so no cross-tree imports); nothing drift-checks the copies. noVNC is pinned to
-its GitHub release tarball with an integrity hash in `portal/frontend/package-lock.json`. The
-release source provides ES modules that Vite can build. The image builds the UI itself (`npm ci` +
-`vite build`, Dockerfile stage 1), so a deploy host needs no Node. Local dev:
-`cd portal/frontend && npm install && npm run dev` (Vite proxies `/api`, `/healthz` and the
-console websocket to `127.0.0.1:8443` — a local uvicorn portal, or a real engine's portal over
+`portal/frontend/src/ui-kit/` is a read-only vendored mirror of `tezcatlipoca-dashboard/web/src/ui-kit/`
+(the image builds on `portal/` alone, so no cross-tree imports). Never edit files under
+`portal/frontend/src/ui-kit/` directly — edit the canonical copy in `tezcatlipoca-dashboard` and run
+`python3 scripts/sync-ui-kit.py`. `tests/portal/test_ui_kit_sync.py` enforces both the SHA-256
+manifest (`ui-kit.manifest.json`) and byte-for-byte parity when the sibling dashboard checkout is
+present. noVNC is pinned to its GitHub release tarball with an integrity hash in
+`portal/frontend/package-lock.json`. The release source provides ES modules that Vite can build. The
+image builds the UI itself (`npm ci` + `vite build`, Dockerfile stage 1), so a deploy host needs no
+Node. Local dev: `cd portal/frontend && npm install && npm run dev` (Vite proxies `/api`, `/healthz`
+and the console websocket to `127.0.0.1:8443` — a local uvicorn portal, or a real engine's portal over
 `ssh -L`).
 
 ## Verification

@@ -3,8 +3,8 @@ import { Link, useParams } from 'react-router-dom'
 import RFB from '@novnc/novnc/core/rfb.js'
 import keysyms from '@novnc/novnc/core/input/keysymdef.js'
 import { portalPath, api, kindOf } from '../api'
-import { Button, Modal, PlatformBadge, ThemeToggle } from '../components/ui'
-import { Icon, Logo } from '../components/kit'
+import { Button, Modal, PlatformBadge, ThemeToggle } from '../ui-kit/ui'
+import { Icon, Logo } from '../ui-kit/kit'
 
 // One Proxmox console per tab: ask the portal for a one-shot relay, then noVNC over it.
 // The portal never hands the browser a Proxmox credential — only the relay id and the VNC
@@ -81,7 +81,7 @@ export default function Console() {
       minted = await api.console(team, box)
     } catch (e) {
       if (gen !== connectGen.current) return
-      if (e.status === 401) { window.location.href = '/'; return }
+      if (e.status === 401) { window.location.href = portalPath('/'); return }
       setRefusal(e)
       setState('closed')
       return
@@ -135,7 +135,7 @@ export default function Console() {
         <ThemeToggle />
       </header>
       {refusal && (
-        <div role="alert" className="flex items-start gap-3 rounded-ui border border-danger/25 bg-danger-soft px-4 py-2.5 text-sm text-danger">
+        <div role="alert" className="flex items-start gap-3 rounded-field border border-danger/25 bg-danger-soft px-4 py-2.5 text-sm text-danger">
           <Icon name="warn" className="mt-0.5 h-4 w-4 shrink-0" />
           <span>{refusal.status === 423 ? "Box access hasn't opened yet. Try again once the competition starts." : refusal.message}</span>
         </div>
