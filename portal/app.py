@@ -186,6 +186,7 @@ def create_app(config_path, event_conf_path, state_dir, secret_key, *, broker=No
                ops_url="", ops_token=""):
     config = json.loads(Path(config_path).read_text())
     teams = config.get("teams") or {}
+    packet_markdown = config.get("packet")
     auth = EventConfAuth(event_conf_path)
     gate = AccessGate(state_dir, default_open=default_open)
     log = AccessLog(state_dir)
@@ -306,6 +307,7 @@ def create_app(config_path, event_conf_path, state_dir, secret_key, *, broker=No
         out = {"role": s["role"], "user": s["user"], "display": s.get("display"),
                "event_name": config.get("event_name"),
                "scoreboard_url": config.get("scoreboard_url"),
+               "has_packet": bool(packet_markdown),
                "access": gate.get(), "console": broker.available()}
         # VPN enrollment (remote-access keys baked into portal.json): a team session sees only
         # its own people, like boxes.
@@ -322,6 +324,14 @@ def create_app(config_path, event_conf_path, state_dir, secret_key, *, broker=No
         else:
             out["teams"] = {k: [_public_box(b) for b in v["boxes"]] for k, v in teams.items()}
         return out
+
+    @app.get("/api/packet")
+    def packet(request: Request):
+        if session(request) is None:
+            return err(401, "not logged in")
+        if not packet_markdown:
+            return err(404, "No competitor packet is available for this run.")
+        return JSONResponse({"markdown": packet_markdown}, headers={"Cache-Control": "no-store"})
 
     @app.post("/api/console")
     async def console(request: Request):

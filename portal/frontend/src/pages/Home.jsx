@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
+import { Link, useMatch } from 'react-router-dom'
 import { api, consolePath, kindOf } from '../api'
 import { Button, ErrorBanner, Field, PlatformBadge, Spinner, ThemeToggle, inputCls } from '../components/ui'
 import { EmptyState, Icon, Logo, useConfirm, useToast } from '../components/kit'
+const Packet = lazy(() => import('./Packet'))
 
 // One page, three states: signed out (Quotient team/admin login), a team's boxes, or the white
 // team's view of every team plus the access gate. /api/me decides which.
 
-function TopBar({ me, onLogout }) {
+function TopBar({ me, onLogout, onPacket }) {
   return (
     <div className="rise mb-12 flex flex-wrap items-center justify-between gap-4">
       <div className="flex min-w-0 items-center gap-2.5">
@@ -27,6 +28,9 @@ function TopBar({ me, onLogout }) {
         {me?.scoreboard_url && (
           <a className="btn" href={`${me.scoreboard_url.replace(/\/+$/, '')}/injects`} target="_blank" rel="noopener noreferrer"><Icon name="injects" />Injects</a>
         )}
+        {me && (onPacket
+          ? <Link className="btn" to="/"><Icon name="back" />Range home</Link>
+          : me.has_packet && <Link className="btn" to="/packet"><Icon name="packet" />Packet</Link>)}
         <ThemeToggle />
         {me && <Button variant="ghost" onClick={onLogout}>Sign out</Button>}
       </div>
@@ -283,6 +287,7 @@ function AdminView({ me, reload }) {
 }
 
 export default function Home() {
+  const onPacket = Boolean(useMatch('/packet'))
   const [me, setMe] = useState(undefined)   // undefined = loading, null = signed out
   const [err, setErr] = useState(null)
   const reload = useCallback(() => api.me().then(setMe).catch((e) => (e.status === 401 ? setMe(null) : setErr(e))), [])
@@ -293,17 +298,25 @@ export default function Home() {
     const t = setInterval(reload, 15000)
     return () => clearInterval(t)
   }, [me, reload])
-  useEffect(() => { document.title = me?.event_name ? `${me.event_name} · portal` : 'Range portal' }, [me])
+  useEffect(() => {
+    const page = onPacket ? 'Competitor packet' : 'Range portal'
+    document.title = me?.event_name ? `${page} · ${me.event_name}` : page
+  }, [me?.event_name, onPacket])
   const logout = async () => { await api.logout().catch(() => {}); setMe(null) }
 
   return (
     <div className="mx-auto max-w-6xl px-4 sm:px-8 py-10">
-      <TopBar me={me} onLogout={logout} />
+      <TopBar me={me} onLogout={logout} onPacket={onPacket} />
       <ErrorBanner error={err} onClose={() => setErr(null)} />
       {me === undefined && <div className="flex justify-center py-20"><Spinner /></div>}
       {me === null && <Login onDone={reload} />}
-      {me?.role === 'team' && <TeamView me={me} />}
-      {me?.role === 'admin' && <AdminView me={me} reload={reload} />}
+      {me && onPacket && (
+        <Suspense fallback={<div className="flex justify-center py-20"><Spinner /></div>}>
+          <Packet hasPacket={me.has_packet} onSessionExpired={reload} />
+        </Suspense>
+      )}
+      {!onPacket && me?.role === 'team' && <TeamView me={me} />}
+      {!onPacket && me?.role === 'admin' && <AdminView me={me} reload={reload} />}
     </div>
   )
 }

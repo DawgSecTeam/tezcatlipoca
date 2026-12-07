@@ -4,9 +4,8 @@ A competition publishes a **packet** days ahead carrying the general shape: box 
 services and ports, IP scheme, default credentials, schedule, rules. `compile-packet.py` compiles
 that shape into a deployable `competitions/<id>/` bundle, and the pipeline deploys it unchanged.
 This is the inverse of `generate-packet.py` (which renders a competitor packet FROM a config).
-Reference profiles ship in the comps repo beside their comp definitions (`cde-2026`,
-`maccdc-q-2026` — the latter records every unsupported gap in its fidelity report rather than
-silently dropping it).
+Reference profiles ship in the comps repo beside their comp definitions (`cde-2026` and
+`maccdc-r-2026`).
 
 ## Workflow
 
@@ -43,6 +42,8 @@ judgement calls the validator can't make for you:
   for a clone-but-never-plant appliance, `in_path: true` when it's the routed gateway (one per
   lineup), `domain_role: dc`/`member` for AD members.
 - **One `display` per box** — Quotient needs unique `<box>-<Display>` check names.
+- **`packet.omissions`** lists original packet features left out of the rehearsal. The compiler
+  includes these notes in the fidelity report's Gaps section.
 - **`event.team_identifiers`** are fallback defaults a fresh deploy uses only when neither
   `TEZ_TEAM_IDENTIFIERS` nor `--team-identifiers` overrides them (`config/config_ops.collect_teams`);
   the environment always wins. **`scoring.weights`** is metadata only — the engine scores flat per

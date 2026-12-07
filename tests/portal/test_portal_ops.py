@@ -144,7 +144,8 @@ class Bundle(unittest.TestCase):
         for name in ("app.py", "auth.py", "console.py", "ops_sync.py",
                      "Dockerfile", "compose.yaml",
                      "frontend/package.json", "frontend/package-lock.json",
-                     "frontend/src/pages/Console.jsx", "frontend/src/components/kit.jsx",
+                     "frontend/src/pages/Console.jsx", "frontend/src/pages/Packet.jsx",
+                     "frontend/src/components/kit.jsx",
                      "portal.json", ".env"):
             self.assertIn(name, members)
         self.assertEqual(members[".env"].mode, 0o600)

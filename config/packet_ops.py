@@ -93,6 +93,11 @@ def validate_profile(p):
     def err(msg):
         errors.append(msg)
 
+    omissions = (p.get("packet") or {}).get("omissions", [])
+    if not isinstance(omissions, list) or any(
+            not isinstance(note, str) or not note.strip() for note in omissions):
+        err("packet.omissions must be a list of nonempty strings")
+
     event = p.get("event") or {}
     comp_id = str(event.get("comp_id") or "").strip()
     if not comp_id or not valid_comp_name(comp_id):
@@ -747,10 +752,11 @@ def render_fidelity(p):
     gaps = [b for b in p["boxes"] if b.get("fidelity") == "unsupported"]
     gaps += [s for s in p.get("services") or [] if s.get("fidelity") == "unsupported"]
     lines += ["", "## Gaps", ""]
-    if gaps:
-        for g in gaps:
-            label = g.get("name") or g.get("packet_os")
-            lines.append(f"- UNSUPPORTED: {label} — {g.get('note', '')}")
-    else:
+    omissions = (p.get("packet") or {}).get("omissions") or []
+    for g in gaps:
+        label = g.get("name") or g.get("packet_os")
+        lines.append(f"- UNSUPPORTED: {label} — {g.get('note', '')}")
+    lines.extend(f"- {omission}" for omission in omissions)
+    if not gaps and not omissions:
         lines.append("- none recorded (see substituted entries above for the honest deltas)")
     return "\n".join(lines) + "\n"

@@ -124,6 +124,25 @@ class PortalApp(unittest.TestCase):
         self.assertNotIn("vmid", json.dumps(me))
         self.assertNotIn("u@pve", json.dumps(me))
 
+    def test_embedded_packet_requires_login_but_not_open_console_access(self):
+        markdown = "# Competitor packet\n\nUse the scoreboard.\n"
+        (Path(self.tmp.name) / "portal.json").write_text(json.dumps({**CONFIG, "packet": markdown}))
+        self.make()
+        self.assertEqual(self.client.get("/api/packet").status_code, 401)
+        self.assertEqual(self.login("team1", "t1pw").status_code, 200)
+        me = self.client.get("/api/me").json()
+        self.assertFalse(me["access"]["open"])
+        self.assertTrue(me["has_packet"])
+        self.assertNotIn("packet", me)
+        response = self.client.get("/api/packet")
+        self.assertEqual(response.json(), {"markdown": markdown})
+        self.assertEqual(response.headers["cache-control"], "no-store")
+
+    def test_portal_can_run_without_a_packet(self):
+        self.login("team1", "t1pw")
+        self.assertFalse(self.client.get("/api/me").json()["has_packet"])
+        self.assertEqual(self.client.get("/api/packet").status_code, 404)
+
     def test_team_cannot_open_another_teams_box(self):
         self.open_gate()
         self.login("team1", "t1pw")
@@ -190,7 +209,7 @@ class PortalApp(unittest.TestCase):
         (dist / "index.html").write_text("<div id=root></div>")
         (dist / "assets" / "a.js").write_text("x")
         self.make(dist_dir=dist)
-        for path in ("/", "/console/team1/web01"):
+        for path in ("/", "/packet", "/console/team1/web01"):
             r = self.client.get(path)
             self.assertEqual((r.status_code, r.text), (200, "<div id=root></div>"), path)
         self.assertEqual(self.client.get("/assets/a.js").text, "x")

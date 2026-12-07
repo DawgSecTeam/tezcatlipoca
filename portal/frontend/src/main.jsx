@@ -16,6 +16,7 @@ createRoot(document.getElementById('root')).render(
       <ConfirmProvider>
       <Routes>
         <Route path="/" element={<Home />} />
+        <Route path="/packet" element={<Home />} />
         <Route path="/console/:team/:box" element={<Console />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

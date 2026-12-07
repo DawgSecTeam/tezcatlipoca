@@ -7,6 +7,68 @@
    (bg-bg, text-fg, border-edge, shadow-float…), so both themes come from this file. */
 @custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
 
+.packet-content {
+  @apply space-y-4 break-words leading-relaxed;
+}
+
+.packet-content h1 {
+  @apply text-balance font-display text-4xl tracking-tight sm:text-5xl;
+}
+
+.packet-content h2 {
+  @apply mt-9 border-t border-line pt-5 font-display text-2xl sm:text-3xl;
+}
+
+.packet-content h3 {
+  @apply mt-6 text-lg font-semibold;
+}
+
+.packet-content p,
+.packet-content li {
+  @apply text-muted;
+}
+
+.packet-content ul {
+  @apply list-disc space-y-2 pl-6;
+}
+
+.packet-content ol {
+  @apply list-decimal space-y-2 pl-6;
+}
+
+.packet-content a {
+  @apply text-accent underline underline-offset-4;
+}
+
+.packet-content code {
+  @apply rounded bg-sunken px-1.5 py-0.5 font-mono text-sm;
+}
+
+.packet-content pre {
+  @apply overflow-x-auto rounded-xl bg-sunken;
+}
+
+.packet-content pre code {
+  @apply block p-4;
+}
+
+.packet-content blockquote {
+  @apply border-l-4 border-accent pl-4;
+}
+
+.packet-content table {
+  @apply w-full text-sm;
+}
+
+.packet-content th,
+.packet-content td {
+  @apply border-b border-line px-3 py-2 text-left align-top;
+}
+
+.packet-content th {
+  @apply bg-sunken font-semibold;
+}
+
 :root {
   --bg: #efefef;          /* page AND panel surface — panels float by rim + shadow, not by tint */
   --sunken: #e4e4e4;      /* inputs, wells */

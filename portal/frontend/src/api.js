@@ -20,6 +20,7 @@ async function request(method, path, body) {
 export const api = {
   health: () => request('GET', '/healthz'),
   me: () => request('GET', '/api/me'),
+  packet: () => request('GET', '/api/packet'),
   login: (username, password, display) => request('POST', '/api/login', { username, password, display }),
   logout: () => request('POST', '/api/logout', {}),
   console: (team, box) => request('POST', '/api/console', { team, box }),

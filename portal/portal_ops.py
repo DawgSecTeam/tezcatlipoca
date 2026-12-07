@@ -218,6 +218,15 @@ def _deploy_portal(ctx, env):
         firewall_console=bool(compfile_flag(ctx.comp_dir / "Compfile",
                                             "portal_firewall_console", 1)),
         public_host=hostname if use_tunnel else "", vpn=vpn)
+    try:
+        packet = (ctx.comp_dir / "packet.md").read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        packet = ""
+    except (OSError, UnicodeError) as exc:
+        print(f"    WARNING: could not read competitor packet ({exc})")
+        packet = ""
+    if packet:
+        config["packet"] = packet
     write_text_atomic(ctx.comp_dir / "portal.json", json.dumps(config, indent=2))
 
     gate_open = _setting(env, ("portal", "open"), "TEZ_PORTAL_OPEN") in ("1", "true", "True")

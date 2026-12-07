@@ -48,6 +48,13 @@ With remote access on ([remote-access.md](remote-access.md)), phase 8 folds enro
 sees another team's keys, like boxes. The team view shows a **VPN setup** panel above the console
 grid; no remote access (or no roster) means no panel.
 
+### Competitor packet
+
+Phase 8 embeds the run workspace's `packet.md` in the portal configuration. Signed-in teams
+and white-team operators can open **Packet** from the portal before the console gate opens.
+The page renders the Markdown in the browser. A run without a packet omits the navigation link.
+Packet changes reach the portal the next time the portal deploy hook runs.
+
 ### Isolation
 
 The console token can open a console on every team VM of this competition, so scoping is enforced

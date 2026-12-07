@@ -21,6 +21,8 @@ from guests.domain_ops import team_domain
 PROFILE = """
 packet:
   source: test packet
+  omissions:
+    - The rehearsal excludes the secondary gateway.
 event:
   comp_id: pkt-test-comp
   name: Packet Test
@@ -165,6 +167,7 @@ class Compile(unittest.TestCase):
             self.assertTrue((comp_dir / "injects" / "01-welcome" / "briefing.md").exists())
             self.assertIn("score-only tcp", fidelity)
             self.assertIn("domain-credlist twin", fidelity)
+            self.assertIn("## Gaps\n\n- The rehearsal excludes the secondary gateway.", fidelity)
             # secrets are 0600
             for secret in ("passwords.json", "domain_accounts.json", "box_baseline.json"):
                 self.assertEqual((comp_dir / secret).stat().st_mode & 0o777, 0o600, secret)
