@@ -98,10 +98,10 @@ Students use the chooser or the published event link. Each publication has its o
 and browser session. Switching the toggle off removes the link and closes its public
 consoles. Republishing issues a new link and requires a fresh login.
 
-The dashboard deployment owns the Cloudflare Tunnel connector. Its public hostname must
-route to the dashboard's separate student-only loopback port. Set `TEZ_STUDENT_PORTAL_HOST`
-and `TEZ_STUDENT_PORTAL_PORT` on the dashboard service and configure the connector on the
-same host or in the same container network namespace. The engine profile only needs
+Route the Cloudflare Tunnel hostname to the dashboard's separate student-only listener.
+Set `TEZ_STUDENT_PORTAL_HOST` and `TEZ_STUDENT_PORTAL_PORT` on the dashboard service.
+For a connector on another host, also set `TEZ_STUDENT_PORTAL_BIND` to an address it can reach.
+The engine profile only needs
 `[portal] open` when the gate should start open. Remove the former per-engine `hostname`
 and `tunnel_token` profile entries before deploying this version. See the
 [dashboard deployment instructions](https://github.com/DawgSecTeam/tezcatlipoca-dashboard#public-student-portal).
