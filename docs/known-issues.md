@@ -103,3 +103,30 @@ python would fail the child at import — and nothing now notices if it regresse
 or a bare `sys.executable`. **Next action**: restore one case asserting the spawned child's
 `argv[0]` is `local_python()`, and a second asserting it is *not* silently rewritten when the
 harness itself is a distro python.
+### gcp: a range deploys 8/8 but its prepared `tz-base` snapshot degrades
+
+Live 2026-12-06 (run-d5c80657, comp `ui-duo-clean`, 2 teams x 2 boxes): all eight phases
+succeeded and the plant covered every machine, yet the prepared restore point recorded a
+tolerated failure on each of the four team boxes —
+
+    snapshot 'tz-base' failed: <box>: All 6 team box(es) failed to become SSH-reachable
+
+— and `verify-competition.py` then FAILS on those five ledger entries (it passed every other
+gate: logins, isolation, remote access, round loop, plant coverage). The boxes are demonstrably
+up and reachable minutes later, because nakon plants them; so the reachability wait is wrong
+about them at that moment, not the range. The engine build VM's own "never fully settled"
+degradation came from the same run.
+
+This is now VISIBLE because 0.5.0 stopped discarding `run_concurrent`'s snapshot results (it
+raised the first failure instead); before that the same failures were silently dropped and the
+deploy reported clean. **Next action**: capture the reachability wait's stderr (it discards it,
+which is why this line cannot name a cause) and find out what the gcp gateway hop does between
+the seed and the snapshot.
+
+### gcp: verify/destroy through the dashboard need `platform` passed explicitly
+
+The dashboard injects the per-run service-account key only when the *request* sets
+`platform: "gcp"`; the range's own state document already records the platform, and every later
+action "follows the run's own record" everywhere else. A verify submitted without it dies with
+"gcp identity incomplete ... TEZ_GCP_CREDENTIALS_PATH". Dashboard-side fix, not this repo's:
+default the platform from the range record for non-deploy actions.
