@@ -116,8 +116,8 @@ export default function Console() {
   const live = state === 'connected'
   const [label, tone] = STATUS[state]
   return (
-    <div className="flex h-dvh flex-col gap-5 p-6">
-      <div className="tile flex flex-wrap items-center gap-3 rounded-2xl lg:rounded-full px-4 py-2">
+    <div className="flex h-dvh flex-col gap-3 p-4 sm:p-6">
+      <header className="tile flex flex-wrap items-center gap-2.5 px-3 py-2">
         <Link to="/" className="flex items-center gap-2 pr-2 text-sm text-muted transition hover:text-accent" title="All boxes" aria-label="All boxes">
           <Logo className="h-5 w-5" /><Icon name="back" className="h-3.5 w-3.5" />
         </Link>
@@ -133,9 +133,9 @@ export default function Console() {
         <Button variant="ghost" onClick={() => screen.current?.requestFullscreen?.()}>Fullscreen</Button>
         {!live && state !== 'connecting' && <Button variant="primary" onClick={connect}>Reconnect</Button>}
         <ThemeToggle />
-      </div>
+      </header>
       {refusal && (
-        <div className="flex items-start gap-3 rounded-2xl bg-danger-soft px-4 py-2.5 text-sm text-danger">
+        <div role="alert" className="flex items-start gap-3 rounded-ui border border-danger/25 bg-danger-soft px-4 py-2.5 text-sm text-danger">
           <Icon name="warn" className="mt-0.5 h-4 w-4 shrink-0" />
           <span>{refusal.status === 423 ? "Box access hasn't opened yet. Try again once the competition starts." : refusal.message}</span>
         </div>

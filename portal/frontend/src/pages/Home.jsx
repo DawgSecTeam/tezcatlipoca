@@ -1,24 +1,37 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
-import { Link, useMatch } from 'react-router-dom'
+import { Link, NavLink, useMatch } from 'react-router-dom'
 import { api, consolePath, kindOf } from '../api'
 import { Button, ErrorBanner, Field, PlatformBadge, Spinner, ThemeToggle, inputCls } from '../components/ui'
-import { EmptyState, Icon, Logo, useConfirm, useToast } from '../components/kit'
+import { copyText, EmptyState, Icon, Logo, PageHeader, useConfirm, useToast } from '../components/kit'
 const Packet = lazy(() => import('./Packet'))
 
 // One page, three states: signed out (Quotient team/admin login), a team's boxes, or the white
 // team's view of every team plus the access gate. /api/me decides which.
 
+const tab = ({ isActive }) =>
+  `rounded-ui px-3 py-1.5 text-sm font-medium transition ${isActive
+    ? 'bg-accent-soft font-semibold text-accent'
+    : 'text-muted hover:bg-sunken hover:text-fg'}`
+
 function TopBar({ me, onLogout, onPacket }) {
   return (
-    <div className="rise mb-12 flex flex-wrap items-center justify-between gap-4">
-      <div className="flex min-w-0 items-center gap-2.5">
-        <Logo className="h-7 w-7" />
-        <span className="text-sm font-semibold tracking-tight">tezcatlipoca</span>
-        {me?.event_name && <span className="truncate text-sm text-faint">· {me.event_name}</span>}
+    <header className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <Link to="/" className="flex items-center gap-2 text-fg transition hover:opacity-85">
+          <Logo className="h-6 w-6" />
+          <span className="text-sm font-semibold tracking-tight">tezcatlipoca</span>
+        </Link>
+        {me && (me.has_packet || onPacket) && <>
+          <span className="hidden h-4 w-px bg-line sm:block" aria-hidden="true" />
+          <nav className="flex items-center gap-1" aria-label="Sections">
+            <NavLink to="/" end className={tab}>Range home</NavLink>
+            {me.has_packet && <NavLink to="/packet" className={tab}>Packet</NavLink>}
+          </nav>
+        </>}
       </div>
-      <div className="flex flex-wrap items-center gap-3">
+      <div className="flex flex-wrap items-center gap-2">
         {me && (
-          <span className="chip gap-1.5 bg-sunken text-muted" title={me.display ? `signed in as ${me.user} (${me.display})` : `signed in as ${me.user}`}>
+          <span className="chip gap-1.5 border border-line bg-sunken text-muted" title={me.display ? `signed in as ${me.user} (${me.display})` : `signed in as ${me.user}`}>
             <span className="h-1.5 w-1.5 rounded-full bg-accent" />{me.user}{me.display && <span className="text-faint">· {me.display}</span>}
           </span>
         )}
@@ -28,22 +41,10 @@ function TopBar({ me, onLogout, onPacket }) {
         {me?.scoreboard_url && (
           <a className="btn" href={`${me.scoreboard_url.replace(/\/+$/, '')}/injects`} target="_blank" rel="noopener noreferrer"><Icon name="injects" />Injects</a>
         )}
-        {me && (onPacket
-          ? <Link className="btn" to="/"><Icon name="back" />Range home</Link>
-          : me.has_packet && <Link className="btn" to="/packet"><Icon name="packet" />Packet</Link>)}
         <ThemeToggle />
         {me && <Button variant="ghost" onClick={onLogout}>Sign out</Button>}
       </div>
-    </div>
-  )
-}
-
-function Hero({ title, sub }) {
-  return (
-    <div className="rise rise-1 mb-10 text-center">
-      <h1 className="display text-4xl sm:text-6xl break-words">{title}</h1>
-      {sub && <p className="mt-3 text-muted">{sub}</p>}
-    </div>
+    </header>
   )
 }
 
@@ -63,9 +64,9 @@ function Login({ onDone }) {
     } catch (e) { setErr(e) } finally { setBusy(false) }
   }
   return (
-    <>
-      <Hero title={event || 'Range portal'} sub="Sign in with your team's scoreboard login to reach your boxes" />
-      <form onSubmit={submit} className="panel rise rise-2 mx-auto max-w-md space-y-4 p-7">
+    <section className="mx-auto mt-8 max-w-md">
+      <PageHeader title={event || 'Range portal'} sub="Sign in with your team's scoreboard login to reach your boxes." />
+      <form onSubmit={submit} className="panel rise rise-1 space-y-4 p-5">
         <ErrorBanner error={err} />
         <Field label="Team">
           <input className={`${inputCls} font-mono`} value={form.username} onChange={set('username')} required autoFocus autoComplete="username" placeholder="team1" />
@@ -80,7 +81,7 @@ function Login({ onDone }) {
           <Button variant="primary" disabled={busy}>{busy ? <Spinner /> : <Icon name="chevron" />}Sign in</Button>
         </div>
       </form>
-    </>
+    </section>
   )
 }
 
@@ -97,18 +98,18 @@ function BoxCard({ team, box, enabled, i = 0, reqState, requesting, onRequest })
   const kind = kindOf(box)
   const active = reqState === 'pending' || reqState === 'approved'
   return (
-    <div className={`panel rise flex flex-col p-6 ${i < 4 ? `rise-${i + 1}` : ''}`}>
+    <div className={`panel rise flex min-w-0 flex-col gap-3.5 p-5 ${i < 4 ? `rise-${i + 1}` : ''}`}>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <h3 className="truncate font-mono text-xl font-semibold tracking-tight">{box.name}</h3>
+          <h3 className="truncate font-mono text-base font-semibold tracking-tight">{box.name}</h3>
           <p className="mt-0.5 font-mono text-xs text-faint">{box.ip}</p>
         </div>
         <PlatformBadge platform={kind} />
       </div>
-      <div className="mt-auto flex flex-wrap items-center justify-between gap-3 pt-6">
+      <div className="mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
         <span className="text-xs text-faint">{kind === 'windows' ? 'Ctrl-Alt-Del from the toolbar' : kind === 'firewall' ? 'the appliance console menu' : 'log in with your box credentials'}</span>
-        <div className="flex shrink-0 items-center gap-2">
-          {reqState && <span className="chip bg-sunken text-muted" title="Ask the white team to restore this box to its starting state">{RESET_LABEL[reqState] || reqState}</span>}
+        <div className="flex flex-wrap items-center gap-2">
+          {reqState && <span className={`chip ${active ? 'bg-warn-soft text-warn' : 'bg-sunken text-muted'}`}>{RESET_LABEL[reqState] || reqState}</span>}
           {onRequest && !active && (
             <Button variant="ghost" disabled={requesting} onClick={() => onRequest(box.name)}>Request reset</Button>
           )}
@@ -123,13 +124,14 @@ function BoxCard({ team, box, enabled, i = 0, reqState, requesting, onRequest })
 
 function VpnSetup({ vpn }) {
   const toast = useToast()
-  const copy = (cmd) => navigator.clipboard.writeText(cmd)
-    .then(() => toast('Command copied'))
-    .catch(() => toast('Could not copy command', 'error'))
+  const copy = async (cmd) => {
+    if (await copyText(cmd)) toast('Command copied')
+    else toast('Could not copy command', 'error')
+  }
   return (
-    <section className="panel rise rise-2 mb-12 p-6">
-      <div className="flex items-center justify-between gap-3">
-        <h2 className="display text-2xl">VPN setup</h2>
+    <section className="panel rise rise-2 mb-6 p-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="display text-xl">VPN setup</h2>
         <a className="btn" href="https://tailscale.com/download" target="_blank" rel="noopener noreferrer"><Icon name="net" />Get Tailscale</a>
       </div>
       <p className="mt-2 text-sm text-muted">
@@ -145,7 +147,7 @@ function VpnSetup({ vpn }) {
             <div key={p.person} className="flex flex-col gap-1.5 sm:flex-row sm:items-baseline sm:gap-3">
               <span className="shrink-0 truncate font-mono text-xs text-faint sm:w-28 sm:text-right">{p.person}</span>
               <div className="flex min-w-0 flex-1 items-center gap-2">
-                <code className="block min-w-0 flex-1 overflow-x-auto rounded-xl bg-sunken px-3 py-2 font-mono text-[12px] shadow-inset">
+                <code className="block min-w-0 flex-1 overflow-x-auto rounded-ui border border-line bg-sunken px-3 py-2 font-mono text-[12px] shadow-inset">
                   {cmd}
                 </code>
                 <Button variant="ghost" type="button" onClick={() => copy(cmd)}>Copy</Button>
@@ -185,20 +187,20 @@ function TeamView({ me }) {
   }
   return (
     <>
-      <Hero title={me.team} sub={`${me.boxes.length} ${me.boxes.length === 1 ? 'box' : 'boxes'} · ${open ? 'access open' : 'access opens at the start'}`} />
+      <PageHeader title={me.team} sub={`${me.event_name ? `${me.event_name} · ` : ''}${me.boxes.length} ${me.boxes.length === 1 ? 'box' : 'boxes'} · ${open ? 'access open' : 'access opens at the start'}`} />
       {!open && (
-        <div className="rise rise-2 mx-auto mb-10 flex max-w-2xl items-center gap-3 rounded-2xl bg-accent-soft px-5 py-3 text-sm text-accent">
+        <div role="status" className="rise rise-2 mb-6 flex items-center gap-3 rounded-ui border border-warn/25 bg-warn-soft px-4 py-2.5 text-sm text-warn">
           <Icon name="clock" className="h-5 w-5 shrink-0" />
           Box access hasn't opened yet. Your consoles unlock when the competition starts. This page updates on its own.
         </div>
       )}
       {open && !me.console && (
-        <div className="mx-auto mb-10 max-w-2xl"><ErrorBanner error="Consoles aren't configured for this competition. Tell the organizers." /></div>
+        <ErrorBanner error="Consoles aren't configured for this competition. Tell the organizers." />
       )}
       {me.vpn && <VpnSetup vpn={me.vpn} />}
-      <section className="mb-12">
-        <h2 className="display mb-5 text-3xl">VM access</h2>
-        <div className="grid grid-cols-1 gap-8 md:grid-cols-2">
+      <section>
+        <h2 className="display mb-3 text-2xl">VM access</h2>
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
           {me.boxes.map((b, i) => <BoxCard key={b.name} team={me.team} box={b} enabled={usable} i={i}
             reqState={reqs[b.name]?.status} requesting={!!requesting[b.name]} onRequest={requestReset} />)}
         </div>
@@ -217,14 +219,14 @@ function AccessLog() {
   useEffect(() => { load(); const t = setInterval(load, 10000); return () => clearInterval(t) }, [load])
   const rows = (entries || []).slice(-80).reverse()
   return (
-    <section className="panel rise mt-12 p-6">
+    <section className="panel rise p-5">
       <div className="mb-4 flex items-center justify-between">
-        <h2 className="display text-2xl">Access log</h2>
+        <h2 className="display text-xl">Access log</h2>
         <Button variant="ghost" onClick={load}>Refresh</Button>
       </div>
       <ErrorBanner error={err} />
       {!entries && !err ? <Spinner /> : !rows.length && !err ? <p className="text-sm text-faint">Nothing yet.</p> : rows.length > 0 && (
-        <div className="max-h-96 overflow-auto rounded-2xl bg-sunken p-4 font-mono text-[12px] leading-relaxed text-muted shadow-inset">
+        <div className="max-h-96 overflow-auto rounded-ui border border-line bg-sunken p-4 font-mono text-[12px] leading-relaxed text-muted shadow-inset">
           {rows.map((e, i) => {
             const { at, event, ...rest } = e
             return (
@@ -259,8 +261,8 @@ function AdminView({ me, reload }) {
   const teams = Object.entries(me.teams)
   return (
     <>
-      <Hero title="White team" sub={`${teams.length} teams · ${teams.reduce((n, [, b]) => n + b.length, 0)} boxes`} />
-      <div className="panel rise rise-2 mx-auto mb-12 flex max-w-2xl flex-wrap items-center justify-between gap-4 p-6">
+      <PageHeader title="White team" sub={`${me.event_name ? `${me.event_name} · ` : ''}${teams.length} teams · ${teams.reduce((n, [, b]) => n + b.length, 0)} boxes`} />
+      <div className="panel rise rise-2 mb-6 flex flex-wrap items-center justify-between gap-4 p-5">
         <div>
           <div className="label !mb-1">Team box access</div>
           <div className="flex items-center gap-2 text-sm">
@@ -274,9 +276,9 @@ function AdminView({ me, reload }) {
       </div>
       {!me.console && <ErrorBanner error="No console token on any node: logins work, consoles don't. See docs/portal.md → Operating it." />}
       {teams.map(([team, boxes]) => (
-        <section key={team} className="mb-12">
-          <h2 className="display mb-5 text-3xl">{team}</h2>
-          <div className="grid grid-cols-1 gap-8 md:grid-cols-2">
+        <section key={team} className="mb-6">
+          <h2 className="display mb-3 text-2xl">{team}</h2>
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
             {boxes.map((b, i) => <BoxCard key={b.name} team={team} box={b} enabled={me.console} i={i} />)}
           </div>
         </section>
@@ -305,7 +307,7 @@ export default function Home() {
   const logout = async () => { await api.logout().catch(() => {}); setMe(null) }
 
   return (
-    <div className="mx-auto max-w-6xl px-4 sm:px-8 py-10">
+    <div className="page-shell">
       <TopBar me={me} onLogout={logout} onPacket={onPacket} />
       <ErrorBanner error={err} onClose={() => setErr(null)} />
       {me === undefined && <div className="flex justify-center py-20"><Spinner /></div>}

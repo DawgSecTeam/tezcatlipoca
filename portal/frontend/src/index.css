@@ -3,16 +3,163 @@
 @import "@fontsource-variable/jetbrains-mono";
 @import "tailwindcss";
 
-/* Theme: one set of semantic tokens, redefined for dark. Components only ever use the tokens
-   (bg-bg, text-fg, border-edge, shadow-float…), so both themes come from this file. */
+/* Light and dark themes share corner geometry and define their own surface colors and shadows. */
 @custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
+
+:root {
+  --bg: #f4f5f7;          /* page canvas */
+  --surface: #ffffff;     /* elevated cards, panels, modals, nav */
+  --sunken: #eceef2;      /* inputs, inset wells, table headers */
+  --fg: #14171c;
+  --muted: #525965;
+  --faint: #676f7d;       /* >= 4.7:1 on --surface and --bg */
+  --edge: #e2e5eb;        /* standard subtle surface border */
+  --line: #e4e7ec;        /* internal dividers */
+  --accent: #0d7a6f;      /* jade */
+  --accent-soft: #e3f4f1;
+  --accent-fg: #ffffff;
+  --warn: #b45309;        /* amber for pending / held / check */
+  --warn-soft: #fef3c7;
+  --danger: #c4281c;
+  --danger-soft: #fde8e7;
+  --win: #2563eb;
+  --lin: #c2410c;
+  --fw: #be123c;
+  --eng: #7c3aed;
+  --shadow-sm: 0 2px 4px rgb(15 23 42 / 0.049), 0 1px 2px rgb(15 23 42 / 0.035);
+  --shadow-md: 0 10px 24px -8px rgb(15 23 42 / 0.112), 0 3px 8px -3px rgb(15 23 42 / 0.063);
+  --shadow-lg: 0 30px 70px -16px rgb(15 23 42 / 0.21), 0 10px 24px -8px rgb(15 23 42 / 0.091);
+  /* Panels sit a little higher than their contents, with a warm rim of light on top. */
+  --shadow-float: inset 0 1px 0 rgb(255 255 255 / 0.63), 0 2px 4px rgb(15 23 42 / 0.028), 0 26px 56px -18px rgb(15 23 42 / 0.21), 0 46px 90px -36px rgb(15 23 42 / 0.14);
+  --shadow-tile: 0 8px 20px -10px rgb(15 23 42 / 0.14), 0 2px 6px -3px rgb(15 23 42 / 0.07);
+  --shadow-inset: inset 0 2px 4px rgb(15 23 42 / 0.049);
+  color-scheme: light;
+}
+
+:root[data-theme=dark] {
+  --bg: #121418;
+  --surface: #1a1d23;
+  --sunken: #14171c;
+  --fg: #eef0f4;
+  --muted: #9da4b0;
+  --faint: #848c9a;       /* >= 4.8:1 on --surface */
+  --edge: #292e38;
+  --line: #252a33;
+  --accent: #2dd4bf;
+  --accent-soft: #133633;
+  --accent-fg: #081c1a;
+  --warn: #f59e0b;
+  --warn-soft: #362712;
+  --danger: #f87171;
+  --danger-soft: #3a1c1e;
+  --win: #60a5fa;
+  --lin: #fb923c;
+  --fw: #fb7185;
+  --eng: #a78bfa;
+  --shadow-sm: 0 2px 4px rgb(0 0 0 / 0.315), 0 1px 2px rgb(0 0 0 / 0.224);
+  --shadow-md: 0 12px 28px -8px rgb(0 0 0 / 0.434), 0 4px 10px -4px rgb(0 0 0 / 0.294);
+  --shadow-lg: 0 34px 78px -16px rgb(0 0 0 / 0.56), 0 12px 28px -8px rgb(0 0 0 / 0.364);
+  /* Dark surfaces get a faint top rim, then the same deep halo as light. */
+  --shadow-float: inset 0 1px 0 rgb(255 255 255 / 0.042), 0 2px 4px rgb(0 0 0 / 0.35), 0 30px 64px -20px rgb(0 0 0 / 0.574), 0 56px 110px -40px rgb(0 0 0 / 0.434);
+  --shadow-tile: 0 10px 24px -10px rgb(0 0 0 / 0.462), 0 3px 8px -3px rgb(0 0 0 / 0.315);
+  --shadow-inset: inset 0 2px 5px rgb(0 0 0 / 0.294);
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-sunken: var(--sunken);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-edge: var(--edge);
+  --color-line: var(--line);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-fg: var(--accent-fg);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-win: var(--win);
+  --color-lin: var(--lin);
+  --color-fw: var(--fw);
+  --color-eng: var(--eng);
+  --shadow-sm: var(--shadow-sm);
+  --shadow-md: var(--shadow-md);
+  --shadow-lg: var(--shadow-lg);
+  --shadow-float: var(--shadow-float);
+  --shadow-tile: var(--shadow-tile);
+  --shadow-inset: var(--shadow-inset);
+  --radius-ui: 12px;
+  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-display: 'Fraunces Variable', ui-serif, Georgia, serif;
+  --font-mono: 'JetBrains Mono Variable', ui-monospace, monospace;
+}
+
+html, body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  font-feature-settings: 'cv11', 'ss01';
+  -webkit-font-smoothing: antialiased;
+}
+::selection { background: var(--accent-soft); color: var(--fg); }
+
+/* Headings keep the warm Fraunces character, tuned for operational clarity. */
+.display { font-family: var(--font-display); font-variation-settings: 'SOFT' 80, 'WONK' 0; letter-spacing: -0.02em; font-weight: 600; }
+
+/* Subtle entrance on page mount. */
+@keyframes rise { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+.rise { animation: rise .22s cubic-bezier(.2,.7,.2,1) backwards; }
+.rise-1 { animation-delay: .03s; } .rise-2 { animation-delay: .06s; } .rise-3 { animation-delay: .09s; } .rise-4 { animation-delay: .12s; }
+@keyframes toast-in { from { opacity: 0; transform: translateY(10px) scale(.98); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .rise, .toast { animation: none !important; } }
+
+kbd { @apply rounded-ui border border-line bg-sunken px-1.5 py-0.5 font-mono text-[10px] text-muted; }
+body { transition: background-color .15s, color .15s; }
+
+@layer components {
+  /* Primary container surface. */
+  .panel { @apply rounded-ui border border-edge bg-surface shadow-float; }
+  /* Secondary item card / interactive row. */
+  .tile { @apply rounded-ui border border-edge bg-surface shadow-tile; }
+  .tile-hover { @apply transition-colors duration-200 ease-out hover:border-accent/40; }
+  /* Soft-cornered input well with a recessed hairline. */
+  .field { @apply w-full rounded-ui border border-edge bg-sunken/70 px-3 py-2 text-sm text-fg transition placeholder:text-faint hover:border-faint/50 focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20; }
+  .label { @apply mb-1.5 block text-[11px] font-semibold uppercase tracking-[0.09em] text-faint; }
+
+  .btn { @apply inline-flex items-center justify-center gap-1.5 rounded-ui border border-edge bg-surface px-3.5 py-1.5 text-sm font-medium text-fg shadow-tile transition-colors duration-200 ease-out hover:border-faint/50 hover:bg-sunken/50 disabled:pointer-events-none disabled:opacity-45; }
+  .btn-primary { @apply border-transparent bg-accent text-accent-fg shadow-tile hover:border-transparent hover:bg-accent/90; }
+  .btn-danger { @apply border-danger/30 bg-surface text-danger hover:border-danger/50 hover:bg-danger-soft/60; }
+  .btn-ghost { @apply border-transparent bg-transparent shadow-none hover:border-transparent hover:bg-sunken hover:text-fg; }
+
+  .chip { @apply inline-flex items-center rounded-ui px-2.5 py-0.5 text-[11px] font-semibold leading-tight; }
+}
+
+/* Selected list item fill: subtle accent wash instead of noisy diagonal stripes. */
+.hatched {
+  background-color: var(--accent-soft);
+  border-color: color-mix(in oklab, var(--accent) 45%, transparent);
+}
+
+.page-shell { width: min(100%, 1380px); margin-inline: auto; padding: 1.5rem 1.75rem 3.5rem; }
+
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+@media (max-width: 639px) {
+  .page-shell { padding: 1rem 1rem 3rem; }
+}
+
+* { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 
 .packet-content {
   @apply space-y-4 break-words leading-relaxed;
 }
 
 .packet-content h1 {
-  @apply text-balance font-display text-4xl tracking-tight sm:text-5xl;
+  @apply text-balance font-display text-3xl tracking-tight sm:text-4xl;
 }
 
 .packet-content h2 {
@@ -45,7 +192,7 @@
 }
 
 .packet-content pre {
-  @apply overflow-x-auto rounded-xl bg-sunken;
+  @apply overflow-x-auto rounded-ui bg-sunken;
 }
 
 .packet-content pre code {
@@ -69,119 +216,4 @@
   @apply bg-sunken font-semibold;
 }
 
-:root {
-  --bg: #efefef;          /* page AND panel surface — panels float by rim + shadow, not by tint */
-  --sunken: #e4e4e4;      /* inputs, wells */
-  --fg: #1d1d1f;
-  --muted: #5f6368;
-  --faint: #5f6368;
-  --edge: #ffffff;        /* the bright rim on floating panels */
-  --line: #dcdcdc;        /* dividers inside a panel */
-  --accent: #0b635c;      /* jade */
-  --accent-soft: #d5ebe7;
-  --accent-fg: #ffffff;
-  --danger: #b42318;
-  --danger-soft: #fbe3e0;
-  --win: #2563eb;
-  --lin: #c2410c;
-  --fw: #be123c;
-  --eng: #7c3aed;
-  --shadow-float: 0 22px 60px -12px rgb(0 0 0 / 0.20), 0 6px 18px -6px rgb(0 0 0 / 0.08);
-  --shadow-tile: 0 10px 26px -10px rgb(0 0 0 / 0.20), 0 2px 6px -2px rgb(0 0 0 / 0.06);
-  --shadow-inset: inset 0 2px 5px rgb(0 0 0 / 0.08);
-  color-scheme: light;
-}
-
-:root[data-theme=dark] {
-  --bg: #1f2024;
-  --sunken: #17181b;
-  --fg: #ececec;
-  --muted: #a3a6ad;
-  --faint: #8e939d;
-  --edge: #34363c;
-  --line: #2d2f34;
-  --accent: #2dd4bf;
-  --accent-soft: #123b37;
-  --accent-fg: #0b1f1d;
-  --danger: #f87171;
-  --danger-soft: #3a1d1d;
-  --win: #60a5fa;
-  --lin: #fb923c;
-  --fw: #fb7185;
-  --eng: #a78bfa;
-  --shadow-float: 0 24px 60px -10px rgb(0 0 0 / 0.65), 0 6px 18px -6px rgb(0 0 0 / 0.5);
-  --shadow-tile: 0 12px 28px -10px rgb(0 0 0 / 0.7), 0 2px 6px -2px rgb(0 0 0 / 0.4);
-  --shadow-inset: inset 0 2px 5px rgb(0 0 0 / 0.45);
-  color-scheme: dark;
-}
-
-@theme inline {
-  --color-bg: var(--bg);
-  --color-sunken: var(--sunken);
-  --color-fg: var(--fg);
-  --color-muted: var(--muted);
-  --color-faint: var(--faint);
-  --color-edge: var(--edge);
-  --color-line: var(--line);
-  --color-accent: var(--accent);
-  --color-accent-soft: var(--accent-soft);
-  --color-accent-fg: var(--accent-fg);
-  --color-danger: var(--danger);
-  --color-danger-soft: var(--danger-soft);
-  --color-win: var(--win);
-  --color-lin: var(--lin);
-  --color-fw: var(--fw);
-  --color-eng: var(--eng);
-  --shadow-float: var(--shadow-float);
-  --shadow-tile: var(--shadow-tile);
-  --shadow-inset: var(--shadow-inset);
-  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
-  --font-display: 'Fraunces Variable', ui-serif, Georgia, serif;
-  --font-mono: 'JetBrains Mono Variable', ui-monospace, monospace;
-}
-
-html, body { background: var(--bg); color: var(--fg); font-family: var(--font-sans); font-feature-settings: 'cv11', 'ss01'; }
-::selection { background: var(--accent-soft); color: var(--fg); }
-
-/* Headings use the soft serif from the reference ("hi"); body stays Inter. */
-.display { font-family: var(--font-display); font-variation-settings: 'SOFT' 100, 'WONK' 0; letter-spacing: -0.02em; font-weight: 600; }
-
-/* Panels settle in when a page mounts. */
-@keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
-.rise { animation: rise .35s cubic-bezier(.2,.7,.2,1) both; }
-.rise-1 { animation-delay: .04s; } .rise-2 { animation-delay: .08s; } .rise-3 { animation-delay: .12s; } .rise-4 { animation-delay: .16s; }
-@keyframes toast-in { from { opacity: 0; transform: translateY(12px) scale(.97); } to { opacity: 1; transform: none; } }
-@media (prefers-reduced-motion: reduce) { .rise, .toast { animation: none !important; } }
-
-kbd { @apply rounded-md border border-line bg-sunken px-1.5 py-0.5 font-mono text-[10px] text-muted; }
-body { transition: background-color .2s, color .2s; }
-
-@layer components {
-  /* Big floating panel (the reference image): same surface as the page, bright rim, soft halo. */
-  .panel { @apply rounded-[28px] border-[3px] border-edge bg-bg shadow-float; }
-  /* Smaller floating element: list rows, cards, buttons. */
-  .tile { @apply rounded-2xl border-2 border-edge bg-bg shadow-tile; }
-  .tile-hover { @apply transition duration-200 hover:-translate-y-0.5 hover:shadow-float; }
-  /* Sunken input well. */
-  .field { @apply w-full rounded-xl border-2 border-transparent bg-sunken px-3 py-2 text-sm text-fg shadow-inset placeholder:text-faint focus:border-accent focus:outline-none; }
-  .label { @apply mb-1.5 block text-[11px] font-semibold uppercase tracking-[0.12em] text-faint; }
-
-  .btn { @apply inline-flex items-center justify-center gap-1.5 rounded-full border-2 border-edge bg-bg px-4 py-2 text-sm font-medium text-fg shadow-tile transition duration-200 hover:-translate-y-0.5 active:translate-y-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:pointer-events-none disabled:opacity-45; }
-  .btn-primary { @apply border-transparent bg-accent text-accent-fg; }
-  .btn-danger { @apply text-danger; }
-  .btn-ghost { @apply border-transparent bg-transparent shadow-none hover:bg-sunken hover:translate-y-0; }
-
-  .chip { @apply inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold; }
-}
-
-/* Hatched "selected" fill from the sketch, in accent. */
-.hatched {
-  background-image: repeating-linear-gradient(135deg, var(--accent-soft) 0 7px, transparent 7px 14px);
-}
-
-/* Scrollbars that don't fight the soft look. */
-* { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
-
-/* ── portal-only additions ─────────────────────────────────────────────────────────────────── */
-/* noVNC paints into a canvas inside this well; black so letterboxing reads as "screen edge". */
-.screen-well { @apply overflow-hidden rounded-[22px] bg-black shadow-inset; }
+.screen-well { @apply overflow-hidden rounded-ui bg-black shadow-inset; }
