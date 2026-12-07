@@ -68,13 +68,13 @@ def _patch_quotient_injects_cmd():
 def bootstrap_scoring_engine(ctx, postgres_password, redis_password, quotient_ref=None):
     # Grow the root to the disk we sized before the packages/Docker/Quotient build.
     from guests.root_disk_ops import grow_root_command
-    from common.utils import dns_fix_cmd
+    from common.utils import ctx_platform, dns_fix_cmd
     _run_engine_cmd(ctx, grow_root_command(), check=False, timeout=120,
                     step="grow engine root filesystem")
     # The engine image carries resolved.conf.d with 8.8.8.8 baked in (and a tailnet search
     # domain); on a network that filters 8.8.8.8 every apt/git step fails while the gateway
     # resolver answers (live: run-deba55da "Temporary failure resolving" on the engine).
-    _run_engine_cmd(ctx, dns_fix_cmd(), timeout=60, step="fix engine DNS")
+    _run_engine_cmd(ctx, dns_fix_cmd(ctx_platform(ctx)), timeout=60, step="fix engine DNS")
     # A flapping uplink makes apt give up inside one connection timeout; retries turn a blip
     # into a slower step instead of a dead deploy (same symptom as the compose build).
     _run_engine_cmd(ctx, "printf 'Acquire::Retries \"5\";\\nAcquire::http::Timeout \"30\";"

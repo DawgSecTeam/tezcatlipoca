@@ -140,11 +140,27 @@ def valid_comp_name(name):
 # Resolved per call, never at import: the deploy entrypoints load `.env` AFTER `common.utils`
 # is first imported, and a placement can `config.activate()` an override later still.
 DEFAULT_BOX_DNS = ("1.1.1.1", "8.8.8.8")
+# The one resolver a gcp guest can reach: the platform's metadata server (it also answers DNS).
+# `knobs.box_dns` is an ESTATE value — on this estate it leads with the Proxmox LAN resolver —
+# and none of it routes from a gcp VPC, so a gcp box pointed at it stalls every later `sudo`
+# on hostname resolution: the DNS rewrite lands first, then the same command's remaining
+# sudo calls hang until the step's timeout (live: run-abba4696/run-31b7d1da, phase 4, eight
+# attempts, on a comp whose phase 4 passes on proxmox with the identical code).
+GCP_BOX_DNS = ("169.254.169.254",)
 
 
-def box_dns_servers():
-    """The resolvers every box is pointed at: validated, so nothing can inject shell."""
+def ctx_platform(ctx):
+    """The platform a guest/engine ctx carries — a deploy dict or a test namespace."""
+    if isinstance(ctx, dict):
+        return str(ctx.get("platform") or "")
+    return str(getattr(ctx, "platform", "") or "")
+
+
+def box_dns_servers(platform=""):
+    """The resolvers a box is pointed at: validated, so nothing can inject shell."""
     import ipaddress
+    if platform == "gcp":
+        return list(GCP_BOX_DNS)
     try:
         raw = config.active().knobs.box_dns or ""
     except Exception:  # no config in tests/early imports
@@ -159,16 +175,16 @@ def box_dns_servers():
     return servers or list(DEFAULT_BOX_DNS)
 
 
-def box_dns():
-    return " ".join(box_dns_servers())
+def box_dns(platform=""):
+    return " ".join(box_dns_servers(platform))
 
 
-def box_dns_primary():
-    return box_dns_servers()[0]
+def box_dns_primary(platform=""):
+    return box_dns_servers(platform)[0]
 
 
-def dns_fix_cmd():
-    servers = box_dns_servers()
+def dns_fix_cmd(platform=""):
+    servers = box_dns_servers(platform)
     resolv = "".join(f"nameserver {ns}\\n" for ns in servers)
     return (
         f'printf "{resolv}" | sudo tee /etc/resolv.conf; '

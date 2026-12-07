@@ -4,7 +4,7 @@ import shlex
 
 from infra.guest_exec import (diagnose_unreachable_box, guest_agent_exec_root, wait_for_guest_agent,)
 from common.ssh_ops import box_ssh_retry
-from common.utils import (PRINT_LOCK, dns_fix_cmd, dns_fix_cmd_root, engine_team_gateway,
+from common.utils import (PRINT_LOCK, ctx_platform, dns_fix_cmd, dns_fix_cmd_root, engine_team_gateway,
                           record_degradation, run_concurrent)
 from guests.box_settle_ops import wait_boxes_settled, _box_settled_via_ssh
 from estate import config
@@ -108,15 +108,25 @@ def fix_dns_on_boxes(targets, ctx):
 
     def _fix(t):
         ip = t["ip"]
-        ok, _ = box_ssh_retry(ctx, ip, box_username, dns_fix_cmd(),
-                              timeout=40, attempts=8, what="DNS fix")
+        ok, ssh_err = box_ssh_retry(ctx, ip, box_username, dns_fix_cmd(ctx_platform(ctx)),
+                                    timeout=40, attempts=8, what="DNS fix")
         if ok:
             with PRINT_LOCK:
                 print(f"    DNS fixed on {ip}")
             return True
+        if ctx_platform(ctx) == "gcp":
+            # No guest-agent channel on gcp: the fallback below would query the PROXMOX API for
+            # this box's vmid and record its 500 as the reason, burying the ssh error that is
+            # the actual failure (live: run-abba4696/run-31b7d1da reported "VM 1150 is not
+            # running" for a box on no hypervisor at all).
+            with PRINT_LOCK:
+                print(f"  WARNING: DNS fix failed for {ip} after 8 attempts "
+                      f"({(ssh_err or '').strip()[:200]}) — no guest agent on gcp, proceeding anyway")
+                record_degradation("DNS fix failed", f"{ip}: {(ssh_err or '').strip()[:200]}")
+            return False
         try:
             rc, _out, err = guest_agent_exec_root(
-                t.get("node") or default_node, t["vmid"], dns_fix_cmd_root(), timeout=40)
+                t.get("node") or default_node, t["vmid"], dns_fix_cmd_root(ctx_platform(ctx)), timeout=40)
             if rc == 0:
                 with PRINT_LOCK:
                     print(f"    DNS fixed on {ip} (via guest agent)")
