@@ -277,8 +277,7 @@ class SliverClient:
     def record_fresh(self, record, max_age=None):
         if not record or not record.get("seen_at"):
             return False
-        # Sliver marks DNS sessions dead once UDP LastCheckin ages out, but they
-        # still accept tasks (live: dc01-160-dns answered `whoami` while dead).
+        # Sliver marks DNS sessions dead once UDP LastCheckin ages out, but they still accept tasks.
         if record.get("dead") and record.get("transport") != "dns":
             return False
         # A session is a live connection in GetSessions; LastCheckin only moves

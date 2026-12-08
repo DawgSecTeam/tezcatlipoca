@@ -71,8 +71,7 @@ Every reference shape of a real, RESERVED, PREMIUM external IPv4 address — the
 www/compute-host full URLs the API itself returns, the relative form (which `subnetwork`
 accepts), and the bare name — is refused by `instances.insert` with "The specified external IP
 address … was not found in region 'us-central1'", against addresses the same project's list
-confirms exist. Probed live 2026-11-06 with both a range reservation and a fresh short-named
-one, full-URL subnets alongside (probe instances deleted; the reservations cleaned). Ephemeral
+confirms exist. Ephemeral
 external IPv4 works on every instance unaided. The deploy therefore attaches the engine's
 mgmt address as EPHEMERAL at create and records the realized IP in the state document — a
 range never outlives its own instances, and a resume reuses the same engine. Revisit a static
@@ -80,6 +79,6 @@ pin only if the API starts accepting its own reservations.
 
 ### GCP engine build readiness and snapshot acceptance
 
-Run-d5c80657 recorded `engine build VM never fully settled` and a false post-snapshot SSH failure
-for each team box. Live acceptance still needs to confirm that the engine's cloud-init and package
-checks pass over direct SSH and every `tz-base` image completes its post-restart probe.
+Live acceptance still needs to confirm that the engine's cloud-init and package checks pass over
+direct SSH (without `engine build VM never fully settled` timeouts) and every `tz-base` image
+completes its post-restart probe without false post-snapshot SSH failures.

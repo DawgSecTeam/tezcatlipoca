@@ -123,11 +123,7 @@ def _stage_quetzalcoatl(wd):
 
 
 def _stage_agent_key(wd, creds):
-    """A private copy of the deploy key inside the workdir.
-
-    The sandbox hides the estate, so KEY_PATH must not point outside the workdir; it also
-    broke when that worktree was removed (live: scrim.env carried another run's key).
-    """
+    """Copy the deploy key inside the workdir so it stays accessible inside the sandbox."""
     key_copy = Path(wd) / ".scrim-key"
     src = Path(creds["KEY_PATH"])
     if src.resolve() != key_copy.resolve():
@@ -227,16 +223,7 @@ def _data_root(*paths):
 
 
 def _sandbox_etc_ssh(wd):
-    """An /etc/ssh overlay the sandbox can read as root.
-
-    Inside bwrap's user namespace a host file owned by uid 0 appears as `nobody`, and ssh
-    refuses to read a config it does not see as root-owned ("Bad owner or permissions on
-    /etc/ssh/ssh_config.d/…") — which made every mybox/scorch login fail while the sandbox
-    was otherwise fine (live: run-166a1729-run3, four cycles lost to it). Files WE create
-    are owned by the invoking uid, which maps to 0 inside with `--uid 0`, so ssh sees a
-    root-owned config. `ssh_config.d` is left empty: its host helper only affects ssh://
-    URIs, and the host's include is the file that failed the ownership check.
-    """
+    """An /etc/ssh overlay owned by the invoking uid so ssh sees root ownership inside bwrap --uid 0."""
     etc = Path(wd) / ".sandbox" / "etc-ssh"
     (etc / "ssh_config.d").mkdir(parents=True, exist_ok=True)
     config = etc / "ssh_config"
@@ -249,15 +236,7 @@ def _sandbox_etc_ssh(wd):
 
 
 def sandbox_argv(wd, run_dir):
-    """bwrap prefix that leaves the cycle its own workdir and nothing else of the estate.
-
-    A blue cycle is a shell an unattended model authors; unsandboxed it can read the
-    operator's estate whole. It did: run-c5625d98-run11's team 1 read other runs'
-    proxmox keys while its jumphost was failing and authenticated to the engine with one.
-    Network stays shared — the cycle needs the LLM and the engine — but the data root,
-    the operator's SSH material and the red state dir are masked, and the workdir is
-    bound back read/write over the mask.
-    """
+    """bwrap prefix exposing only the cycle workdir while keeping network shared."""
     if os.environ.get(SANDBOX_ENV) == "0":
         return []
     bwrap = shutil.which("bwrap")
@@ -339,12 +318,7 @@ def _opencode_run(args, prompt, wd, env, stop=None, ep=None, cap=None):
     # (start_new_session), so killpg takes the whole tree.
     with contextlib.suppress(ProcessLookupError):
         os.killpg(proc.pid, signal.SIGKILL)
-    # ...but opencode's managed `serve --service` grandchild starts its OWN session, so killpg
-    # leaves it squatting the cycle's port AND holding the cycle's stdout pipe. Reap it BEFORE
-    # draining: communicate() otherwise blocks until that grandchild dies on its own idle timer
-    # (~16 min observed, run-43b9011b) — the cycle's cap is 6 min, so every cycle overran the
-    # event by a quarter hour and blue managed a handful of cycles instead of twenty.
-    # HOME is per-cycle and unique, so it identifies it.
+    # Reap opencode's `serve --service` grandchild (which starts its own session) before draining pipes.
     _reap_managed_servers(child_env.get("HOME", ""), wd)
     out, err = proc.communicate()
     try:
@@ -357,14 +331,7 @@ def _opencode_run(args, prompt, wd, env, stop=None, ep=None, cap=None):
 
 
 def _reap_managed_servers(home, wd=None):
-    """SIGKILL leftover `opencode serve --service` processes started for this cycle.
-
-    HOME alone is not enough: the managed server can carry a scrubbed environment
-    (bun rewrites HOME for its own children), the match then misses, and the caller
-    blocks on the pipe that process holds — a 16-19 minute stall per capped cycle
-    (run-43b9011b, run-63d5287a). The server is started with the CYCLE's workdir as
-    its cwd, which is unique per team and per run, so cwd identifies it independently.
-    """
+    """SIGKILL leftover `opencode serve --service` processes matched by HOME or cycle cwd."""
     if not home and not wd:
         return
     for p in Path("/proc").iterdir():
@@ -474,9 +441,7 @@ def blue_feed_loop(n, args, creds, t0, stop, llm_lock, first_delay=0.0):
         took = time.time() - started
         stop.wait(min(600, max(30, core.CYCLE_TARGET_PERIOD - took)))
 
-    # Stay alive until the supervisor stops us: exiting at the (duration-2)
-    # budget made the supervisor report a DIED worker and fail an otherwise
-    # healthy run (live: cde run-65e60fc7, T+44min).
+    # Stay alive until the supervisor stops us so it doesn't report a dead worker.
     stop.wait()
 
 def finalize_blue_narratives(args):

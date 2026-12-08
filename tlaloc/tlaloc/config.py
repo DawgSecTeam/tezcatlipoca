@@ -49,8 +49,7 @@ DEFAULTS = {
             # mercy rule: recent blue remediation shifts the ladder clock back
             "pause_after_restore_min": 10,
         },
-        # max_down 0 means NO LIMIT on concurrent takedowns per team (owner
-        # directive 2026-10-18: red must be free to split blue's attention).
+        # max_down 0 means no limit on concurrent takedowns per team.
         "caps": {"max_down": 0, "min_standing": 1, "grace_min": 2},
         # The observe tier is a recon pass, not a ten-minute no-op: after this
         # long the first stop is legal even while the ladder still says observe.

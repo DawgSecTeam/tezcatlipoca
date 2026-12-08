@@ -1,13 +1,4 @@
-"""Per-comp telemetry ensure hook, run by scrim while the red director is stopped (A4).
-
-A competition may ship `telemetry.ensure.sh` — an idempotent script (any language; it
-runs on the operator host with TEZ_COMP_DIR/TEZ_RUN_DIR exported) that installs or
-repairs the feeds the telemetry gate measures. Goldens bake forwarders when they can;
-this hook is for comps that wire telemetry AFTER phase 8. Placement is deliberate:
-scrim calls it between `stop_red_director` and the verifies, because run-14ac7f14
-provisioned forwarders while a pre-T0 tlaloc was still cycling — and lost them.
-A declared script that fails FAILS the staging: feeds the gate would measure don't
-exist, and starting anyway just spends the event discovering that."""
+"""Run per-comp `telemetry.ensure.sh` while red is stopped before pre-T0 verify."""
 
 import os
 from pathlib import Path

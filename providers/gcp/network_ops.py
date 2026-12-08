@@ -30,14 +30,7 @@ MGMT_PORTS = ("22", "80")  # driver SSH + the scoreboard's listener
 
 def ensure_network(document, *, comp_name, run_id, team_identifiers,
                    in_path=False, red=False, record=print):
-    """Idempotent create of the whole stack; records each piece in the document.
-
-    The engine's mgmt address is an EPHEMERAL external IP taken at instance-create:
-    this project refuses instances.insert's STATIC regional-address attach with "not
-    found in region" for addresses its own list confirms exist (every reference shape
-    refused, live 2026-11-06) — the deploy records the realized address in the state
-    document, same contract the proxmox flow has with its mgmt IP.
-    """
+    """Idempotent create of the whole stack; records each piece in the document."""
     creds = compute.session()
     prefix = naming.prefix(comp_name, run_id)
     vpc = naming.vpc_name(prefix)
@@ -106,11 +99,7 @@ def ensure_network(document, *, comp_name, run_id, team_identifiers,
                          source=RED_SEGMENT_CIDR,
                          target=naming.team_tag(identifier),
                          record=record, existing_rules=existing_rules)
-        # The C2 callback path runs box -> engine (DNAT) -> red01, and on gcp the engine
-        # SNATs it to its own red address (the reply cannot return through the engine: the
-        # fabric delivers subnet traffic directly and no custom route may override a subnet
-        # range). So the engine's red address — not the box's — is red01's peer, and that
-        # is what red01's ingress must admit (live 2026-11-29: 6/6 boxes, no callback).
+        # C2 callbacks arrive SNATed from the engine's red IP, so red01 must admit RED_SEGMENT_CIDR.
         _ensure_rule(creds, prefix, "red-to-red01", net_link,
                      source=RED_SEGMENT_CIDR, target=RED01_TAG, record=record,
                      existing_rules=existing_rules)

@@ -18,11 +18,7 @@ from red import red01_ops
 
 
 def _hard_gate_failures(stdout, allowed=()):
-    """Every summary line that FAILED and is NOT marked [informational].
-
-    The authoritative pre-T0 verify is the last cheap moment to refuse a broken
-    event: run-bd70a985 started with FAILed pins/injects/scoreboard lines in the
-    verify log and only a WARNING beside them, then paid for it for 120 minutes."""
+    """Return every gating summary line that FAILED (excluding [informational] and allowed)."""
     bad = []
     for line in (stdout or "").splitlines():
         s = line.strip()
@@ -60,12 +56,7 @@ def verify_red_reaches_teams(args, comp, creds):
             f"red reachability gate failed: {', '.join(failed)} did not PASS "
             f"(verify rc={r.returncode}); red01 cannot reach every team — not an "
             f"event to start. stderr: {(r.stderr or '')[-400:]}")
-    # An availability competition whose scored pins are already down at T0 is not an event
-    # either: red cannot take down what is down, blue restores nothing it did not break, and
-    # the scoreboard runs flat for two hours. --strict-services makes the summary row gating;
-    # the DOWN scan only supplies detail. A reused range that still carries a previous run's
-    # unrecoverable takedowns (.tlaloc-off renames nothing restarts) is the way this happens
-    # live: scrim-one runs 4-7, where run4 started 12/12 and runs 5-7 inherited 4-6 pins down.
+    # Refuse to start if any scored pin is already DOWN before T0.
     down, team, services_row = [], "", ""
     for line in (r.stdout or "").splitlines():
         head = line.strip().split()
@@ -100,11 +91,7 @@ PACING_DEFAULTS = {"max_concurrent_down_start": 2, "max_concurrent_down_end": 4,
 
 
 def red_pacing_caps(comp_dir=None):
-    """Phase down-caps: the defaults, overridden by the Compfile's `red.pacing.<phase>`
-    lines (A5). A 3-box competition cannot hold 4 services down at once — judging it
-    against the big-range cap invents a failure (run-bd70a985: max_simultaneous_down
-    3<4 FAIL on a range that could never do 4). The report judges against whatever the
-    manifest recorded, via these same caps."""
+    """Return phase down-caps, overridden by Compfile `red.pacing.<phase>` lines."""
     caps = dict(PACING_DEFAULTS)
     if comp_dir:
         from red.tlaloc_ops import compfile_lines
@@ -189,11 +176,7 @@ class _PipelineCtx:
         self.comp_name = competition_name(self.comp_dir)
         self.run_id = flat.get("run_id") or ""
         self.engine_vmid = flat.get("scoring_vm_id")
-        # The state document does not always carry the engine address (this range's
-        # identity section held only comp_name/platform/run_id/scoring_vm_id), and an
-        # EMPTY value reached red01_ops.install_engine_rules as an empty ssh host
-        # ("Could not resolve hostname :", run-71b66c15). credentials.txt is what the
-        # deploy wrote for every reader — the same source the scrim's own creds use.
+        # Fall back to credentials.txt when state lacks engine_mgmt_ip.
         self.engine_ip = flat.get("engine_mgmt_ip") or ""
         if not self.engine_ip:
             try:
@@ -219,11 +202,7 @@ class _PipelineCtx:
 
 
 def ensure_range_awake(comp, creds):
-    """An event teardown PRE-STOPS every guest (hard poweroff, machinery.py:104 —
-    the graceful path hangs Windows guests), so the next --skip-deploy scrim woke
-    onto a cold estate and verify failed on 'configuration file does not exist'
-    (run-68b93318). The deploy path boots its own guests; this is the idle-wake
-    half it never had. Idempotent: running guests are untouched."""
+    """Start any powered-off guests before a --skip-deploy scrim; running guests are untouched."""
     from estate import state as estate_state
     from infra import lifecycle
     from common import ssh_ops
@@ -251,9 +230,7 @@ def ensure_range_awake(comp, creds):
 
 
 def _box_password(comp):
-    """Packet-published password outranks the state doc (inputs.py's rule) — a
-    resumed deploy reading only state used a phantom mint the boxes never got
-    (run-1f59bd06: every probe hop died at LOGON_FAILURE in silence)."""
+    """Return the packet-published box password, falling back to state."""
     from config.config_ops import load_packet_passwords
     pk = load_packet_passwords(Path(comp)) or {}
     return (pk.get("box_password")
@@ -303,9 +280,7 @@ def stage_red(args, comp, creds, run_dir):
     from red import c3rberus_ops
     if c3rberus_ops.selected(comp):
         if getattr(args, "skip_deploy", False):
-            # a live event must inherit the planted platform, not re-derive it:
-            # stage() rewrites inventory, restarts the backend and re-plants all
-            # 76 IOCs over blue's remediations (run-c1cabbd9 mid-event rewrite).
+            # Inherit the planted platform without rewriting inventory or re-planting IOCs.
             info = c3rberus_ops.ensure_live(comp, ssh_key=ssh_key,
                                             red_ip=args.red_ip)
         else:

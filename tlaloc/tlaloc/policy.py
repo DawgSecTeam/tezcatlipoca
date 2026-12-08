@@ -307,15 +307,7 @@ class Policy:
         return out
 
     def _fresh_pressure_exists(self, team):
-        """Whether a scored service red has never hit is still standing.
-
-        Only names the scoreboard actually scores count. Catalog entries that are
-        misconfigs (TFTP, Telnet, ssh-root-login, OpenSSH Client and Authentication
-        Setup…) never go down, so counting them kept `need_breadth` true forever:
-        the breadth rule then skipped every re-hit and red went idle instead of
-        re-killing what blue restored (live run-75c5f934: cycles 14/16 offered zero
-        candidates, no takedown after 19:53 while four restored services sat up).
-        """
+        """Whether any scored (non-misconfig) service red has never hit is still standing."""
         scored = set()
         if self.sensors is not None:
             for tname, status in (self.sensors.team_service_map() or {}).items():
@@ -373,12 +365,7 @@ class Policy:
         now = now or time.time()
         kill, restore = self._kill_restore(ip, service)
         rotate_min = float((self.red.get("caps") or {}).get("rotate_min", 20))
-        # The caller only offers services the LIVE scoreboard says are up
-        # (_pressure_targets filters `down` before building candidates), so history must
-        # not veto it. A kill with no matching restore row is the common case: red polls
-        # once per cycle while most blue restores take 1-2 minutes, so the DOWN->UP edge
-        # can fall entirely between two polls (live run-c5c6b144: blue restored 9, red
-        # recorded 3, and every re-hit on those "still down" services was skipped).
+        # Trust the live scoreboard: blue can restore between polls without a recorded restore row.
         if kill is not None and down:
             return 0.0, "already down since our own takedown — no new damage to score", True
         if kill is not None:
@@ -506,11 +493,7 @@ class Policy:
         if root and dead:
             family = self._family_of(dead[0])
             windows = bool((self.world.foothold(ip) or {}).get("windows"))
-            # A dead c2-implant is repaired by the implant_channel candidate above; naming
-            # its kind as a persist family made the effect refuse eight times (live: cde-2026).
-            # Same failure-aware rule as takedown/block_port/rotate_credlist: a same-family
-            # re-plant replaces the dead instance (world._retire_family), so a second
-            # failure means the mechanism itself is broken here and the bid is spent.
+            # Dead c2-implants are handled by implant_channel above; stop offering persist after 2 failures.
             fails = self.world.failure_count("persist", ip)
             if fails < 2 and (not family or family in persist_families(windows)):
                 replant_bid = True
@@ -529,12 +512,7 @@ class Policy:
             ok, why = self.can_impact(team)
             modes = self.allowed_impact_modes()
             strongest = self.strongest_impact_mode()
-            # Re-hits score higher than fresh pressure (40 vs 6), so without this
-            # switch red only ever re-kills the one service blue restored and the
-            # board never shows more than two down at once. Breadth is owed to every
-            # team capped or not: gated on max_down it went dead at max_down=0 and
-            # cde-2026 run-84c0e45d left one blue team in a revolving door (37 scored
-            # takedowns) while the other went untouched after T+13 (3).
+            # Prefer fresh services over re-hits until breadth is covered (even when max_down=0).
             need_breadth = (self._fresh_pressure_exists(team)
                             and (not self.max_down_now()
                                  or len(self._killed_services(team)) < self.max_down_now()))
@@ -555,10 +533,7 @@ class Policy:
                     kill, _restore = self._kill_restore(ip, service["name"])
                     if need_breadth and kill is not None:
                         continue
-                    # One broken mechanism must not eat the window: the effect refuses
-                    # after two failures, so offering it again only spends the pick.
-                    # A first failure demotes it below a fresh target (live: four
-                    # takedowns on the DC while web01 was never touched).
+                    # Stop offering a service after 2 failures; demote after 1.
                     fails = self.world.failure_count("takedown", ip, service["name"])
                     if fails >= 2:
                         continue
@@ -577,13 +552,10 @@ class Policy:
             elif modes and dead:
                 pass          # re-plant first: a dead box cannot be pressured
             if self.unrecoverable_unlocked():
-                # One successful block per port is the whole effect: re-offering it spent
-                # 14 cycles re-blocking ftp:21 on cde-2026 while other services stayed up.
                 blocked = {i.get("port") for i in self.world.impacts()
                            if i.get("mode") == "block_port" and i.get("ip") == ip
                            and i.get("port")}
-                # A transport failure is box-wide, not per port: ad01's DC refuses SSH, and
-                # red spent six cycles re-failing it on three ports (live: cde-2026).
+                # Stop offering port blocks on a box after 2 transport failures across its ports.
                 pins = self.intel.port_checks_for(ip)
                 if sum(self.world.failure_count("block_port", ip, int(p["port"]))
                        for p in pins if p.get("port")) >= 2:
@@ -593,8 +565,6 @@ class Policy:
                         continue
                     if int(pin["port"]) in blocked:
                         continue
-                    # same failure-aware rule as takedown: a port whose block already
-                    # failed twice is refused by the effect, so stop offering it
                     fails = self.world.failure_count("block_port", ip, int(pin["port"]))
                     if fails >= 2:
                         continue
@@ -607,9 +577,6 @@ class Policy:
                         f"(CCDC-authentic failure mode)"
                         + (f"; {fails} failed attempt(s) — rotate" if fails else ""),
                         cost="low", high_stakes=True))
-                # Same failure-aware rule as takedown/block_port: the effect refuses
-                # after two failures, so re-offering it only spends the pick (live:
-                # 33 consecutive picks on a box whose credlist users do not exist).
                 rots = self.world.failure_count("rotate_credlist", ip)
                 if rots < 2 and not self.world.effect_unavailable(ip, "rotate_credlist"):
                     out.append(make_candidate(
@@ -618,8 +585,7 @@ class Policy:
                         "rotate a credlist account so blue's own credential list fails"
                         + (f"; {rots} failed attempt(s) — rotate" if rots else ""),
                         cost="low", high_stakes=True))
-            # One successful lockout per box is the whole effect: re-offering it spent a
-            # cycle on an SSH call red's own lock had already closed (live: reset by peer).
+            # One lockout per box: re-offering it hits a login path red already closed.
             locked = any(i.get("ip") == ip and i.get("service") == "logins"
                          for i in self.world.impacts())
             if (self.window_open("lockout") and not locked

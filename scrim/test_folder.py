@@ -43,9 +43,7 @@ def resolve_run_dir(comp, args):
 
 
 def adopt_run_key(args, comp):
-    """A fresh run mints `untagged-<stamp>` before the deploy has a run id, and the folder kept
-    that name through the report — the seal command and teardown then disagreed about which
-    folder is the run's (live: run-9128c13a, reported under untagged-20261020-091614)."""
+    """Rename an `untagged-*` test folder to the deploy's run_id once state has one."""
     run_id = artifacts_ops.run_id_from_state(Path(comp))
     current = Path(getattr(args, "test_dir", "") or "")
     if not run_id or not current.is_dir() or not current.name.startswith("untagged"):
@@ -62,9 +60,7 @@ def adopt_run_key(args, comp):
         manifest["paths"]["run_dir"] = str(target)
     artifacts_ops.save_manifest(target, manifest)
     args.test_dir = str(target)
-    # A scrim's run_dir IS its test folder (resolve_run_dir returns one path for both):
-    # leaving it on the renamed-away name made the next manifest write fail ENOENT and
-    # killed the scrim right after a successful deploy (live: run-bee1532a).
+    # Update args.run_dir too when it aliases the renamed test folder.
     if str(getattr(args, "run_dir", "") or "") in before:
         args.run_dir = str(target)
     log(f"test folder follows the run: {target.name}")

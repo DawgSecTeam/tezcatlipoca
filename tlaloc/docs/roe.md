@@ -1,9 +1,7 @@
 # ROE: bounds as data
 
 Every bound is a config/Compfile value. Nothing about the rules of engagement is
-hardcoded in a module — the earlier agent shipped a 420-minute clock inside
-`escalation.py` that misfired on every shorter event, and three separate lists of
-"unrecoverable" modes that drifted apart.
+hardcoded in a module.
 
 ## Where the values come from
 
@@ -55,7 +53,7 @@ red:
   shape of the packet's 7-hour ladder survives a 90-minute scrim.
 - **The ladder supersedes the fixed grace window.** With the ladder enabled,
   `impact_started()` is "the tier allows some mechanism other than recon" (the
-  `observe` tier is the discovery window). With the ladder disabled, the old
+  `observe` tier is the discovery window). With the ladder disabled, the
   `caps.grace_min` floor applies.
 - **`modes` is the authority** for what a takedown may do (`stop`, `stop_mask`,
   `stop_rename`, `stop_break_config`, `stop_rename_config`) and for whether
@@ -83,8 +81,6 @@ red:
 
 ## The final window is not a separate component
 
-The earlier agent had a coverage pass, an `endgame` sweeper and a burndown module
-that each re-implemented takedown routing and had already diverged. Here the final
-window is a policy block: the SAME loop, registry, gate and router run full-board
-takedowns at `run.endgame_cycle_min` cadence, and the engine's `red-verdict`
-proves the damage afterwards.
+The final window is a policy block: the same loop, registry, gate and router run
+full-board takedowns at `run.endgame_cycle_min` cadence, and the engine's
+`red-verdict` proves the damage afterwards.

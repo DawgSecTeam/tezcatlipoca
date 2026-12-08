@@ -57,9 +57,7 @@ def _verify_flags(comp):
     except OSError:
         src = None
     if src:
-        # packet_source is a path in the comp dir, but the verifier runs from the
-        # engine worktree; a bare "packet.yaml" resolved against the cwd (live:
-        # cde-2026 pre-T0 verify, "packet profile not found: packet.yaml").
+        # Resolve relative packet_source against comp_dir rather than cwd.
         packet = Path(src)
         if not packet.is_absolute() and (comp / src).exists():
             packet = comp / src
@@ -104,10 +102,7 @@ def comp_arg(comp):
 
 
 def verify_cmd(comp, creds, *extra):
-    # The password is generated from an URL-safe alphabet, so it can legally start with "-";
-    # as a separate argv element argparse reads that as an option and the gate dies with
-    # "argument --admin-password: expected one argument" (live: cde-2026, run-7e7b7d81).
-    # The --opt=value form is unambiguous whatever the value starts with.
+    # Use --opt=value because URL-safe passwords can start with "-".
     return [core.local_python(), "verify-competition.py", comp_arg(comp),
             "--engine-ip", creds["ENGINE_IP"],
             f"--admin-password={creds['ADMIN_PW']}",

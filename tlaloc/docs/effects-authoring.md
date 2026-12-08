@@ -105,5 +105,4 @@ Run the suite with the repo's interpreter:
 python3 -m pytest tests/ -q
 ```
 
-`unittest discover` is NOT a runner here (it silently skips pytest-only files —
-the earlier agent's defect this repo's CI is built to prevent).
+`unittest discover` is NOT a runner here (it silently skips pytest-only files).

@@ -155,14 +155,7 @@ def _unmeasured(diffs):
 
 
 def _settle(s, ref, timeout=180):
-    """The engine's chains are kernel state: the on-disk timer re-asserts them 35 s after boot,
-    so reading them any earlier would refuse a reset that is in fact restoring the range.
-
-    "Some rules exist" is not settled. Docker on the engine wipes the nat table when its
-    containers restart, and the filter chains (FORWARD/RANGE-RED-FWD) come back first — so a
-    read that stops at the first non-empty set compares the reference's DNAT/SNAT rules
-    against an empty nat table and refuses a range that was restored (live: scrim-one-light,
-    2026-11-23). The reference's own set is the bar."""
+    """Wait until the engine's iptables rules (including nat after Docker restart) match the reference."""
     wanted = (ref.get("engine") or {}).get("rules")
     if not wanted:
         return
@@ -201,8 +194,6 @@ def _measured(fp):
     return out
 
 
-# --- probes -----------------------------------------------------------------------------
-
 def _vms(s):
     out = {}
     for name, vmid, node in s["vms"]:
@@ -217,14 +208,7 @@ def _vms(s):
 
 
 def _agent_exec(node, vmid, script, windows=False, attempts=5, delay=8):
-    """The guest agent is the one channel that needs no credentials on a just-rolled-back VM,
-    and a machine that cannot answer it is a finding to report, not a reason to crash the reset.
-
-    A Windows agent needs a while after the reboot the rollback causes, so a single read reports
-    "unreachable:HTTPError" for a box that is coming up fine — and a comparison of that against
-    the reference refuses a range that was restored (live: cde-2026 ftp01, run-11fe6541). Retry
-    a bounded window before calling it unmeasureable.
-    """
+    """Run a probe via guest agent with bounded retries for post-rollback boot settle."""
     run = guest_agent_exec_windows if windows else guest_agent_exec_root
     last = "unreachable:Timeout"
     for attempt in range(max(1, attempts)):
@@ -294,8 +278,6 @@ def _red01(s):
     return parse_red_state((proc.stdout or "") + (proc.stderr or ""), s["red"]["ports"])
 
 
-# --- parsers (pure) ---------------------------------------------------------------------
-
 _EPHEMERAL = 49152                                       # RFC 6335's dynamic range
 
 
@@ -360,8 +342,6 @@ def parse_red_state(raw, transport_ports):
             "armed": any(ln.strip() == "active" for ln in blocks.get("active", [])),
             "listeners": {p: listeners.get(p, "absent") for p in sorted(wanted, key=int)}}
 
-
-# --- diff -------------------------------------------------------------------------------
 
 def _walk(before, after, path):
     if isinstance(before, dict) and isinstance(after, dict):

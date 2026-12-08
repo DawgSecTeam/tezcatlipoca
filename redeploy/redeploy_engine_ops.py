@@ -74,8 +74,7 @@ def engine_recovery(name, comp_dir, teams, boxes, state, assume_yes=False):
             f"'{state.get('platform')}'); use --mode prepared or redeploy the range instead.")
     if not state.get("engine_template_vmid"):
         raise SystemExit(
-            "  ERROR: the state document has no engine_template_vmid — this competition "
-            "predates the M4 engine template; redeploy the range instead.")
+            "  ERROR: the state document has no engine_template_vmid — redeploy the range instead.")
     engine_vmid = int(state.get("scoring_vm_id") or 1000)
     acquire_engine_lock(engine_vmid)
     node = config.active().proxmox.node

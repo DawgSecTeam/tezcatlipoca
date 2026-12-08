@@ -28,7 +28,6 @@ def read_placement(comp_dir):
 
 
 def _upgrade_legacy(comp_dir, placement):
-# Resolve red01 the legacy way — that is where a pre-ownership red01 sits.
     from estate import state
     from red import red01_ops
     upgraded = dict(placement)

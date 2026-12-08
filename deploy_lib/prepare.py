@@ -48,13 +48,7 @@ def _gcp_engine_public_ip(ctx):
 
 
 def _reconcile_gcp_addresses(ctx):
-    """Record the live engine and red01 public addresses into the run document on a resume.
-
-    This project re-assigns an instance's EPHEMERAL external address on stop/start, and every
-    prepared machine image stops its machine: after a snapshot, the document's addresses are
-    stale and everything downstream (HTTP waits, the red rules, the arm) dials them
-    (live 2026-11-29: the engine's tz-ready moved it and phase 8 timed out).
-    """
+    """Record live engine and red01 public IPs into the run document on resume (ephemeral IPs change on stop/start)."""
     from providers.gcp import compute, instance_ops, naming
     run_id = getattr(ctx, "run_id", "") or (ctx.previous_state or {}).get("run_id") or ""
     if not run_id:
@@ -85,22 +79,12 @@ def _resolve_engine_mgmt_ip(ctx, override):
     from common.constants import DEFAULT_ENGINE_MGMT_GW
     from estate import config
     if ctx.platform == providers.GCP:
-        # The engine's gcp address is the EPHEMERAL public IP phase 2 reserves and records;
-        # TEZ_ENGINE_MGMT_IP is the Proxmox flat-L2 knob and must never supply it. A
-        # from-phase-4 resume read the Proxmox value here, clobbered the recorded public IP
-        # with 10.0.0.252, and every box wait then proxied to an unreachable host
-        # (live 2026-11-28). The live engine instance is the authority on a resume: a
-        # stop/start re-assigns the EPHEMERAL external address on this project (every prepared
-        # machine image stops its machine), so the recorded value goes stale the moment a
-        # snapshot is taken (live 2026-11-29: the engine's tz-ready moved it and phase 8 timed
-        # out dialling the recorded IP).
+        # Query live ephemeral public IP first (stop/start reassigns it); never use Proxmox's TEZ_ENGINE_MGMT_IP.
         recorded = (ctx.previous_state or {}).get("engine_mgmt_ip") or ""
         return _gcp_engine_public_ip(ctx) or recorded
     from multinode.placement_record import engine_record
     record = engine_record(ctx.placement) if ctx.placement else None
-    # The state document is the record for a single-node range: placement has no engine
-    # record there, and a resume that fell through to DEFAULT_ENGINE_MGMT_IP retargeted the
-    # engine at .250 while the VM was built at the operator's .243 (live 2026-11-11).
+    # Fall back to the state document for single-node ranges so resumes keep the built IP.
     recorded = ((record.engine_mgmt_ip if record else "")
                 or ((ctx.placement or {}).get("engine_mgmt_ip") or "")
                 or ((ctx.previous_state or {}).get("engine_mgmt_ip") or ""))
@@ -198,8 +182,7 @@ def prepare(comp_dir, num_teams=None, assume_yes=False, from_phase=1, scoring_vm
         _reconcile_gcp_addresses(ctx)
     if ctx.placement:
         _record_placement_identities(ctx, persist=False)
-    # The banner above printed the pre-placement, pre-flag target; restate it now that it
-    # is real (caught live: a canary dialed .244 while the banner said .252).
+    # Restate the effective target now that placement and flags are resolved.
     from common.utils import env_summary
     print(f"  Effective target: {env_summary()}")
 

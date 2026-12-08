@@ -31,7 +31,7 @@ def do_freeze(comp_dir, args, gate, coverage_passed):
     hashes = freeze_hashes(comp_dir)
     if not hashes or not (hashes.get("engine") or {}).get("hash") or not hashes.get("golden"):
         print("  FREEZE refused — no template hash record in the state document; "
-              "deploy once on the M4 pipeline first.")
+              "deploy once first.")
         return False
     if not coverage_passed:
         print("  FREEZE refused — plant-coverage did not pass.")

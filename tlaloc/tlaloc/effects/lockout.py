@@ -204,10 +204,7 @@ class Lockout(Effect):
                 return status, ""
         except Exception as exc:
             error = f"{type(exc).__name__}: {exc}"
-        # A Windows box's login path can close under us — the DC's Administrator is disabled by
-        # AD DS promotion, and a prior lockout of it does the same — while the C2 channel is
-        # live, so the lock falls back the way a takedown does (live: scrim-one in-window
-        # lockout, SSH reset by peer, and the tactics gate lost its only 4th tactic).
+        # Fall back to C2 if the Windows SSH login path is closed.
         status = parse_status(self._via_channel(ctx, ip, script))
         if status:
             return status, ""

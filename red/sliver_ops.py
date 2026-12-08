@@ -132,9 +132,7 @@ def sliver_c2_block(comp_dir, *, server, operation, domain, ports,
              "operator_config": OPERATOR_CONFIG, "dns_domain": domain,
              "transports": ports}
     if gateway_octet:
-        # Implants dial the engine's team-side address; it is .1 on proxmox and .2 where the
-        # fabric owns .1 (gcp), where a .1 callback went to the VPC gateway and every
-        # implant's check-in was lost (live 2026-11-29, scrim-one-gcp).
+        # Engine's team-side octet (.1 on proxmox, .2 on gcp where VPC owns .1).
         block["gateway_octet"] = str(gateway_octet)
     if build_servers:
         block["build_servers"] = list(build_servers)
@@ -180,9 +178,7 @@ if [ ! -x {SERVER_BIN} ]; then
   chmod 755 {SERVER_BIN}.tmp
   mv {SERVER_BIN}.tmp {SERVER_BIN}
 fi
-# Unpack the Go/garble assets before the first Generate: a fresh daemon that
-# answers the port but has not unpacked yet rejects windows/amd64 as an
-# "invalid compiler target" (live 2026-11-12, parallel prep).
+# Unpack Go/garble assets before first Generate so cross-compile targets are available.
 {SERVER_BIN} unpack --force >/dev/null
 cat > /etc/systemd/system/sliver.service <<'EOF'
 [Unit]
@@ -315,10 +311,7 @@ def prepare_sliver(comp_dir, *, box_ip, ssh_user, ssh_key, runner=None,
                 result["degradations"].append(f"sliver server install: {_tail(proc)}")
                 return result
 
-        # A NAT'd box's profile may exist from an earlier attempt that baked the public
-        # address into it; that address is undialable from the box, so regenerate instead of
-        # trusting presence (live 2026-11-29, scrim-one-gcp: "operator (present)" then
-        # "tcp handshaker shutdown" on 104.197.76.67:31337).
+        # On NAT'd boxes (dial set), regenerate the profile so it dials loopback rather than public IP.
         main_present = dial is None and _remote_ok(ssh_key, box_ip,
                                                    f"test -s {OPERATOR_CONFIG}", runner=runner)
         if running and main_present:

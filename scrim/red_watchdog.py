@@ -1,14 +1,4 @@
-"""Mid-event red-loop watchdog (A5).
-
-run-14ac7f14: the red loop stalled twice mid-event and nobody noticed until the
-report counted the gaps — the range then sat under no pressure for the better part
-of an hour. The unit has no Restart= and a hung loop stays hung, so the scrim's
-monitor ticks now cheaply probe red01: unit `inactive`, or `active` with a
-world.json older than STALE_AFTER_S (the loop rewrites state every cycle), means
-the attack stopped — restart it WITHOUT touching event_start (a mid-event restart
-must keep the original clock; only a fresh T0 resets it) and record the recovery
-in the run manifest so the report shows a recovered stall, not a phantom healthy
-run. Detection must never kill the event: every path is False-tolerant."""
+"""Mid-event red-loop watchdog: restart tlaloc if inactive or world.json goes stale, preserving event_start."""
 
 import subprocess
 import time

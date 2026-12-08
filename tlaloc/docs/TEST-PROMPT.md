@@ -91,10 +91,9 @@ where it does not. Grep-level evidence is fine, but the claim must be specific.
 8. **Hermetic tests.** No test opens a socket or spawns a process
    (`tests/conftest.py` enforces it). Try to prove it: pick two tests and show the
    guard firing if you add a `subprocess.run` call, then revert.
-9. **No regressions from the earlier agent were re-imported**: no
-   `inspect.getsource` test, no `unittest discover` runner, no hand-maintained
-   facts table that nakon owns, no literal artifact names outside
-   `effects/artifactnames.py`.
+9. **Hygiene invariants**: no `inspect.getsource` test, no `unittest discover`
+   runner, no hand-maintained facts table that nakon owns, no literal artifact
+   names outside `effects/artifactnames.py`.
 
 ## Step 4 — the decision chain against the live model (5 min)
 

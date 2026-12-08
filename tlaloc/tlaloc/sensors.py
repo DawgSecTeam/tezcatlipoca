@@ -169,10 +169,7 @@ class Sensors:
         return out
 
     def _ip_for(self, team, service):
-        """Scoreboard names are `<box>-<label>` (web01-http), and a restore is only attributable
-        to a box by name: without the ip red cannot tell which box blue just saved, so every
-        restore-reaction check found no restore and red never re-hit a saved box (live:
-        scrim-one run-200fcb1d, restore_reactions 0 against 5 restores)."""
+        """Resolve `<box>-<label>` scoreboard service name to the box's IP."""
         box_name = str(service or "").split("-", 1)[0]
         for box in self.intel.boxes():
             if box.get("team") == team and box.get("box") == box_name:

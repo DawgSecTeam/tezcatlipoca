@@ -209,11 +209,8 @@ def find_template(node, name):
 
 
 def _netplan(iface, ip, gw, red_iface, mgmt_mac="", red_mac=""):
-    # This static config replaces cloud-init's, resolver included: name DNS here
-    # or the box reaches 8.8.8.8 and still resolves nothing.
-    # Each NIC is matched by MAC as well as named: the guest's predictable name is not
-    # stable across a reboot, and a name that does not match leaves net0 DOWN (live: the
-    # file said eth0, a snapshot rollback booted ens18, and the arm could not reach red01).
+    # Static netplan replaces cloud-init's (including DNS); match by MAC because predictable
+    # NIC names are not stable across reboots/rollbacks.
     mgmt_match = f"      match:\n        macaddress: '{mgmt_mac}'\n" if mgmt_mac else ""
     red_match = f"      match:\n        macaddress: '{red_mac}'\n" if red_mac else ""
     return (f"network:\n  version: 2\n  ethernets:\n"
@@ -237,14 +234,7 @@ def _iface_mac(node, vmid, name):
 
 
 def _apt_prelude():
-    # cloud-init was already waited for above, but unattended-upgrades can still hold apt's
-    # lists lock; DPkg::Lock::Timeout covers the dpkg lock, not the lists lock `update` takes
-    # (live: run-00488d45's cde deploy died at its last step on exactly that).
-    # Timeout-waiting alone is NOT enough either: a fresh red01's unattended-upgrades held
-    # the frontend lock >600s and the 2nd update attempt died rc=100 "Unable to acquire
-    # /var/lib/dpkg/lock-frontend" (live: run-f199029d phase 7, twice). Use the golden-side
-    # prologue — mask, kill (exact names, never -f: the pattern matches this script itself),
-    # drop stale locks, fix dpkg state — then the retry loop is a belt, not the mechanism.
+    # Mask and kill unattended-upgrades (exact names, never -f) and drop stale locks before apt.
     return ("export DEBIAN_FRONTEND=noninteractive; "
             "systemctl mask --now apt-daily.timer apt-daily-upgrade.timer "
             "unattended-upgrades.service apt-daily.service apt-daily-upgrade.service 2>/dev/null; "
@@ -360,11 +350,7 @@ def deploy(comp_dir, *, engine_vmid, ssh_key, ownership, placement=None, node=No
           f"ip -4 -brief addr show | grep -qF '{ip}' && exit 0; sleep 2; done; exit 1",
           120)
 
-    # cloud-init's boot-time package_upgrade bounces sshd, and when its apt upgrade then
-    # fails on the lock the socket is left stopped for good — every later step of this
-    # deploy speaks ssh, so the first dial reported it as "red01's disk could not grow"
-    # (live 2026-11-17: 314 s upgrade, "Could not get APT lock", port 22 refused while the
-    # guest agent still answered). The agent is the channel that outlives the bounce.
+    # cloud-init's package_upgrade can leave ssh.socket stopped; restart via guest agent if needed.
     if not _wait_ssh(ssh_key, ip, timeout=90):
         _exec(node, vmid, "systemctl start ssh.socket 2>/dev/null || true; "
                           "systemctl start ssh 2>/dev/null || true")
@@ -484,13 +470,8 @@ def firewall_script(*, team_identifiers, callback_port=None, callback_host="",
                 lines.append(f"iptables -t nat -A {DNAT_CHAIN} -p {proto} -d {dst} "
                              f"--dport {spec['gateway']} -j DNAT "
                              f"--to-destination {red_ip}:{spec['server']}")
-                # Exempt the callback from the range's team SNAT (proxmox): red01's next-hop
-                # for the team nets is the engine, so the reply returns through its conntrack
-                # and blue sees red's address. On gcp the reply CANNOT return through the
-                # engine — the fabric delivers subnet traffic directly and a custom route may
-                # not override a subnet range — so the callback is SNAT'd to the engine's red
-                # address and red01's peer is 10.200.0.2 (live 2026-11-29: 6/6 boxes had no
-                # checked-in channel until this exemption was dropped there).
+                # On proxmox, exempt callbacks from team SNAT so replies return through conntrack;
+                # on gcp, subnet traffic bypasses the engine so SNAT is required.
                 if platform != "gcp":
                     lines.append(f"iptables -t nat -A {SNAT_CHAIN} -s 192.168.0.0/16 "
                                  f"-d {red_ip} -p {proto} --dport {spec['server']} -j ACCEPT")
@@ -509,9 +490,7 @@ def install_engine_rules(engine_ip, ssh_key, *, engine_user, team_identifiers,
     script = firewall_script(team_identifiers=team_identifiers,
                              callback_port=callback_port, callback_host=callback_host,
                              callback_ports=callback_ports, platform=platform)
-    # A restore point stops and restarts the machine, so the engine can be mid-reboot when
-    # the red rules are installed right after its prepared snapshot — a dial into that window
-    # is not a rule failure (live 2026-11-29, scrim-one-gcp phase 8).
+    # Engine may be mid-reboot right after a restore point; wait for SSH.
     if not _wait_ssh(ssh_key, engine_ip, timeout=300, user=engine_user):
         raise RuntimeError(f"the engine at {engine_ip} never answered ssh for the red rules")
     units = {

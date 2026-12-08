@@ -25,9 +25,7 @@ since `block_port` is firewall tamper and counts under `distinct_tactics`. Cappe
 service the lineup affords: a hardcoded count above that is passable only through re-kills, which
 need blue to restore first. `min_team_takedowns` — balance: the least-pressured team must still
 feel at least half a fair split of the pressure red actually applied (the threshold is derived
-per run from the takedown total and the fielded teams; the static 1 covers small runs). An
-aggregate alone let run-84c0e45d pass every red gate while one team absorbed 37 takedowns and the
-other took 3 — `takedowns` asks "did red work", this asks "against whom". `restore_reactions` — red punishing blue's restores, which is the
+per run from the takedown total and the fielded teams; the static 1 covers small runs). An aggregate alone can pass every red gate even when one team absorbs almost all takedowns and another is barely touched — `takedowns` asks "did red work", this asks "against whom". `restore_reactions` — red punishing blue's restores, which is the
 tug-of-war itself. `distinct_tactics` — breadth: masking, firewall tamper, credential rotation,
 persistence. `windows_footholds` — the DC is the CCDC heart. `max_simultaneous_down` — depth,
 floored by the two-standing-services rule and capped at what red may legitimately take down: SSH

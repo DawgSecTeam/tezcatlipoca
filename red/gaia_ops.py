@@ -29,10 +29,8 @@ SHORT_TIMEOUT = 300
 # non-JSON reply is not a broken C2, so retry before calling it one
 AUTH_ATTEMPTS = 4
 AUTH_RETRY_SECONDS = 30
-# The installer returns when it has started the stack, not when the API serves: Mythic's nginx
-# comes up last and restarts at least once while its upstreams settle. An auth issued straight
-# after install therefore dies on "Cannot connect to host <ip>:7443" — a *connection* failure,
-# not a rejected password, so it must not spend the auth budget (live: scrim-one, run-4b8903eb).
+# Mythic's nginx starts last and may restart while upstreams settle; connection refusals
+# during that window must not spend the auth retry budget.
 MYTHIC_CONNECT_GRACE = 900
 MYTHIC_CONNECT_RETRY_SECONDS = 10
 

@@ -56,10 +56,7 @@ def _exec_status(node, vmid, pid):
                 f"guest agent on vmid {vmid} lost exec pid {pid} (the agent restarted "
                 f"mid-command) — the command's outcome is unknown") from e
         if "got timeout" in text:
-            # PVE's own QGA request timed out (a busy or loaded guest) — that says nothing
-            # about the command's outcome, and the generic retry only covers "can't lock
-            # file". Report "not exited yet" and let the caller's deadline bound the wait: one
-            # hiccup here failed a whole phase (live: scrim-one phase 7, run-fdbfef6c).
+            # PVE QGA poll timed out on a busy guest; report not-exited so caller's deadline bounds the wait.
             return {}
         raise
 

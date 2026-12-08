@@ -133,19 +133,9 @@ def is_legacy_account_name(name):
 def valid_comp_name(name):
     return bool(name) and ".." not in name and _COMP_NAME_RE.fullmatch(name) is not None
 
-# A hardcoded public resolver broke every box on an uplink that filters it (live: run-fee03a45
-# could not resolve download.docker.com); TEZ_BOX_DNS lets a placement name its own resolver
-# first (the range gateway), with public ones as fallback.
-#
-# Resolved per call, never at import: the deploy entrypoints load `.env` AFTER `common.utils`
-# is first imported, and a placement can `config.activate()` an override later still.
+# Fallback resolvers when TEZ_BOX_DNS is unset; resolved per call since .env/config load after import.
 DEFAULT_BOX_DNS = ("1.1.1.1", "8.8.8.8")
-# The one resolver a gcp guest can reach: the platform's metadata server (it also answers DNS).
-# `knobs.box_dns` is an ESTATE value — on this estate it leads with the Proxmox LAN resolver —
-# and none of it routes from a gcp VPC, so a gcp box pointed at it stalls every later `sudo`
-# on hostname resolution: the DNS rewrite lands first, then the same command's remaining
-# sudo calls hang until the step's timeout (live: run-abba4696/run-31b7d1da, phase 4, eight
-# attempts, on a comp whose phase 4 passes on proxmox with the identical code).
+# GCP guests can only reach the metadata server for DNS; pointing them at Proxmox LAN DNS stalls sudo.
 GCP_BOX_DNS = ("169.254.169.254",)
 
 

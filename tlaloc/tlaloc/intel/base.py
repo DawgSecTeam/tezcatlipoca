@@ -53,12 +53,7 @@ class Intel:
 
     def boxes(self):
         """every target; unmanaged hosts are excluded HERE, no consumer re-implements it."""
-        # The deploy's own address plan wins over boxes.json's last_octet: a platform whose
-        # box band is offset (gcp's engine owns each subnet's .2) does not follow the raw
-        # plan, and the day-0 seed dialled the neighbouring box on all six hosts (live
-        # 2026-11-29, scrim-one-gcp: no implant ever checked in).
-        # Both shapes are in the wild: the generated plan names a machine "<box>-team<id>",
-        # the older fixtures carry a bare "hostname".
+        # Prefer nakon-config.json IPs over boxes.json last_octet (handles offset subnets like gcp).
         machines = {}
         for machine in (self.file("nakon-config.json") or {}).get("machines") or []:
             machine_name = machine.get("name") or machine.get("hostname")

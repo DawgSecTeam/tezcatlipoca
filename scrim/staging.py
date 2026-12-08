@@ -150,12 +150,7 @@ def stage_deploy(args, comp):
     # (interactive prompt → EOFError). `--competition` carries the
     # run's real comp id when the caller gave one (the workspace dir is just "comp").
     name = getattr(args, "competition", None) or comp.name
-    # The scrim owns T0, so its deploy must HOLD red: without this the deploy's own
-    # delivery step starts tlaloc's loop the moment phase 8 ends, and the twelve minutes
-    # before stage_red stops it again are unscored play — run-2cd2e47c's mysql was
-    # stopped+masked at 03:11 and the pre-T0 gate then refused a range whose pins red had
-    # already taken down for nobody (scrim-with-deploy; a separate deploy row holds because
-    # the dashboard passes it). Red starts at T0 via start_red_director.
+    # Hold red during deploy so it only starts at T0 via start_red_director.
     cmd = [core.local_python(), "-u", "create-competition.py", "--competition", name,
            "--comp-dir", str(comp), "--teams", str(args.teams), "--yes", "--hold-start"]
     if getattr(args, "nodes", None):
@@ -191,9 +186,6 @@ def stage_deploy(args, comp):
             + (f"; stderr tail: {tail}" if tail else "")
             + (f"; full log: {log_path}" if log_path else "")
             + "; fix and resume with --skip-deploy/--from-phase")
-    # The pipeline's final phase number is the source of truth — hardcoded 7s went
-    # stale when firewalls became phase 5 and seed became phase 8 (live-found
-    # caught live: a completed deploy was rejected as "did not reach phase 7").
     from deploy_lib.phases import PHASES
     final_phase = len(PHASES)
     if f"last_phase: {final_phase}" not in (r.stdout or ""):

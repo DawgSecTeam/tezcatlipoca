@@ -89,12 +89,10 @@ Last LOG.md lines:
 {chr(10).join(scoring)}
 {kit}
 SCOREBOARD + INJECTS — NEVER log in directly: the shared jar and helpers are the
-only supported path (a direct login may invalidate the shared session; the 2026-10-18
-probe did not reproduce eviction, but the jar is what the harness refreshes). Use the
+only supported path (the jar is what the harness refreshes). Use the
 shipped helpers — they share the jar, re-login on rejection, and resolve the engine's INTERNAL team id
 themselves ($MY_TID is your SUBNET number; the services API rejects it with
-{{"error":"Forbidden"}} forever — caught live, both teams flew blind
-on it):
+{{"error":"Forbidden"}}):
   ./score.py          # your team's services, scorer's-eye view (UP/DOWN per pin)
   ./myscore           # same, one line per service
   ./qlogin            # ONLY if a helper still answers Forbidden after one retry

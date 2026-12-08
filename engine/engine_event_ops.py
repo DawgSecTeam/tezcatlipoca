@@ -97,13 +97,8 @@ def _write_event_conf(ctx, event_conf_toml):
         timeout=30, step="push event.conf")
 
 
-# A resume that fixes box_services.json AFTER phase 3 pushed it leaves the engine scoring
-# the OLD pin set forever: run-14ac7f14 fixed IIS→SMB at its phase-4 failure boundary, and
-# run-bd70a985 opened with every team chasing a phantom `win01-iis` pin. Compare PARSED
-# TOML (formatting is not drift). On drift rewrite event.conf + credlists and restart only
-# the app service — never /opt/quotient/.env, whose postgres/redis secrets a resumed ctx
-# may not even carry. Returns True (current), False (re-pushed), or None (undecidable:
-# the engine file couldn't be read/parsed — the downstream verify gates still stand).
+# Compare parsed TOML so resumes after box_services.json edits rewrite event.conf + credlists
+# and restart only the app service (never /opt/quotient/.env). Returns True/False/None.
 def ensure_event_conf_current(comp_dir, teams, boxes, ctx, event_name, admin_password,
                               scoring_password=None, inject_password=None, box_creds=None,
                               extra_credlists=None):

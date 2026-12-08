@@ -31,10 +31,7 @@ def check_injects(base_url, admin_session, comp_dir):
         print(f"      - {title}")
     ok = len(injects) == expected
     if not ok and not injects:
-        # --hold-start defers create_injects to the start (deploy_lib/phases/seed.py), so a
-        # range whose clock has never run legitimately has none yet. cde-2026 run-8b3462ff
-        # was refused at pre-T0 over exactly this on a healthy estate, and the advice to
-        # name the gate acceptable with --allow-gate-fail put engine state in a CLI flag.
+        # --hold-start defers inject creation until `start`, so skip when the clock has not started.
         try:
             started = admin_session.get(f"{base_url}/api/engine",
                                         timeout=10).json().get("competition_started", True)

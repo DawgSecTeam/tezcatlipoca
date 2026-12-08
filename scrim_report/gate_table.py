@@ -25,10 +25,7 @@ GATES = {
 }
 
 
-# thresholds overrides a gate's static threshold by key where the right threshold is
-# per-run data (max_simultaneous_down judges against red's own max_concurrent_down_end
-# pacing cap, not a hardcoded 4); gates replaces the static GATES table per section
-# (used to drop a structurally inapplicable gate)
+# `thresholds` overrides per-key thresholds; `gates` overrides the GATES table per section.
 def evaluate(gm, bm, thresholds=None, gates=None):
     thresholds = thresholds or {}
     gates = gates or GATES

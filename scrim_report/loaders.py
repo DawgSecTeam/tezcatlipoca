@@ -5,8 +5,6 @@ from scrim_report import timefmt
 from scrim.runfiles import ALERTS_FILENAME, FINAL_SCOREBOARD, RUN_MANIFEST, SCOREBOARD_STATE
 
 
-# these used to exist only as log() lines in the driver's stdout, which the post-hoc
-# report never sees: an event that ran red-LLM-blind for an hour left no trace here
 def load_alerts(run_dir):
     path = Path(run_dir) / "evidence" / ALERTS_FILENAME
     if not path.exists():
@@ -52,13 +50,7 @@ def load_red_events(run_dir):
     return events, t0
 
 
-# harness-first: run.json t0 is when the event ACTUALLY started (written once, after
-# red01 was up); the agent's world.json event_start is written on the FIRST harness
-# contact — including a failed stage_red attempt whose red01 never deployed — so on a
-# retried red deploy it predates red01's existence and every red event reads as shifted
-# late (caught live: a 14-minute-early t0 manufactured a phantom "27-minute
-# opening stall" out of red's normal pre-T0 sprint). world.json stays the fallback for a
-# run dir without run.json.
+# Prefer run.json t0 (actual event start) over world.json event_start (which can predate T0 on retries).
 def load_event_start(run_dir):
     try:
         run = json.loads((Path(run_dir) / RUN_MANIFEST).read_text())

@@ -26,7 +26,6 @@ PLATFORM = "gcp"
 MGMT_ENGINE_IP = network_ops.MGMT_ENGINE_IP
 
 
-# ---- Provider Protocol: topology & guest exec ----
 
 def gateway_octet() -> int:
     return 2
@@ -61,7 +60,6 @@ def _instance_name(prefix, target):
     return naming.instance_name(prefix, target["vm_name"])
 
 
-# ---- phase 1 ----
 
 def reclaim_interrupted(ctx):
     """This same run's crash leftovers (instances only; images carry hash stamps)."""
@@ -78,7 +76,6 @@ def reclaim_interrupted(ctx):
         print(f"  reclaiming {info['name']} (this run's interrupted attempt)")
 
 
-# ---- phase 2: engine template & estate ----
 
 def engine_template(ctx):
     from common.targets import has_in_path_firewall, slot_team_identifiers
@@ -242,7 +239,6 @@ def create_estate(ctx):
     print(f"  Engine: {engine_name} at {primary['public']} (mgmt)")
 
 
-# ---- team boxes ----
 
 def apply_team_boxes(ctx, sources):
     _apply_targets(ctx, ctx.all_targets)
@@ -327,7 +323,6 @@ def recreate_box(ctx, target):
                           features=windows_plan_features(ctx.comp_dir, target["box"]["name"]))
 
 
-# ---- restore points (machine images) ----
 
 def restore_point_create(ctx, target, name, description=""):
     creds = _creds()
@@ -442,7 +437,6 @@ def restore_point_hint(ctx, target):
     return ""
 
 
-# ---- resume guards ----
 
 def live_unit_numbers(comp_name="", run_id=""):
     creds = compute.session()

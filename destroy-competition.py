@@ -207,10 +207,7 @@ def main():
 
         comp_dir = resolve_comp_dir(competition)
 
-    # A live scrim owns this range (red01, the fire-test target, the Quotient session) and
-    # may be minutes from its event: refuse before the first destructive step. The lock is
-    # the only in-flight marker a manually-run scrim leaves (live: another session's destroy
-    # erased a range mid-event, run-f44496fd).
+    # A live scrim owns this range; refuse before any destructive step.
     from scrim import lock_ops
     holder = lock_ops.lock_holder(comp_dir)
     if holder:
@@ -233,9 +230,7 @@ def main():
             remedy="destroy the workspace that owns the range; this one never held one")
         print(f"\n  REFUSED — {refusal}")
         sys.exit(1)
-    # A run with a state document but no generated config is a range that died before it was
-    # built: its recorded resources and ownership tags are still the truth, and refusing it
-    # leaves the range unretireable forever (live: two scrim-one preflight failures).
+    # Allow teardown of a partially-built run that has state/tags but no generated config yet.
     teams = json.loads((comp_dir / "teams.json").read_text()) \
         if (comp_dir / "teams.json").exists() else {}
     boxes = json.loads((comp_dir / "boxes.json").read_text()) \

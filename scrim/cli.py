@@ -194,9 +194,7 @@ def main():
     if not args.skip_deploy:
         run_manifest.record_phase(run_dir, args, "deploy")
         staging.stage_deploy(args, comp)
-        # stage_deploy renames the report folder to the deploy's run id; the LOCAL path
-        # must follow it or the next manifest write lands in the renamed-away dir
-        # (live twice: run-bee1532a and run-114a22e2 died right after a clean deploy).
+        # stage_deploy renames the report folder to the deploy's run id; follow it.
         run_dir = Path(args.run_dir)
         test_dir = Path(args.test_dir or args.run_dir)
     creds = staging.creds_from_files(comp)
@@ -228,15 +226,10 @@ def main():
     # The platform's operator agent (workdir + access) stages beside tlaloc; its
     # feed thread starts with the event, like the blue ones.
     args.red_c3rberus = red_c3rberus.stage_operator(args, comp, run_dir)
-    # T0 is the event clock: starting red before this point lets its opening cycle
-    # take scored services down before blue's first turn.
-    # (lost in the sliver-c2 squash 69c7fa1; every scrim since ran with a held red
-    # that never fired — b2d runs 7-10 caught it live.)
+    # Start red at T0 so its opening cycle doesn't hit services before blue's first turn.
     red_link.start_red_director(args)
     t0 = time.time()
-    # The engine must start scoring at the same instant the event clock does — its preflight
-    # loop checks the same pins but records nothing, and on a held deploy nothing else ever
-    # flips it (cde-2026 run-7998e766 played the whole event against preflight rounds).
+    # Start the scoring engine clock at T0 (preflight checks don't record rounds).
     if start_engine_clock(comp, getattr(args, "engine_ip", None)):
         raise RuntimeError("the scoring engine's clock did not start — nothing would score")
     write_state(run_dir / "T0.txt", {"t0": t0, "duration_min": args.duration_min})

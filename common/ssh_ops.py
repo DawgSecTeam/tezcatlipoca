@@ -26,22 +26,14 @@ def _engine_opts(known_hosts=None, host=None):
 # accept-new pins the engine key on first connect and rejects a changed key afterwards (TOFU).
     kh = known_hosts or DEFAULT_KNOWN_HOSTS
     Path(kh).parent.mkdir(parents=True, exist_ok=True)
-    # -F /dev/null: a host whose /etc/ssh/ssh_config.d entry has bad ownership makes every
-    # ssh exit 255 before it connects ("Bad owner or permissions on ..."), which reads as
-    # "box not reachable" for the whole 900s wait. 2026-11-08: the engine's own probes died
-    # on 20-systemd-ssh-proxy.conf while a hand-run `ssh -F /dev/null` logged in fine.
-    # Everything below is passed explicitly, so the system config is not needed.
+    # -F /dev/null avoids failing on host /etc/ssh/ssh_config.d permission errors; all opts are explicit.
     opts = ["-F", "/dev/null", "-o", f"UserKnownHostsFile={kh}", "-o",
             "StrictHostKeyChecking=accept-new",
             "-o", "ConnectTimeout=10",
             # A silently dropped node link otherwise hangs until the caller's full timeout.
             "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"]
     if host:
-        # %C hashes (user, host, port) into a fixed-length token: the old `cm-<ip>-22-%r` was
-        # a Unix socket path that overflowed UNIX_PATH_MAX on a deep $HOME. %C is 40 hex
-        # characters and OpenSSH appends a suffix, so a deep $HOME still overflows (~120
-        # bytes under a 48-character state dir): ssh then dies before connecting, which reads
-        # as "box not reachable" for the whole timeout (2026-11-09, second time).
+        # Use _control_template so ControlPath stays under UNIX_PATH_MAX even on deep $HOME paths.
         control = _control_template(kh)
         opts += ["-o", "ControlMaster=auto",
                  "-o", f"ControlPath={control}",
@@ -208,25 +200,16 @@ def wait_for_boxes_ssh(ctx, targets, timeout=300):
 
     def _probe(t):
         ip = t["ip"]
-        # An unmanaged box (the in-path firewall) has no box account: the deploy configures it
-        # over the firewall's own channel, and a probe as the box user can only burn the whole
-        # deadline and then report a healthy firewall unreachable (live: scrim-one prepared
-        # reset, run-de63a452 — 15 min of every reset on a firewall comp).
+        # Unmanaged boxes (in-path firewalls) have no box account to SSH-probe.
         if (t.get("box") or {}).get("unmanaged"):
             with PRINT_LOCK:
                 print(f"    {ip} unmanaged (in-path firewall) — no box account to probe")
             return True
-        # The guest agent is the channel a Windows box's readiness can be probed on: its
-        # sshd does not accept the deploy key, so an SSH probe records a degradation for a
-        # box that is up and plantable (live 2026-11-12, sliver-practice-4box: both Windows
-        # boxes "not reachable" while their agent, RDP/FTP pins and red channels were fine).
+        # Proxmox Windows boxes are probed via guest agent (sshd does not accept the deploy key).
         node = t.get("node") or default_node
         win_box = is_windows_template(t["box"]["template"])
         windows = win_box and (ctx or {}).get("platform") != "gcp"
-        # A gcp Windows box IS probed over ssh (its startup script installs the deploy key),
-        # but `true` is a POSIX command: cmd.exe answers "'true' is not recognized" with rc 1,
-        # so every healthy Windows box read as unreachable and phase 4 aborted (live
-        # 2026-11-28, scrim-one-gcp win02 golden: the same box answered `cmd /c echo ok`).
+        # GCP Windows boxes run cmd.exe over SSH, which does not have POSIX `true`.
         probe = "cmd /c echo ok" if win_box else "true"
         last_failure = ""
         while time.time() < deadline:

@@ -195,10 +195,7 @@ def red_feed_loop(args, stop, t0, first_delay=240.0):
                 f.write(f"\n===== cycle T+{elapsed} rc={r.returncode} =====\n{out[-2000:]}\n")
             log(f"red-c3rberus cycle T+{elapsed} rc={r.returncode}")
         except subprocess.TimeoutExpired as exc:
-            # a cap timeout must cost one cycle, not the lane (run-c1cabbd9:
-            # CycleTimeout escaped here, thread 'red-operator' died at T+92 and
-            # the platform sat un-driven to the bell; blue learned this lesson
-            # the same way and hardened its loop — the fix never propagated)
+            # A cap timeout costs one cycle, not the red-operator thread.
             blue_agent.write_cycle_timeout(wd, elapsed,
                                            window=getattr(exc, "reason", "") == "window")
             log(f"red-c3rberus cycle T+{elapsed} TIMED OUT"

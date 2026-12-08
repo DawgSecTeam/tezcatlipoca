@@ -161,9 +161,7 @@ def create_bridge(state, node, name, comment="", comp_name="", run_id="", apply=
     proxmox_api("POST", f"/nodes/{node}/network",
                 data={"iface": name, "type": "bridge", "autostart": 1,
                       "comments": comment or name})
-    # POST stages the change; PUT applies it, and a VM cannot attach to a staged bridge.
-    # The apply is an async task: starting the engine before it finishes failed
-    # qmstart with "bridge does not exist" (live: run-119f3058).
+    # POST stages the bridge; PUT applies it asynchronously and must finish before attaching VMs.
     if apply:
         apply_network(node)
     state.record("bridge", node, name, bridge=name)
@@ -208,9 +206,7 @@ def create_team_box(state, ownership, target, *, source_vmid, box_username, box_
                     ssh_public_key):
     box, node, vmid, name = target["box"], target["node"], target["vmid"], target["vm_name"]
     if not _adopt(node, vmid, ownership, name):
-        # An interrupted clone strands its volumes (vm-<id>-cloudinit among them); the
-        # next clone into the slot then dies 'zfs error: dataset already exists'
-        # (run-da3e3ce1, team clones). The golden path gc's before cloning — so does this.
+        # Clean orphaned volumes from interrupted clones so ZFS does not fail with "dataset already exists".
         gc_orphan_volumes(node, vmid)
         _clone(node, source_vmid, vmid, name, ownership)
         config = {"cores": box["cpu"], "memory": box["memory_mb"], "agent": 1,

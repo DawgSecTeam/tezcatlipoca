@@ -84,13 +84,7 @@ def check_stale_estate_state(comp_dir, comp_name, previous_state, engine_vmid, f
 
 
 def reserve_planned_slots(ctx, comp_dir, plan):
-    """Claim this run's slots before a single clone, in the same critical section as the check.
-
-    run_preflight reads Proxmox: between that read and the clone, another deploy on this host
-    can claim a vmid this one just saw free (2026-10-26: a destroyed range's 2000 was taken in
-    the gap). The ledger makes the check-and-set atomic across processes; the holder is named
-    because "collides with something" without an owner sends the operator to Proxmox.
-    """
+    """Atomically claim planned vmids and bridges in the host ledger before cloning."""
     from infra import reservations
     from infra.collisions import expected_slots, expected_bridges
     wanted = []

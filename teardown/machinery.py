@@ -122,8 +122,7 @@ def sweep_tagged_leftovers(nodes, ownership, keep_templates=False):
         except Exception as e:
             print(f"  WARNING: leftover sweep skipped on {node} — listing failed: {e}")
             continue
-        # A reused template carries THIS run's tags, so teams-only must exempt it by the PVE
-        # `template` flag rather than by tag matching (caught live: an engine template was swept).
+        # Reused templates carry this run's tags, so teams-only exempts them via PVE's `template` flag.
         ours += [dict(v, _node=node) for v in vms
                  if comp_tags <= parse_vm_tags(v.get("tags"))
                  and not (keep_templates and v.get("template"))]
@@ -295,7 +294,5 @@ def teardown_templates(comp_dir, deployed_state, ownership, boxes, placement, fu
     # A stale hash record makes the next deploy clone from a dead vmid.
     forget_template_hashes(comp_dir)
     print("  Template hash record removed from the state document.")
-    # The caller only reaches this fallback when the document records no template of its own,
-    # so a kept template at the slot belongs to another run: it is that range's to reclaim, and
-    # failing here stranded a range whose deploy died before adopting the cache (live: cde-2026).
+    # A kept template at this fallback slot belongs to another run; leave it for that run to reclaim.
     return skipped

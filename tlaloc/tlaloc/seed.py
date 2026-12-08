@@ -46,8 +46,7 @@ def seed_range(ctx, *, depth=None, teams=None, dry_run=False, max_steps=None,
         ctx.world.ensure_event_start()
 
     plan = plan_for(cfg, ctx.world, ctx.intel, depth=depth, teams=teams)
-    # Unfinished work must not make a re-run a no-op: seed_done can be set with stages
-    # still todo (caught live: the planted-box guard failed a range whose re-seed never ran).
+    # Clear seed_done if the plan still has unfinished stages.
     if not dry_run and ctx.world.seed_done() and any(e["todo"] for e in plan):
         ctx.world.set_seed_done(False)
     steps = 0
@@ -132,8 +131,7 @@ def _run_stage(ctx, ip, stage, mode, dry_run=False):
         return {"stage": stage, "effect": "implant_channel", "ok": result.ok,
                 "detail": result.detail}
     if stage == "persist":
-        # The seed runs twice (deploy phase 7, then the scrim's stage_red): a family already
-        # standing is the seed's goal met, not a failed action (live: cde-2026 counted 8).
+        # Treat already-standing families as success when re-seeding.
         from .effects.persist import auto_order, standing_families
         if set(auto_order(ctx.is_windows(ip))) <= standing_families(ctx.world, ip):
             return {"stage": stage, "effect": "persist", "ok": True,

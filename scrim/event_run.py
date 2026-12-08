@@ -40,12 +40,7 @@ def _endpoint_gates(args, teams=None):
 
 def stage_run(args, creds, t0):
     stop = threading.Event()
-    # One lock per distinct LLM endpoint MODEL — teams sharing an endpoint+model share its
-    # concurrency cap; teams 3/4 used to silently inherit team1's endpoint + lock.
-    # Keyed by model as well as URL because a gateway multiplexes its models: two teams on
-    # two models of one gateway contend with each other's upstreams, not a llama.cpp slot
-    # (run-84c0e45d serialised both blues on one gateway lock, then both starved on one
-    # model's stream drops).
+    # Keyed by (URL, model) so teams on different models of one gateway don't serialize on one lock.
     endpoint_locks, shared = _endpoint_gates(args)
     capacity = _resolved_blue_concurrency(args)
     for (url, model), count in shared.items():
@@ -108,9 +103,7 @@ def run_event_and_finish(args, creds, t0):
     except Exception as e:                                   # noqa: BLE001
         log(f"WARNING: red event-end stop failed: {e}")
     run_manifest.record_phase(args.run_dir, args, "capture")
-    # A capture that cannot reach the engine must not turn a finished event into a crash:
-    # the harness marks the dump incomplete and the report says so (live: a destroyed
-    # range made stage_capture raise and the run died with a traceback instead of a verdict).
+    # Never crash on an unreachable engine during capture; mark incomplete and proceed to teardown.
     try:
         evidence.stage_capture(args, creds)
     except Exception as exc:                                 # noqa: BLE001

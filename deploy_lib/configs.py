@@ -72,9 +72,7 @@ def generate_stage_configs_and_hashes(ctx, comp_dir):
         # Config-class drift refuses here, before any Proxmox mutation; phase 4's rebuild gate
         # applies the same verdict before it destroys a golden, and code-only drift warns.
         frozen_hashes = (frozen.get("hashes") or {})
-        # `box_name`, NOT the event name: this loop used to bind each golden box name onto the
-        # spec and leave the LAST box there, which clobbered the Compfile event name — and so
-        # `local.comp_tag`, the ownership tag on the engine and every team box.
+        # Loop over box_name (not event name) so we don't clobber the Compfile event name.
         for box_name in ctx.golden_hashes:
             stored_inputs = (frozen_hashes.get("golden") or {}).get(box_name, {}).get("inputs") or {}
             golden_freeze_gate(box_name, stored_inputs, ctx.golden_inputs[box_name],

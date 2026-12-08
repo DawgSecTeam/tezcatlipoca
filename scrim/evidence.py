@@ -63,9 +63,7 @@ def stage_capture(args, creds):
             final["capture_incomplete"].append(key)
             log(f"WARNING: final {key} capture failed: {(r.stdout or '')[:120]}")
     for team in teams:
-        # The tid comes from /api/teams; a dead engine made that raise ValueError and the
-        # whole run died here, leaving a mid-event INTERACTION.md looking final
-        # (live: run-c5625d98-run11 after another session destroyed its range).
+        # Mark team capture incomplete rather than crashing if /api/teams is unreadable.
         try:
             tid = quotient_api._team_tid(creds, "admin", admin_jar, team)
         except Exception as exc:                             # noqa: BLE001

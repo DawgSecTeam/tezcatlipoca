@@ -60,10 +60,7 @@ def create(creds, name, *, image="", machine, nics, labels, disk_gb=0,
         "metadata": meta or {"items": []},
     }
     if machine_image:
-        # A machine image is an INSTANCE-level source (discovery: Instance.sourceMachineImage),
-        # never a disk's initializeParams: there the API drops the unknown field and then
-        # refuses the boot disk ("Boot disk must have a source specified", live 2026-11-29).
-        # With it set, GCE creates the boot disk from the image — no `disks` entry.
+        # Machine images are instance-level (`sourceMachineImage`), not disk initializeParams; GCE creates the boot disk.
         body["sourceMachineImage"] = machine_image
     else:
         boot_source = {"sourceImage": image,

@@ -18,13 +18,7 @@ def scrim_lock_path(comp):
 
 
 def lock_holder(comp):
-    """Who holds this workspace's scrim lock, or None when it is free.
-
-    The lock is the range's only in-flight marker that outlives a process table: a
-    manually-run scrim holds it, and the dashboard's run store does not know about that
-    one. Teardown tests it before touching anything (live: another session's destroy
-    erased a range whose scrim was 20 minutes into its event, run-f44496fd).
-    """
+    """Return the holder metadata for this workspace's scrim lock, or None when free."""
     lock_path = scrim_lock_path(comp)
     if not lock_path.exists():
         return None
@@ -48,16 +42,7 @@ def lock_holder(comp):
 
 
 def acquire_scrim_lock(comp):
-    """Take this range's scrim flock, or refuse naming the holder; idempotent per process.
-
-    Two scrims of one range collide on everything the harness touches: the fire test (each
-    stops nginx, so the second reads the first's DOWN), red01 (a second red deploy
-    reconfigures the first's live red), and the Quotient sessions (a qlogin may evict the
-    other harness's cookie; the 2026-10-18 probe did not reproduce it, but the lock also
-    guards the shared fire-test target — seen with two concurrent scrims on one range, one
-    of them cancelled). The flock releases on process exit
-    or crash, exactly like `nakonops.nakon_lock_ops.acquire_engine_lock`.
-    """
+    """Take this range's scrim flock (idempotent per process), or refuse naming the holder."""
     lock_path = scrim_lock_path(comp)
     if str(lock_path) in _LOCKS:
         return

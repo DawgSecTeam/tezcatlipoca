@@ -23,7 +23,6 @@ from multinode.placement_record import record_of, resolved_mgmt_bridge
 PLATFORM = "proxmox"
 
 
-# ---- Provider Protocol: topology, guest exec, box replacement, post-teardown ----
 
 def gateway_octet() -> int:
     return 1
@@ -80,7 +79,6 @@ def standing_owned(comp_name, run_id, full=True):
     return problems
 
 
-# ---- shared context helpers (pre-split _estate.py) ----
 
 def planned_vmids(ctx):
     # The reclaim scan is filtered to these — phase 1 never hunts a node for things to delete.
@@ -125,7 +123,6 @@ def engine_build_ctx(ctx):
     }
 
 
-# ---- phase 1: reclaim interrupted clones ----
 
 def reclaim_interrupted(ctx):
     """Only the MARKER verdict (clone marker, no tags) is destroyed: OWNED is a live
@@ -153,7 +150,6 @@ def reclaim_interrupted(ctx):
             destroy_vm_if_exists(node, vm["vmid"], expect_tags=ctx.reclaim_tags)
 
 
-# ---- phase 2: engine template ----
 
 def engine_template(ctx):
     from engine.engine_bootstrap_ops import bootstrap_scoring_engine
@@ -242,7 +238,6 @@ def engine_template(ctx):
     return tmpl
 
 
-# ---- phase 3: engine + bridges ----
 
 def create_estate(ctx):
     # Bridges before the engine; the cold boot surfaces the engine's team NICs.
@@ -303,7 +298,6 @@ def configure_engine_network(ctx, engine_ctx):
         macs=getattr(ctx, "engine_nic_macs", ()))
 
 
-# ---- phase 4: golden set ----
 
 def boot_win(ctx, t):
     from common.windows_ops import bootstrap_windows_box
@@ -457,7 +451,6 @@ def bootstrap_clones(ctx):
     run_concurrent(ctx.managed_targets, partial(snap_base, ctx), max_workers=4)
 
 
-# ---- restore points (pre-split _snapshots.py) ----
 
 def restore_point_create(ctx, target, name, description=""):
     from infra.lifecycle import take_snapshot
@@ -491,7 +484,6 @@ def snap_ready(ctx, t):
                          description="tezcatlipoca: as delivered, post-sweep + hardening")
 
 
-# ---- teardown helpers (pre-split teardown/machinery.py + estate/destroy.py) ----
 
 def live_unit_numbers():
     from infra.client import live_vmids

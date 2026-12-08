@@ -71,9 +71,7 @@ def bootstrap_scoring_engine(ctx, postgres_password, redis_password, quotient_re
     from common.utils import ctx_platform, dns_fix_cmd
     _run_engine_cmd(ctx, grow_root_command(), check=False, timeout=120,
                     step="grow engine root filesystem")
-    # The engine image carries resolved.conf.d with 8.8.8.8 baked in (and a tailnet search
-    # domain); on a network that filters 8.8.8.8 every apt/git step fails while the gateway
-    # resolver answers (live: run-deba55da "Temporary failure resolving" on the engine).
+    # Override baked-in 8.8.8.8 resolver so apt/git work on networks that filter public DNS.
     _run_engine_cmd(ctx, dns_fix_cmd(ctx_platform(ctx)), timeout=60, step="fix engine DNS")
     # A flapping uplink makes apt give up inside one connection timeout; retries turn a blip
     # into a slower step instead of a dead deploy (same symptom as the compose build).
@@ -99,8 +97,7 @@ def bootstrap_scoring_engine(ctx, postgres_password, redis_password, quotient_re
         "sudo rm -f /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/cache/apt/archives/lock 2>/dev/null; "
         "sudo dpkg --configure -a 2>/dev/null; "
         "sudo DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 -f install -y 2>/dev/null; "
-        # A reset mid-download fails the whole apt run (live: run-802b37f5, "Unable to connect
-        # to us.archive.ubuntu.com"); the retry only costs time when the mirror really is gone.
+        # Retry apt on transient connection resets mid-download.
         "ok=0; for i in 1 2 3; do "
         "  if sudo DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 update && "
         "     sudo DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 upgrade -y && "
@@ -125,17 +122,14 @@ def bootstrap_scoring_engine(ctx, postgres_password, redis_password, quotient_re
     ), check=False, timeout=60, step="enable apt-cacher-ng")
 
     print("  Installing Docker Compose v2 plugin...")
-    # The key fetch must own its exit status: piped into tee, a reset mid-download still
-    # "succeeded" and the deploy died later as an unsigned-repo GPG error (live: run-8d6ea600).
+    # Write key with curl -o (not piped into tee) so a mid-download reset fails instead of leaving an empty key.
     _retry_over_flaky_uplink(ctx, (
         "set -e; "
-        # An engine derived from a template already carries the plugin; re-fetching its key
-        # is how a CDN reset killed a deploy whose engine needed nothing (live: run-dbb5c3dc).
+        # Skip if already present in the template to avoid unnecessary CDN fetches.
         "if sudo docker compose version >/dev/null 2>&1 && command -v growpart >/dev/null 2>&1; then "
         "  echo '  docker compose v2 already present'; exit 0; "
         "fi; "
-        # The archive carries the same plugin; prefer it over the CDN, which resets on this
-        # estate (live: run-5e27ecd5) — the CDN path stays as the fallback for images without it.
+        # Prefer the distro archive package over Docker's CDN, which resets intermittently.
         "if sudo DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 install -y "
         "--fix-missing docker-compose-v2 >/dev/null 2>&1 && "
         "   sudo docker compose version >/dev/null 2>&1; then "
@@ -151,8 +145,7 @@ def bootstrap_scoring_engine(ctx, postgres_password, redis_password, quotient_re
         "echo \"deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] "
         "https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo \"$VERSION_CODENAME\") stable\" "
         "| sudo tee /etc/apt/sources.list.d/docker.list > /dev/null && "
-        # cloud-guest-utils carries growpart: without it the 40 GB engine disk stays
-        # on the image's ~10 GB root and fills within a deploy (live: 92% full engine).
+        # cloud-guest-utils provides growpart so the root fs expands into the 40 GB engine disk.
         "sudo apt-get update && sudo apt-get install -y docker-compose-plugin cloud-guest-utils"
     ), timeout=600, step="install docker compose v2 plugin")
 
@@ -162,9 +155,6 @@ def bootstrap_scoring_engine(ctx, postgres_password, redis_password, quotient_re
     ), timeout=30, step="start docker")
 
     print(f"  Cloning Quotient ({quotient_ref or 'default branch'})...")
-    # 120s was tight enough to fail a deploy while GitHub crawled (live: run-5286db18 timed
-    # out mid-clone); a shallow clone with submodules is still fast on a healthy link, so the
-    # budget only costs a slow uplink's patience, never a false success.
     _retry_over_flaky_uplink(ctx, _clone_quotient_cmd(quotient_ref), timeout=600,
                              step="clone Quotient")
 
@@ -178,11 +168,7 @@ def bootstrap_scoring_engine(ctx, postgres_password, redis_password, quotient_re
     push_quotient_env(ctx, postgres_password, redis_password)
 
     print("  Building Quotient Docker images...")
-    # The lab's uplink flaps: a build that needs a few minutes of continuous egress dies on a
-    # blip and costs the whole deploy (live: run-2ef1679d, "go mod download" failed with
-    # proxy.golang.org timing out; sampled minutes later the same request returned 200).
-    # Retry, and let the retries reuse the layers the failed attempt did finish — only the
-    # first attempt forces --no-cache.
+    # Retry over flaky uplinks; only the first attempt passes --no-cache so retries reuse finished layers.
     _retry_over_flaky_uplink(ctx, "cd /opt/quotient && sudo docker compose build",
                              step="compose build", timeout=1800, first_flags=" --no-cache")
 

@@ -219,9 +219,7 @@ def deploy_domain_configs(teams, boxes, comp_dir, nakon_config_path, key, scorin
                     print(f"    Waiting for {dc_box['name']} to reboot and come back (AD DS "
                           f"promotion is slow — budgeting up to 20 min)...")
                 if gcp:
-                    # No PVE guest agent on gcp: the deploy key over sshd is the channel, and
-                    # asking the PVE API with the zone as a node burned the full 20 min and
-                    # then skipped the whole domain chain (live 2026-11-29, scrim-one-gcp).
+                    # GCP has no PVE guest agent; wait for SSH with the deploy key instead.
                     if not _box_ready(dc_ip, 1200):
                         with PRINT_LOCK:
                             print(f"  WARNING: {dc_box['name']} never answered SSH after ADDS — "
@@ -398,10 +396,7 @@ def deploy_domain_configs(teams, boxes, comp_dir, nakon_config_path, key, scorin
                 if gcp:
                     linux_ctx["platform"] = "gcp"
                 linux_user = member_machine.get("user") or "ubuntu"
-                # cloud-init images ship `dns = none` in NetworkManager, so the catalog join's
-                # `nmcli connection up` succeeds without ever changing libc's resolver and
-                # realm discover reports "No such realm" while kerberos itself already works
-                # (Rocky 9.8, 2026-10-25). Pin the DC before the join runs.
+                # Cloud-init images ship `dns = none` in NetworkManager, so pin the DC in resolv.conf before joining.
                 pin = (f"sudo sh -c 'grep -qx \"nameserver {dc_ip}\" /etc/resolv.conf || "
                        f"sed -i \"1i nameserver {dc_ip}\" /etc/resolv.conf'")
                 try:

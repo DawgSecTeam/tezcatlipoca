@@ -1,8 +1,4 @@
-"""Supervised child processes: own session, whole-tree kill, stdin feeding.
-
-Shared by the deploy (trail wipe) and the scrim harness; it used to live under scrim/, which
-made a production deploy import the test harness.
-"""
+"""Supervised child processes: own session, whole-tree kill, stdin feeding."""
 
 import contextlib
 import os
@@ -53,14 +49,7 @@ def _kill_tree(proc, grace=TREE_STOP_GRACE):
 
 
 def _reap(proc):
-    """Drain a killed child without trusting Popen's post-timeout internals.
-
-    `proc.communicate()` a SECOND time after TimeoutExpired raises AttributeError on
-    Python 3.13 ('Popen' object has no attribute '_fileobj2output'): the timeout path
-    leaves the pipe bookkeeping cleared, so the documented "call communicate() again"
-    recipe is a crash there — and it replaced the real timeout with that AttributeError
-    (run-700f7719, stage_verify). Read the pipes directly once the tree is dead.
-    """
+    """Drain a killed child by reading pipes directly (calling communicate() twice after TimeoutExpired crashes on Python 3.13)."""
     out, err = [], []
     for stream, sink in ((proc.stdout, out), (proc.stderr, err)):
         if stream is None:
@@ -78,12 +67,7 @@ def _reap(proc):
 # leaving create-competition/nakon/ssh grandchildren alive and holding the deploy lock.
 def run_tree(cmd, cwd=None, env=None, timeout=None, check=True, tail=None,
              stdin_text=None, grace=TREE_STOP_GRACE, **subprocess_kw):
-    # run_tree is handed to helpers as a `runner`, and those helpers are written against
-    # subprocess.run's protocol. Honour it rather than dying inside a best-effort harvest:
-    # c3rberus_ops._ssh calls its runner with capture_output=True, so every teardown pull
-    # through red_link raised TypeError and the platform's own end/harvest/verdict never
-    # ran — reported as an empty red01 ("red state pulled before teardown: nothing",
-    # run-be6e9f6f). This tree is always captured and always text.
+    # Accept subprocess.run capture/text kwargs as no-ops; run_tree always captures text.
     for meaningless in ("capture_output", "text", "universal_newlines"):
         subprocess_kw.pop(meaningless, None)
     if subprocess_kw.pop("input", None) is not None:
@@ -97,10 +81,7 @@ def run_tree(cmd, cwd=None, env=None, timeout=None, check=True, tail=None,
                             stdin=subprocess.PIPE if stdin_text is not None else subprocess.DEVNULL,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             start_new_session=True)
-    # stdin goes through communicate(input=...), never a feeder thread: the thread
-    # closes the pipe and communicate() then flushes it before reading, which raises
-    # "ValueError: I/O operation on closed file" on 3.13 (run-ea2ddde7, the fire
-    # test's sudo call). communicate's own writer thread owns the whole lifecycle.
+    # Feed stdin via communicate() so it owns the pipe lifecycle (a feeder thread races on Python 3.13).
     try:
         out, err = proc.communicate(input=stdin_text, timeout=timeout)
     except subprocess.TimeoutExpired:

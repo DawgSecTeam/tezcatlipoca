@@ -179,9 +179,7 @@ class Planter:
         remote = f"/usr/local/lib/{names_drawn['stem']}/{box_id}{tag}"
         unit_path = f"/etc/systemd/system/{unit}"
         if suffix:
-            # A re-plant used to add a second unit for the same transport and
-            # leave the old one running: two WG clients fought over wg0 and the
-            # survivor still looked "activating" (live: web01-150, 2026-10-22).
+            # Remove any existing unit for this transport before planting a new one (e.g. WG wg0 conflicts).
             rc, out, _err = self.ctx.ssh.ssh(
                 ip, fh["user"], fh.get("password") or "",
                 "systemctl list-units --all --no-legend --type=service | "

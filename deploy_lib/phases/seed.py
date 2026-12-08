@@ -21,9 +21,7 @@ def phase8_seed(ctx):
         if wait_for_http(f"http://{ctx.scoring_ip}/api/login", timeout=120) is False:
             raise RuntimeError(f"Quotient did not answer HTTP at {ctx.scoring_ip} within 120s")
 
-    # A resume re-runs this phase after the comp files were fixed, but only phase 3 ever
-    # pushed event.conf — without this, the engine keeps scoring the pre-fix pin set
-    # (run-14ac7f14 → run-bd70a985 phantom win01-iis). No-op when nothing changed.
+    # Re-push event.conf if comp files changed before a resume (no-op when unchanged).
     if ctx.boxes and ctx.box_creds:
         with timed(ctx.comp_dir, 8, "event_conf_drift"):
             fresh = ensure_event_conf_current(

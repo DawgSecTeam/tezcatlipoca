@@ -32,8 +32,7 @@ def build_estate_inputs(ctx, comp_dir):
         for team_key, team_data in ctx.teams.items()})
     write_text_atomic(comp_dir / "teams.json", teams_json)
     ctx.ssh_key_abs = str(config.ssh_key_path())
-    # An explicit mgmt IP once skipped this default and the template's ipconfig0 went out
-    # with an empty gw= — caught live: PVE 400 "Parameter verification failed".
+    # Ensure mgmt_gw is populated even when mgmt_ip is explicit; PVE rejects ipconfig0 with empty gw=.
     if not config.active().engine.mgmt_gw:
         config.active().activate({"engine.mgmt_gw": DEFAULT_ENGINE_MGMT_GW})
     # A context built by hand (tests, recovery paths) may not carry its comp dir yet.
@@ -60,10 +59,7 @@ def build_estate_inputs(ctx, comp_dir):
         "datastore": datastore,
     }
     document.section("identity").update(identity)
-    # persist_state() absorbs ctx.state with replace=True: a key absent here is DELETED
-    # from the identity on the next phase save. The minted ctx.state predates this
-    # function, so without this sync the engine address (and host) vanished from the
-    # document mid-deploy and a later resume fell back to the default address.
+    # Keep ctx.state in sync so persist_state() (replace=True) does not erase identity keys on next save.
     ctx.state.update(identity)
     document.section("roster")["boxes"] = ctx.boxes
     document.save()

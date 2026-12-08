@@ -2,9 +2,8 @@
 """Build the provisioning-friendly pfSense template (`pfsense-provision`) from the stock
 `pfsense` template, ONCE per node.
 
-The stock template (956) boots to a VGA menu with SSH off and no LAN address, which is why
-phase 5 used to type a fetch command at the console. This builder types the equivalent
-edits ONE time, so every later deploy is `wait for SSH, push config`:
+The stock template (956) boots to a VGA menu with SSH off and no LAN address. This builder
+applies the bootstrap edits once, so every later deploy is `wait for SSH, push config`:
 
   * SSH enabled, the deploy public key in admin's authorizedkeys (admin is uid 0)
   * LAN = vtnet1 192.168.1.1/24 (the bootstrap address; phase 5 replaces the whole config)

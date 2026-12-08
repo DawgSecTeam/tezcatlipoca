@@ -155,8 +155,7 @@ def build_engine_template(node, comp_dir, engine_vmid, base_engine_vm_id, ctx,
             time.sleep(2 * (attempt + 1))
     print(f"    {vm_name} cloned from base image (vmid {vmid})")
 
-    # The base image's root is ~10 GB; the compose build fills it and the build dies
-    # (live: run-b789543d phase 2). Size the disk before the bootstrap grows the fs.
+    # Resize from the ~10 GB base image before bootstrap grows the root fs for the compose build.
     from estate.apply import ENGINE_DISK_GB, ensure_disk_size
     ensure_disk_size(node, vmid, ENGINE_DISK_GB)
 
@@ -171,11 +170,7 @@ def build_engine_template(node, comp_dir, engine_vmid, base_engine_vm_id, ctx,
                                "set TEZ_ENGINE_MGMT_IP (portable-node mode) or fix "
                                "the agent channel")
     forget_engine_host_key(build_ip)
-    # Some base images boot with sshd disabled (base-ubuntu24.04: ssh.service disabled and
-    # socket-activated; the socket was enabled but never started on the clone, so nothing
-    # listened on 22 and the build waited out its full 900s — run-a237d46e/2026-11-08).
-    # The guest agent is up long before sshd, so use it to start the socket instead of
-    # treating "no SSH" as "bad image".
+    # Start sshd via guest agent in case the base image boots with ssh.socket inactive.
     _ensure_sshd_via_agent(node, vmid)
     # 900s: parallel deploys saturating the node pushed first-boot past 300s, twice.
     if not wait_for_ssh(ctx["ssh_key_path"], ctx.get("vm_username", "ubuntu"), build_ip,

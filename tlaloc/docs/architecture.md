@@ -69,17 +69,3 @@ At the end of the event (or on halt): `report.write_artifacts()` writes
 `report.md` (secrets-free), `report-secrets.md` (0600, organizer), and
 `restore-table.json` (machine-readable; the engine's `red-verdict` and destroy
 consume it).
-
-## Deleted from the earlier agent (and why nothing replaces it)
-
-- the C2 beacon stacks and their vendored C toolkits → Mythic (the only C2; the
-  beacon trees are gone);
-- `pivot_exec` → `task_channel` (the C2 mesh covers the pivot cases it existed
-  for; re-add only if a scrim proves otherwise);
-- the coverage/endgame/burndown sweepers → one "final window" policy block plus
-  the engine's `red-verdict` (same loop, same gate, faster cadence);
-- `db_attack` / `harvest_creds` as standalone tactics → enrichment inside
-  `escalate` / `spray_access`;
-- six Windows exec idioms → `exec/winexec.py`;
-- three unrecoverable-mode lists → one `unrecoverable` tag;
-- the vendored `C3rberus/` tree → out of the tree (mining source, not runtime).

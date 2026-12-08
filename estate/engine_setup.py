@@ -14,9 +14,7 @@ def engine_ctx(comp_dir):
     return {"scoring_engine_ip": flat.get("engine_mgmt_ip") or "",
             "ssh_key_path": str(config.ssh_key_path()),
             "vm_username": config.active().engine.username,
-            # Box probes and gateway calls log in as this account. Without it they fall back to
-            # "ubuntu", which a Fedora or Windows-derived box does not have — the box then reads
-            # "unreachable" while it is up and fine (live: cde-2026 web01, run-9bff5c99).
+            # Box probes/gateway calls use this account (non-Ubuntu boxes don't have "ubuntu").
             "box_username": box_username,
             # The readiness probe picks its channel by platform: gcp has no guest agent and
             # probes a Windows box over the ssh its startup script installs.
@@ -78,15 +76,7 @@ def _iface_name(index, platform="proxmox"):
 
 
 def _team_route(identifier, platform="proxmox"):
-    """GCE subnets have no L2: peers' ARP goes unanswered and a connected /24 never
-    delivers. The GCP stanza leases its .2 as a /32 and routes the team subnet via the
-    gateway, so engine->box rides the fabric like every other GCE flow.
-
-    `on-link: true` is load-bearing: with a /32 address the gateway is not in any connected
-    route, and networkd refuses a gateway it cannot reach — the route never installs, the
-    link never reaches "configured", and every boot hung in systemd-networkd-wait-online
-    (live 2026-11-29, scrim-one-gcp engine and red01).
-    """
+    """Route team subnets via the GCE gateway with on-link: true (required for /32 addresses)."""
     return [] if platform == "proxmox" else [
         f"      routes:",
         f"        - to: 192.168.{identifier}.0/24",

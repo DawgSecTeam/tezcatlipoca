@@ -61,9 +61,7 @@ def _feature_block(features):
     if not features:
         return ""
     feature_list = ", ".join(f"'{f}'" for f in features)
-    # A feature install can hit ERROR_SHARING_VIOLATION (0x80070020) while setup/Update
-    # holds the file; that is transient, so retry it instead of failing the deploy
-    # (live: run-f7976169 failed ad01's bootstrap on AD-Domain-Services).
+    # Retry transient ERROR_SHARING_VIOLATION (0x80070020) while Windows Update/setup holds files.
     return (
         f"$featureOk = $false\n"
         f"for ($attempt = 0; $attempt -lt 3 -and -not $featureOk; $attempt++) {{\n"
@@ -92,26 +90,13 @@ def bootstrap_windows_box(node, vmid, ip, gateway, dns_server, admin_password, t
             raise RuntimeError(f"vmid {vmid}: Windows setup (sysprep first boot) did not complete "
                                f"within {timeout}s (after one hard-cycle)")
 
-    # A competition whose box configures IIS needs the WebAdministration module
-    # BEFORE the plan's step runs: the template ships the server role without the
-    # management tools, and `Import-Module WebAdministration` then fails with
-    # FileNotFoundException (live: scrim-one/win02 IIS FTP, 2026-10-19).
+    # Install requested features + management tools before plan steps run (templates omit management tools).
     feature_block = _feature_block(features)
-# (the block itself lives in _feature_block, so a test can assert its retry)
     ps_script = f"""
 $ErrorActionPreference = 'Stop'
 $adapter = Get-NetAdapter | Where-Object {{ $_.Status -eq 'Up' }} | Select-Object -First 1
 if (-not $adapter) {{ throw "no up NetAdapter found" }}
-# A clone inherits the base template's static address, so the re-assign below is a
-# remove-then-add of the SAME address, which raced and died with "Instance MSFT_NetIPAddress
-# already exists" while the box was already correctly addressed. Desired address present = done.
-#
-# When the address is NOT reported by Get-NetIPAddress yet New-NetIPAddress still calls it a
-# duplicate, the MSFT_NetIPAddress INSTANCE STORE holds a ghost the cmdlet's own view cannot
-# see (a clone of a sysprepped template carries one; run-d6fb9214 after the any-adapter
-# holder scan found nothing). netsh replaces the interface's whole v4 configuration and does
-# not consult that instance store, so it is the assignment path here — with a read-back that
-# fails loudly instead of trusting rc.
+# Use netsh to avoid MSFT_NetIPAddress ghost-instance collisions on sysprepped clones; verify via read-back.
 $onTarget = @(Get-NetIPAddress -InterfaceIndex $adapter.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue |
     Where-Object {{ $_.IPAddress -eq '{ip}' }})
 if ($onTarget.Count -eq 0) {{
@@ -140,17 +125,9 @@ if ($LASTEXITCODE -ne 0) {{ throw "net user (admin password) failed, rc=$LASTEXI
 
 Set-Service -Name sshd -StartupType Automatic -ErrorAction SilentlyContinue
 Start-Service -Name sshd -ErrorAction SilentlyContinue
-# Defender is REMOVED on every Windows box (competition standard, owner
-# directive 2026-10-18). It quarantines the red team's payloads on sight: live
-# dc01 deleted the apollo agent AND its scheduled task within seconds of every
-# plant (ThreatID 2147958560) while the same payload ran on win02. Every
-# competition image ships Defender removed for exactly this reason.
+# Remove/disable Defender so red team payloads are not quarantined on sight.
 try {{ Uninstall-WindowsFeature -Name Windows-Defender -ErrorAction SilentlyContinue | Out-Null }} catch {{}}
-# Idempotency: on a SECOND bootstrap of the same box the uninstall above has
-# already removed the Defender module, and CommandNotFoundException is a
-# terminating error per-command — -ErrorAction does not catch it under
-# $ErrorActionPreference='Stop', so a resume/re-bootstrap died rc=1 (a golden
-# rebuild refused mid-deploy). Ask first, then set.
+# Check Get-Command first: CommandNotFoundException terminates under $ErrorActionPreference='Stop' on re-bootstrap.
 if (Get-Command Set-MpPreference -ErrorAction SilentlyContinue) {{
     Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction SilentlyContinue
     Set-MpPreference -DisableIOAVProtection $true -ErrorAction SilentlyContinue
@@ -170,10 +147,7 @@ Set-NetFirewallProfile -All -Enabled True -ErrorAction SilentlyContinue | Out-Nu
 if (-not (Get-NetFirewallRule -Name sshd -ErrorAction SilentlyContinue)) {{
     New-NetFirewallRule -Name sshd -DisplayName 'OpenSSH Server (sshd)' -Enabled True -Direction Inbound -Protocol TCP -Action Allow -LocalPort 22 | Out-Null
 }}
-# Every CCDC blue team administers Windows over RDP, so it must exist even on a
-# competition that does not plant an "RDP misconfig": the template ships RDP
-# disabled and the rule group disabled, and without both the scored Tcp dial
-# (and a human's mstsc) is filtered (live: cde-2026 ad01/ftp01, 3389 closed).
+# Enable RDP and its firewall rules so blue teams and scoring checks can reach 3389.
 Set-ItemProperty 'HKLM:\\System\\CurrentControlSet\\Control\\Terminal Server' -Name fDenyTSConnections -Value 0 -ErrorAction SilentlyContinue
 Set-Service -Name TermService -StartupType Automatic -ErrorAction SilentlyContinue
 Start-Service -Name TermService -ErrorAction SilentlyContinue
@@ -194,9 +168,7 @@ Enable-NetFirewallRule -Name RemoteDesktop-UserMode-In-TCP,RemoteDesktop-UserMod
     if rc != 0:
         raise RuntimeError(f"vmid {vmid}: bootstrap script failed (rc={rc}): {err or out}")
     if features:
-        # Feature installs stay InstallPending until a real restart; the agent
-        # answers during the shutdown window, so wait for the BOOT TIME to change
-        # rather than for the first reply (live: ad01 inherited pending features).
+        # Feature installs stay InstallPending until reboot; wait for boot time to change since the agent answers during shutdown.
         before = _windows_boot_time(node, vmid)
         try:
             guest_agent_exec_windows(node, vmid, "Restart-Computer -Force", timeout=60)

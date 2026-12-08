@@ -1,11 +1,8 @@
 """Pre-T0 proof that declared feeds are actually indexing in each team's own tools.
 
-run-14ac7f14: provisioning looked complete, and the event nearly fired with ZERO
-Windows events on every head — UFs had been stripped pre-T0, the index existed but
-held nothing, and no gate could notice. A comp declares what must be flowing in
-telemetry.json; each entry asks the team's own box to query its local ingest API
-(REST oneshot) over a freshness window and read a count field back. No telemetry.json
-= nothing declared = informational skip (comps without a log pipeline stay verifiable).
+A comp declares what must be flowing in telemetry.json; each entry asks the team's own box
+to query its local ingest API (REST oneshot) over a freshness window and read a count field
+back. No telemetry.json = nothing declared = informational skip.
 
 Schema (competitions/<comp>/telemetry.json) — credentials here must be TEAM-KNOWN
 packet-grade values; this file rides in the competition repo:

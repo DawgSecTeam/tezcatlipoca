@@ -1,10 +1,4 @@
-"""The one nakon stage-runner and failure ledger every plant path shares.
-
-Deploy phases 4/6/7 and every redeploy mode used to carry their own copy of "read the stage
-file, build the bundle, filter to the machines we mean, run nakon, merge the failures into
-state". Four copies drifted (one overwrote the tally, one never recorded coverage), so the
-sequence lives here once and the callers only pick the stage and the machines.
-"""
+"""Shared nakon stage-runner and failure ledger for deploy and redeploy paths."""
 
 import json
 from pathlib import Path

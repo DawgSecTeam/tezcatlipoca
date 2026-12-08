@@ -115,10 +115,7 @@ def fix_dns_on_boxes(targets, ctx):
                 print(f"    DNS fixed on {ip}")
             return True
         if ctx_platform(ctx) == "gcp":
-            # No guest-agent channel on gcp: the fallback below would query the PROXMOX API for
-            # this box's vmid and record its 500 as the reason, burying the ssh error that is
-            # the actual failure (live: run-abba4696/run-31b7d1da reported "VM 1150 is not
-            # running" for a box on no hypervisor at all).
+            # GCP has no Proxmox guest-agent fallback; report the SSH error directly.
             with PRINT_LOCK:
                 print(f"  WARNING: DNS fix failed for {ip} after 8 attempts "
                       f"({(ssh_err or '').strip()[:200]}) — no guest agent on gcp, proceeding anyway")

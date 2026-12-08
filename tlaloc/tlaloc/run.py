@@ -90,8 +90,7 @@ class Loop:
             try:
                 self.ctx.gate.ensure_command(check, self.ctx.os_of(ip) or "linux")
             except GuardrailError as exc:
-                # `kind` is emit()'s own positional; a field of that name crashed the
-                # cycle instead of skipping the artifact (live: 6 cycles lost).
+                # Use artifact_kind because `kind` is emit()'s positional argument.
                 self.log.emit("artifact_check_rejected", ip=ip,
                               artifact_kind=artifact.get("kind"), error=str(exc))
                 continue
@@ -160,9 +159,7 @@ class Loop:
         self.policy._cycle_impacts = set()
         if decision.chosen is not None:
             executed.append(self._run_candidate(decision, source=decision.source))
-            # A refused pick must not end the cycle with nothing executed: the picker
-            # chose from this same list, and a structural refusal repeats every cycle
-            # otherwise (live: 33 consecutive rotate_credlist picks, zero impacts).
+            # Fall back to the next candidate if the chosen pick is refused.
             if executed[-1] is None:
                 for fallback in candidates:
                     if fallback is decision.chosen:

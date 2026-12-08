@@ -64,13 +64,7 @@ def load_competition_spec(ctx, comp_dir):
 
 
 def load_prior_deploy_state(ctx, comp_dir, from_phase):
-# Read the competition's state document into `ctx` and decide whether this is a resume.
-#
-#     A range deployed before the estate document existed has only the legacy files: fold
-#     them into the document once, here, so every later read sees one shape. A corrupt
-#     document raises from EstateState.load (it holds this competition's secrets and VM
-#     ownership, so it is never silently reset); the refusals that depend on state content
-#     are gates.check_resume_gates, which prepare() runs right after this.
+    # Corrupt state raises from EstateState.load (never silently reset); content gates run in check_resume_gates.
     ctx.state_path = estate_state.state_path(comp_dir)
     ctx.previous_state = estate_state.load_flat(comp_dir)
     ctx.resuming = from_phase > 1

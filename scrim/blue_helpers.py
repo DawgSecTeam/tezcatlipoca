@@ -113,8 +113,7 @@ exec python3 "$(dirname "$0")/score.py"
 SUBMIT_INJECT = """#!/usr/bin/env bash
 cd "$(dirname "$0")"; source ./scrim.env
 submit() { curl -s --max-time 30 -b "$JAR" -F "file=@$2" -X POST "http://$ENGINE_IP/api/injects/$1/submit"; }
-# Real JSON parse, not a substring probe: an inject whose body legitimately contains the
-# text "error" used to trigger a pointless re-login (the driver has the same fix).
+# Parse JSON rather than substring-matching "error" in inject payloads.
 is_error() {
   python3 -c 'import json,sys
 try: d = json.loads(sys.stdin.read())

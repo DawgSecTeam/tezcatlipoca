@@ -44,10 +44,6 @@ def _matrix_gate(ctx):
             problems.append(
                 f"{box['name']}: last_octet {box['last_octet']} shifts to "
                 f".{int(box['last_octet']) + 1} on gcp, which GCE reserves (.254/.255)")
-    # Windows boxes: the boot-time channel IS implemented (windows_startup_script bakes
-    # the proxmox bootstrap contract into windows-startup-script-ps1 metadata; the gcp
-    # guest environment runs it as SYSTEM at first boot) — a stale refusal here used to
-    # block any Windows lineup before that channel could prove itself.
     if problems:
         raise SystemExit(
             "  ERROR: this lineup is not deployable on the gcp platform:\n      - "

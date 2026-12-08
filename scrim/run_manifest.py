@@ -61,9 +61,7 @@ def record_phase(run_dir, args, phase, t0=None, comp_dir=None):
         "keep_range": bool(getattr(args, "keep_range", False)),
         "keep_templates": bool(getattr(args, "keep_templates", False)),
         "blue_watchdog": bool(getattr(args, "blue_watchdog", False)),
-        # the scrim report's max_simultaneous_down gate judges against max_concurrent_down_end here
-        # (A5: comp-declared red.pacing.* overrides the defaults — a 3-box range isn't held
-        # to a 7-box cap; run-bd70a985's 3<4 FAIL was an invented threshold)
+        # Report's max_simultaneous_down gate reads max_concurrent_down_end from here.
         "pacing": red_pacing_caps(comp_dir or _comp_dir_for(args)),
         "phase": phase,
         "updated_at": core.now_iso(),

@@ -110,9 +110,7 @@ def bootstrap_clones(ctx):
     with timed(ctx.comp_dir, 4, "wait_boxes_ssh"):
         wait_for_boxes_ssh(ctx.tf_ctx, ctx.managed_targets, timeout=300)
     with timed(ctx.comp_dir, 4, "wait_cloud_init"):
-        # A golden's FIRST boot runs unattended-upgrades through the estate's apt cache; on the
-        # shared realm that exceeded 240 s and the deploy recorded a degradation for a box that
-        # was merely slow — which the verifier then gates on (live 2026-11-28, tiny-linux).
+        # 900s allows slow unattended-upgrades on first boot through the apt cache.
         wait_for_cloud_init(ctx.tf_ctx, ctx.managed_targets, timeout=900)
     # The clone's cloud-init rewrites resolv.conf/sudoers state; auth then DNS then apt is
     # the order the DNS fix's sudo calls need (docs/architecture.md phase 4).

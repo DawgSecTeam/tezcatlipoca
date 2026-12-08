@@ -91,9 +91,7 @@ def check_services(base_url, admin_session, teams, strict, expected_names=frozen
             all_up = False
             continue
         if services is None:
-            # A range that has never been STARTED has no scoreboard rows at all — the engine
-            # runs the same pins as preflight rounds into their own tables (null here is not
-            # "pins missing"; cde-2026 run-84c0e45d). Read preflight before blaming the estate.
+            # A range that has not started has no scoreboard rows; fall back to preflight rounds.
             if pf is _UNSET:
                 try:
                     pf = admin_session.get(f"{base_url}/api/engine/preflight", timeout=10).json()
@@ -141,11 +139,7 @@ def check_services(base_url, admin_session, teams, strict, expected_names=frozen
               "exit code")
     detail = f"{'UP' if all_up else 'some DOWN/unscored'} " \
              f"({'query ok' if query_ok else 'query failed'})"
-    # A held range (the dashboard's default deploy) has never run a round, so it has no
-    # service rows anywhere — not even the preflight fallback on an engine without that
-    # route. Its pins are unknowable yet, not missing; grading them FAIL red-flags a
-    # healthy prepared range (live: run-014b473b, all 10 pins "missing" on a range that
-    # had not started).
+    # A held range has not run a round yet, so missing service rows mean unstarted, not missing pins.
     started = None
     if expected_names and not any_service:
         try:
@@ -174,8 +168,6 @@ def check_services(base_url, admin_session, teams, strict, expected_names=frozen
         if extras:
             print(f"  WARN  scoreboard services not derived from box_services.json: {', '.join(extras)}")
     out = [bool_gate(name, all_up, detail, gating=strict, label="services")]
-    # A failing pin gate must name what never registered: "12 pinned checks" reads as a count,
-    # not a verdict (live: scrim-one pre-T0 verify, where only the console named the services).
     pins = _pins_status(pins_ok, f"{len(expected_names)} pinned checks" if pins_ok
                         else f"missing: {', '.join(missing)}")
     if pins:

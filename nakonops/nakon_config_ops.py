@@ -170,9 +170,7 @@ def generate_nakon_config(teams, boxes, difficulty, comp_dir, box_password, box_
         machines.append({
             "id": i,
             "name": f"{box['name']}-team{team['identifier']}",
-            # The same address plan the deploy targets use — a plant dialled the engine (.2)
-            # and its neighbour box when this was a bare plan (live 2026-11-29, scrim-one-gcp
-            # phase 6: mail01's configs landed on web01).
+            # Match the platform's actual box addressing so plants target the right host.
             "ip": box_ip(team["identifier"], box, platform),
             "os": box["template"],
             "user": WINDOWS_ADMIN_USER if windows else box_username,

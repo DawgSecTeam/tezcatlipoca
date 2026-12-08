@@ -62,11 +62,7 @@ def engine_status(session, base_url):
     return r.json()
 
 
-# a --hold-start deploy leaves tlaloc installed and DISABLED (a held range must sleep —
-# run-14ac7f14's held deploy had red stripping freshly-provisioned forwarders hours before
-# T0, and an enabled unit would also arm itself on the next reboot, which a prepared reset is
-# one of); releasing the hold is the moment red begins. Returns 1 when red did NOT
-# come up, so `start` tells the operator to intervene rather than open red-less.
+# Releases a --hold-start deploy's disabled tlaloc unit at T0; returns 1 if red fails to start.
 def release_held_red(state):
     if not state.get("red_loop_held"):
         return 0
@@ -89,12 +85,7 @@ def release_held_red(state):
 
 
 def start_engine_clock(comp_dir, engine_ip=None):
-    """Flip the scoring engine from preflight to scored rounds. The preflight loop runs the same
-    pins but records nothing, so a range whose clock was never started plays an event against an
-    empty scoreboard: --hold-start defers the flip to `competition-ops start`, and a --skip-deploy
-    scrim never walks that door either — each half is correct and their combination ran 90 silent
-    minutes (cde-2026 run-7998e766: blue cycles rc=0, engine still competition_started:false at
-    T0+5). Idempotent; a live range just reports already-started."""
+    """Idempotently flip the scoring engine from preflight to scored rounds."""
     return cmd_start(SimpleNamespace(engine_ip=engine_ip, scoring_password=None), comp_dir)
 
 

@@ -14,8 +14,7 @@ class WorkerDiedError(RuntimeError):
 # it and capture/teardown race the live cycle. Worst case: one CYCLE_TIMEOUT (no retry once stop is set)
 WORKER_JOIN_BUDGET = core.CYCLE_TIMEOUT + 120
 
-# but joining by a whole-cycle bound let a 25-min event reach capture at minute 50 (caught live:
-# the join waited a cycle started at T+5); past the deadline only this grace is needed
+# Grace window past the event deadline before stopping joins.
 EVENT_END_GRACE = 120
 
 

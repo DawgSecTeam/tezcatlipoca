@@ -1,13 +1,4 @@
-"""Slot reservations: make "this vmid is mine" survive the race between preflight and clone.
-
-Preflight reads Proxmox; between that read and the first clone another deploy can claim a
-just-freed vmid (2026-10-26: a destroyed range's vmid 2000 was taken in the gap and the next
-deploy was refused on a slot it had itself released). The ledger is a flock-guarded JSON file,
-so two deploys cannot both see the same slot free. Entries expire, and they are keyed by comp
-dir so a resume re-claims its own slots instead of colliding with itself.
-
-Host-local by design: the only processes competing for slots are the deploys this host runs.
-"""
+"""Host-local flock-guarded slot ledger preventing concurrent deploys from claiming the same vmid."""
 
 import fcntl
 import json

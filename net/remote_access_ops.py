@@ -34,11 +34,7 @@ TAILSCALE_INSTALL_CMD = (
 TAILNET_SRC = "100.64.0.0/10"
 INFRA_USER_DEFAULT = "cyberrange-infra"
 POLICY_STATE_FILE = "/home/sysadmin/headscale/config/tezcatlipoca-remote-access.json"
-# Two views of ONE file: the host's /home/sysadmin/headscale/config is the container's
-# /etc/headscale (docker mount). Reads/writes go through the HOST path (the SSH helper
-# lands on the host, where the container path does not exist — run-43b70a7f); the
-# headscale CLI runs INSIDE the container (docker exec), so its --file argument must be
-# the container path (run-ecd1bb6f: a host path there reads as missing).
+# Host path is used over SSH; container path is passed to `docker exec headscale ... --file`.
 POLICY_FILE = "/home/sysadmin/headscale/config/acl.hujson"
 POLICY_FILE_IN_CONTAINER = "/etc/headscale/acl.hujson"
 
@@ -51,8 +47,7 @@ def _team_user(policy_key, identifier):
 
 
 def router_node_name(comp_id, run_id=""):
-    # A competition name with a space ("CDE 2026") is not a hostname; tailscale
-    # rejects it outright (live: cde-2026 deploy, 2026-10-19).
+    # Tailscale rejects hostnames containing spaces.
     suffix = "".join(c for c in str(run_id or "").lower().removeprefix("run-")
                      if c in "0123456789abcdef")[:8]
     return f"eng-{comp_slug(comp_id)}-{suffix}" if suffix else f"eng-{comp_slug(comp_id)}"
@@ -77,13 +72,8 @@ def _strip_hujson(text):
 
 
 def _read_live_grants():
-    # Grants in the LIVE policy that this module did not generate (i.e. not the
-    # full-access row and not comp-* rows): club-wide grants such as
-    # team-friends/alumni -> 192.168.100.0/24. render_policy used to regenerate
-    # the file from scratch and silently drop them (2026-10-23: 3rd occurrence,
-    # team-friends default-DENIED until hand-restored) — so every re-apply now
-    # re-emits them verbatim. A read failure is fatal: rendering without them
-    # would just re-strip the policy.
+    # Preserve externally-managed grants (anything other than full-access and comp-*) verbatim;
+    # fail closed if the live policy cannot be read so re-rendering never strips them.
     policy = _read_live_policy()
     groups = {name: members for name, members in (policy.get("groups") or {}).items()
               if name != "group:full-access"}
@@ -92,15 +82,8 @@ def _read_live_grants():
         srcs = g.get("src", [])
         if "group:full-access" in srcs or any(s.startswith("comp-") for s in srcs):
             continue  # this module owns those rows
-        # A group the live policy no longer DEFINES cannot be re-emitted -- headscale
-        # refuses the entire file ('group not defined in policy: group:alumni'). But a
-        # grant often names SEVERAL groups in one row (the club row is
-        # ["group:team-friends", "group:alumni"] -> 192.168.100.0/24), so dropping the
-        # row because ONE name is gone silently revokes the survivors' access -- exactly
-        # the regression this function exists to prevent (2026-10-23: team-friends
-        # default-DENIED until hand-restored). Narrow the row instead: keep every source
-        # that still resolves, drop only the dead names, and drop the row only when
-        # nothing is left (a grant with no source can never match).
+        # Narrow multi-group grants to groups still defined in the live policy (headscale refuses
+        # undefined groups), dropping the whole row only if no live source remains.
         live_srcs = [s for s in srcs if not s.startswith("group:") or s in groups]
         dead = [s for s in srcs if s not in live_srcs]
         if dead:
@@ -145,11 +128,7 @@ def render_policy(full_access_users, comps, preserved_grants=None, preserved_gro
     out.append("  // full-access grant preserves that for the pre-existing users.")
     users = ", ".join(f'"{u}"' for u in full_access_users)
     group_rows = [f'"group:full-access": [{users}]']
-    # A preserved grant may name a group the live file never defined (the roster and the
-    # groups block are edited by different hands). headscale refuses the whole policy for an
-    # undefined group -- 'group not defined in policy: "group:alumni"' (run-06274eab) -- so
-    # every group a grant references is defined here, defaulting to no members. Undefined and
-    # empty mean the same thing to headscale, so this cannot grant anyone access.
+    # Ensure every group referenced by a preserved grant is defined (headscale refuses undefined groups).
     definitions = dict(preserved_groups or {})
     for grant in (preserved_grants or []):
         for src_name in grant.get("src") or []:
@@ -157,13 +136,7 @@ def render_policy(full_access_users, comps, preserved_grants=None, preserved_gro
                 definitions.setdefault(src_name, [])
 
     for name, members in sorted(definitions.items()):
-        # An EMPTY group must render as [] — the members form carries a trailing comma
-        # ([m,] for huJSON leniency) which degenerates to [,] when empty, and huJSON
-        # refuses that ("invalid character ',' at start of value", run-ee52bf26).
-        # Dropping the group instead stranded every grant naming it ("group not
-        # defined in policy", run-e9fdca98). An empty group is VALID headscale
-        # (verified live: {"group:alumni": []} passes policy check), so it stays,
-        # written without the trailing comma.
+        # Empty groups must render as [] (no trailing comma) so huJSON and headscale both accept them.
         row = ", ".join(f'"{m}"' for m in members)
         group_rows.append(f'"{name}": [{row}]')
     out.append("  \"groups\": {" + ", ".join(group_rows) + "},")
@@ -307,10 +280,7 @@ def _hs_ssh(cmd, password, input_text="", timeout=90, check=True, capture=True):
     argv = ["sshpass", "-p", password, "ssh",
             "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=15",
             f"{env['TEZ_HEADSCALE_SSH_USER']}@{env['TEZ_HEADSCALE_SSH_HOST']}", cmd]
-    # The headscale host is across the lab's WAN, which flaps for tens of seconds at a time: an
-    # ssh transport failure (255) here killed a deploy that had already built its engine
-    # (run-14b03417). Retry transport failures only — a wrong password or a refused command is
-    # not a flap and must fail immediately.
+    # Retry SSH transport failures (255) on WAN flaps; fail immediately on auth/command errors.
     for attempt in range(1, _HS_SSH_ATTEMPTS + 1):
         r = subprocess.run(argv, input=input_text, text=capture, capture_output=capture,
                            timeout=timeout, check=False)
@@ -677,10 +647,7 @@ def verify_remote_access(state, comp_id, planned_identifiers):
     required_routes = {team_subnet(i) for i in planned_identifiers}
     if ra.get("engine_ip"):
         required_routes.add(f"{ra['engine_ip']}/32")
-    # autoApprovers act on the advertisement, not before it: a read taken straight after the
-    # deploy's `tailscale set --advertise-routes` can precede approval and read a healthy router
-    # as unapproved (live 2026-11-28, tiny-linux: verify failed the team subnet, and the same
-    # node showed it SERVING minutes later).
+    # Wait briefly for autoApprovers to approve newly advertised routes.
     deadline = time.time() + ROUTE_SETTLE_S
     while True:
         try:
@@ -691,10 +658,7 @@ def verify_remote_access(state, comp_id, planned_identifiers):
         if not ours:
             problems.append(f"router node '{ra.get('router_node')}' not registered")
             break
-        # A rebuilt engine re-enrolls as a NEW headscale node and the old registration survives
-        # under the same hostname; the router this deploy made is the one advertising this run's
-        # subnets (live 2026-11-28, tiny-linux: a stale offline 121-run node shadowed the live one,
-        # whose /24 was SERVING).
+        # Prefer nodes advertising this run's routes so stale registrations under the same hostname don't shadow it.
         current = [e for e in ours
                    if required_routes & set(e.get("available_routes") or [])]
         serving = set().union(*(set(e.get("subnet_routes") or []) for e in current or ours))

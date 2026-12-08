@@ -14,8 +14,7 @@ AGENT_BY_OS = {"linux": "poseidon", "windows": "apollo"}
 # the agent a literal `{"command": ...}` line. Each agent runs a script through its own
 # command.
 SCRIPT_COMMAND = {"apollo": "powershell", "poseidon": "shell"}
-# An empty `commands` list ships only the bootstrap set for apollo (live: the DC callback
-# had no powershell/shell, so every Windows tasking failed); poseidon ignores it.
+# An empty `commands` list ships only the bootstrap set for apollo; poseidon ignores it.
 AGENT_COMMANDS = {"apollo": ["powershell", "shell"]}
 # selected_os must match the payload type's capitalised supported_os; "linux" is rejected.
 OS_NAME = {"linux": "Linux", "windows": "Windows", "macos": "macOS"}

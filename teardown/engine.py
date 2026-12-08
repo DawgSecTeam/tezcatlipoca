@@ -128,9 +128,7 @@ class TeardownEngine:
 
         import providers
         if providers.platform_from_state(self.ctx.comp_dir) == providers.GCP:
-            # The PVE inventory lists PVE guests, so on a gcp range it proves nothing —
-            # a --teams-only teardown reported the estate clean with every box standing
-            # (live 2026-11-29, scrim-one-gcp). The label listing is the proof there.
+            # Verify cleanliness against GCP label listings; PVE inventory does not cover GCP resources.
             from providers.gcp import pipeline as gcp_pipeline
             problems += gcp_pipeline.standing_owned(
                 self.ctx.ownership.comp, self.ctx.ownership.run_id, full=self.ctx.full)

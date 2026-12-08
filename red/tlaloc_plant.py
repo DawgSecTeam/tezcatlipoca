@@ -32,10 +32,7 @@ def plant_assume_breach(ctx, *, runner=None, ssh_key=None, mythic=None,
     from infra.ownership import Ownership
     from red import gaia_ops, red01_ops, sliver_ops
     comp_dir = Path(getattr(ctx, "comp_dir"))
-    # The workspace directory is not an identity: a dashboard run's comp dir is "comp" while the
-    # competition is "scrim-one", so the same range named its state two ways and a seeded
-    # .tlaloc-state from a manual run refused the deploy as cross-event state (live: scrim-one,
-    # run-5882173c). tlaloc state is keyed by the competition's own name everywhere.
+    # Key tlaloc state by competition name, not workspace directory name.
     comp_id = getattr(ctx, "comp_id", None) or competition_name(comp_dir)
     block = red_block(comp_dir)
     problems = validate_red_block(block)
@@ -137,9 +134,7 @@ def plant_assume_breach(ctx, *, runner=None, ssh_key=None, mythic=None,
                       "callback_host": callback_host}
     elif use_sliver:
         plan = sliver_ops.c2_plan(comp_dir, red_ip=red_ip, comp_id=comp_id)
-        # A gcp box's public address is 1:1 NAT, not an address on any interface, so daemons
-        # must BIND 0.0.0.0 while operators/generates still DIAL the public IP (bind failed
-        # with "cannot assign requested address" live 2026-11-29, scrim-one-gcp red01).
+        # On gcp the public IP is 1:1 NAT, so daemons bind 0.0.0.0 while clients dial the public IP.
         expose = getattr(ctx, "platform", "") == "gcp"
         sliver_result = sliver_ops.prepare_sliver(
             comp_dir, box_ip=plan["box"], ssh_user=RED_USER, ssh_key=ssh_key,
@@ -186,10 +181,6 @@ def plant_assume_breach(ctx, *, runner=None, ssh_key=None, mythic=None,
             print(f"  sliver      : reusing {payload_manifest['payloads']} frozen "
                   f"payload(s) already on red01")
         else:
-            # The matrix is compiled per box × transport; 'all' on a 12-box range blew
-            # past the old 7200s cap (b2d 4-team live: timeout, then the rm -rf restart
-            # looped forever). Comps can narrow transports (red.c2_prep_transports) and
-            # the cap is now hours, not minutes (red.c2_prep_timeout, default 6h).
             transports = str(compfile_value(comp_dir, "red.c2_prep_transports") or "all")
             try:
                 prep_timeout = int(compfile_value(comp_dir, "red.c2_prep_timeout") or 21600)
@@ -361,8 +352,7 @@ def _replay_account_modes(comp_dir, state, ssh_key, runner=None):
 
 
 def _wipe_arming_traces(comp_dir, state, ssh_key):
-    # The seed is event-start work now, so its logs need the wipe the deploy's used to get:
-    # without it blue reads the implant deployment straight out of auth.log.
+    # Wipe seed logs so blue cannot read implant deployment out of auth.log.
     from common.utils import load_users_config
     from guests import clean_trails
     box_username, _credlist = load_users_config(comp_dir)

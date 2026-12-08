@@ -13,9 +13,7 @@ from scrim.core import log
 # A canonical document smaller than this is a stub (the collector writes one when it finds
 # nothing), never a narrative.
 STUB_MAX_BYTES = 1024
-# Red writes its report when ITS clock ends, at the next cycle boundary — so the wait
-# must outlast one cycle, not a fixed 90 s: with a 600 s cap the report landed after
-# collection had given up and RED-TEAM.md was recorded absent (live: run-166a1729).
+# Minimum grace window for red's final report (actual wait scales with cycle_timeout).
 RED_REPORT_GRACE_SEC = 90
 RED_REPORT_POLL_SEC = 10
 
@@ -55,10 +53,7 @@ def _pull_red_files(args, files, tag=None, only_missing=False):
     for remote, local in files:
         dest = ev / local
         if only_missing and dest.exists():
-            # The teardown pull is a safety net for a FAILED first pull. Re-fetching a file the
-            # collector already hashed changes the evidence after collection: the seal then
-            # reports hash drift on files nobody touched (live: run-4c4a9507-run2, red
-            # events.jsonl + world.json).
+            # Do not overwrite already-hashed evidence during teardown fallback pulls.
             continue
         for extra in ([], (["-o", jump] if jump else [])):
             try:
@@ -237,9 +232,7 @@ def start_red_director(args):
     """Ordering hazard: booted before the day-0 seed lands, it loads an empty world.json and saves over the seed's artifact record."""
     target, common, jump = _red_ssh_ctx(args)
     unit = red_unit(args)
-    # A fresh attempt needs a FRESH window: the loop persists event_start, so a range
-    # kept up past its duration exits immediately on restart (live: cde-2026 resume).
-    # A resumed event keeps its original start.
+    # Clear persisted event_start on fresh runs so a reused range doesn't exit immediately.
     reset = ""
     if not getattr(args, "resume_event", False):
         reset = ("sudo -n python3 -c 'import json; p=\"/var/lib/tlaloc/world.json\"; "

@@ -125,7 +125,7 @@ def run_gates(args, comp_dir, ctx, teams, admin_password, boxes, base_url):
         # declared expectations the check itself couldn't parse/run are BLOCKING: an
         # unreadable telemetry.json must never read as "no expectations"
         run.add(gate_fail("telemetry", f"declared expectations unusable: {e}"))
-    print("\n  (M4 plant coverage — expected vs. actually planted, per machine)")
+    print("\n  (plant coverage — expected vs. actually planted, per machine)")
     coverage_result = state_gates.check_plant_coverage(comp_dir)
     run.add(coverage_result)
     print("\n  (tolerated failures — the deploy's degradation ledger)")

@@ -82,9 +82,7 @@ def root_cmd(cmd, fh):
     """
     if fh.get("windows"):
         return cmd  # SYSTEM label is not routable; admin rides the session
-    # Anything shell-shaped cannot ride a bare prefix: `sudo -n for u in ...` is a syntax
-    # error, and `sudo -n a; b` leaves b unprivileged. Give it one root shell and one
-    # quoted argument (live: cde-2026's apache->httpd resolution always failed this way).
+    # Wrap shell metacharacters in `sh -c` so sudo elevates the whole command.
     if _SHELL_META.search(cmd) and not cmd.startswith("sh -c "):
         cmd = f"sh -c {shlex.quote(cmd)}"
     esc = fh.get("escalation") or ""

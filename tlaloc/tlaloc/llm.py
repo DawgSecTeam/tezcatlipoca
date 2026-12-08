@@ -45,12 +45,7 @@ class LLM:
             # keep the trace for the decision path, but never hand it to prose
             if self.log is not None:
                 self.log.emit("llm_reasoning_only", chars=len(self.last_reasoning))
-            # A reasoning model spends the budget on reasoning_content FIRST: empty content
-            # with a full trace means the answer was never emitted, not that the model
-            # declined (live: the cde-2026 arbiter answered nothing at 256 tokens, so every
-            # cycle fell back to the deterministic pick). Re-ask once with room for it.
-            # Escalate a step at a time (256 -> 1024 -> 4096): one retry is not enough when
-            # the candidate list is long, and the growth itself terminates at the cap.
+            # Reasoning models spend max_tokens on reasoning_content first; escalate up to 4096 if content is empty.
             asked = int(max_tokens or self.max_tokens)
             budget = min(asked * 4, 4096)
             if budget > asked:

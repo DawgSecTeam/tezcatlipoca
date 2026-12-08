@@ -72,9 +72,7 @@ def execute(effect_id, params, ctx, *, source="deterministic", cycle=None):
                                   result.restore.get("secrets"))
     if result.ok and "unrecoverable" in effect.tags:
         result.data["unrecoverable"] = True
-    # A policy refusal is deterministic, not a failed attempt: counting it
-    # toward the per-box retry budget poisons every later service on that box
-    # (live: ssh refused twice on web01 and blocked nginx/mysql outright).
+    # Policy refusals are deterministic, not failed attempts; don't spend retry budget on them.
     if not result.ok and not refused:
         # service-specific effects scope their retry budget to the service they
         # targeted: one broken unit must not make its siblings uncandidateable

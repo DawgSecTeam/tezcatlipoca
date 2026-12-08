@@ -103,14 +103,7 @@ def run_range_teardown(args, *, evidence_done=False, red_vmid=None):
 
 
 def flush_evidence(args):
-    """A6 — evidence out before the wrecking ball.
-
-    The test folder lives inside the run's comp workspace, and that workspace is
-    destroy-bound (retention GCs the rest): run-14ac7f14's 30MB of team logs and red
-    state survived teardown only because an operator archived it by hand with minutes
-    to spare. When TEZ_EVIDENCE_DIR is set — the dashboard exports runs/<run-id>/
-    evidence — copy the test folder there before ANY destroy begins. Warn-only:
-    flushing must never block a teardown; a live range costs more than a lost log."""
+    """Copy the test folder to TEZ_EVIDENCE_DIR before teardown; warn-only so it never blocks destroy."""
     ev_dir = os.environ.get("TEZ_EVIDENCE_DIR")
     test_dir = getattr(args, "test_dir", None)
     if not ev_dir or not test_dir:

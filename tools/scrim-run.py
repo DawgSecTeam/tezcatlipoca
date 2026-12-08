@@ -1,11 +1,8 @@
 #!/usr/bin/env python3
 """Run the scrim harness from a prepared worktree.
 
-A manual run needs four things the dashboard does implicitly — the worktree, `.env`, the
-estate SSH key and the vendored nakon tree — and each missing one aborted a run in the
-2026-11-23 flash-next session (fire test read a dead box; `FileNotFoundError: vendor/nakon`;
-a scrim.env whose KEY_PATH vanished with another worktree). This builds all four, prints
-what it used, then execs `run-agent-scrim.py` with the arguments you passed.
+Prepares a worktree with `.env`, the estate SSH key, and `vendor/nakon`, prints what it used,
+then execs `run-agent-scrim.py` with the arguments you passed.
 
     tools/scrim-run.py --ref fix/scrim-core-2h --competition scrim-one-light \\
         --comp-dir /data/runs/run-x/comp --teams 2 --duration-min 30 --skip-deploy --keep-range

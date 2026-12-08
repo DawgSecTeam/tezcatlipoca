@@ -154,9 +154,7 @@ def machine_image_mark(creds, name, instance_name, labels, log=print):
     if existing is not None:
         from providers.gcp import naming
         naming.require_owned(existing, labels[naming.LABEL_COMP], labels[naming.LABEL_RUN])
-        # The mark is this plant's PRE-plant restore point, so a re-plant refreshes it — and
-        # GCE refuses the duplicate name outright (409 killed the second win02 re-plant live
-        # 2026-11-29: the adopted instance's first mark still existed).
+        # Refresh pre-plant mark on re-plant; GCE refuses duplicate machine image names (409).
         delete_machine_image(creds, name)
     compute.wait_op(creds, gapi(creds, "POST", "global/machineImages", data={
         "name": name,

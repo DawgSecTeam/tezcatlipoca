@@ -332,8 +332,6 @@ class Takedown(Effect):
             return Result(False, f"C2 tasking failed for {key}: "
                                  f"{type(exc).__name__}: {exc}")
         if not outcome.get("task_id") or not outcome.get("ok"):
-            # Surface the reason: a silent None reads as an SSH problem and hides a
-            # disabled/misconfigured channel (live: cde-2026 DC takedowns).
             return Result(False, f"C2 tasking failed for {key}: "
                                  f"{outcome.get('detail') or 'no task created'}")
         try:
@@ -363,8 +361,7 @@ class Takedown(Effect):
             rc, out, err = ctx.ssh.ssh(ip, fh["user"], fh.get("password") or "", stop,
                                        timeout=60, windows=True, key_path=fh.get("key_path"))
         except Exception:
-            # The DC's built-in Administrator can be disabled by the AD DS promotion,
-            # so the SSH login is closed while the C2 channel is live (live: cde-2026).
+            # Fall back to C2 if SSH login is closed (e.g. DC built-in Administrator disabled).
             via = self._windows_via_channel(ctx, ip, stop, check, label, expect)
             if via is not None:
                 return via

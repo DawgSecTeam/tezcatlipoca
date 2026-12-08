@@ -100,10 +100,7 @@ def has_in_path_firewall(ctx):
 
 
 def box_ip(identifier, box, platform=""):
-    # gcp's fabric owns every subnet's .1 and the engine sits at .2, so the box band starts a
-    # host later than the proxmox plan's (engine .1, first box .2). Without the shift the first
-    # box asked for the engine's own address and GCE refused with IP_IN_USE_BY_ANOTHER_RESOURCE
-    # (live 2026-11-29, scrim-one-gcp dc01).
+    # Delegate to provider because GCP reserves .1 for the fabric and .2 for the engine, shifting the box band.
     import providers
     resolved = platform if platform in providers.KNOWN else providers.PROXMOX
     return providers.resolve(resolved).box_ip(identifier, box["last_octet"])

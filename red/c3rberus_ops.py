@@ -111,7 +111,6 @@ def _api(ssh_key, red_ip, token, method, path, *, body=None, runner=None, timeou
 
 
 def _login(ssh_key, red_ip, password, *, runner=None):
-    # /login takes a JSON LoginRequest and returns {"token", "user_id"} (routes/login.py:30)
     doc = _api(ssh_key, red_ip, "", "POST", "/login",
                body={"username": DEFAULT_ADMIN[0], "password": password}, runner=runner,
                timeout=30)
@@ -126,8 +125,6 @@ def _login_or_none(ssh_key, red_ip, password, *, runner=None):
     except RuntimeError:
         return None
 
-
-# ---------------------------------------------------------------- inventory + env
 
 def _compfile(comp_dir):
     return compfile_lines(Path(comp_dir))
@@ -172,12 +169,7 @@ def render_inventory(comp_dir, box_pw, *, red_ip, fetch_source=None):
         pass
     prefix = str(_compfile(comp_dir).get("domain_prefix", "team"))
     suffix = str(_compfile(comp_dir).get("domain_suffix", ".local"))
-    # The scoring identity resolves box.scoring_password → .env → box admin, so the
-    # engine renders NO per-box scoring_password: the seeded value in .env is what
-    # the creator actually provisions on every box (AD account for domain Windows,
-    # local SAM for members, uid-0 via _provision_linux_scoring for Linux). Pinning
-    # the packet decoy pw strands the domain channel — MIRA\red_scoring LOGON_FAILURE
-    # rotation storm on members (run-fca282ee).
+    # No per-box scoring_password: .env's seeded value is what gets provisioned everywhere.
     out = {"c2_settings": {"script_server_url": f"https://{red_ip}:4000",
                            "sliver_host": red_ip, "c2_ip": red_ip},
            "scoring_account": {"username": "red_scoring", "domain": "", "enabled": True},
@@ -196,9 +188,7 @@ def render_inventory(comp_dir, box_pw, *, red_ip, fetch_source=None):
                      "os": kind, "username": box_user if kind == "linux" else ".\\Administrator",
                      "password": box_pw, "port": 22 if kind == "linux" else 5985}
             if fetch_source:
-                # HMAC fetch tokens bind to the source ip the script server sees; the
-                # lab router NATs every box, so a box_ip-signed token 401s with
-                # signature-mismatch on every fetch (run-4f784bed) — sign the NAT ip.
+                # HMAC fetch tokens bind to the NAT source IP the script server sees.
                 entry["fetch_source_ip"] = fetch_source
             if kind == "windows":
                 joined = roles.get(box["name"]) in ("dc", "member")
@@ -230,32 +220,16 @@ def render_env(comp_dir, box_pw, *, red_ip, scoring_pw):
         f"SCRIPT_ENCRYPTION_SALT={secrets.token_hex(16)}",
         "CSRF_PROTECT_MUTATIONS=false",
         f"C2_IP={red_ip}", f"SLIVER_HOST={red_ip}", "SLIVER_ENABLED=true",
-        # tlaloc's daemon already holds the stock mTLS/stage ports on red01 — ours
-        # bind offsets, or its listener create fails and the platform scores ghosts.
+        # Offset from tlaloc's stock mTLS/stage ports on red01.
         "MTLS_LISTENER_PORT=%d" % PLATFORM_LISTENER_PORTS[0],
         "STAGE_LISTENER_PORT=%d" % PLATFORM_LISTENER_PORTS[1],
         "PIVOT_LISTENER_PORT_BASE=9900",
         f"SCRIPT_SERVER_URL=https://{red_ip}:4000",
-        # combined deploy scripts ride curl+wget fetch-retry tails (~185s worst
-        # case); at the stock 120-180s window nxc kills the ssh, SIGHUP skips the
-        # result POST, and the awaited future orphans — deploy_all then NEVER
-        # completes (run-64f7c02a: 28 children parked 'running' for 45 min).
+        # Above curl+wget fetch-retry tails (~185s) so nxc doesn't SIGHUP before result POST.
         "NXC_DEPLOY_TIMEOUT=300",
-        # The installed build's put_file path (pivot + per-box putfile acquires)
-        # still uses TWO run_in_executor submissions — the single-task
-        # _acquire_both fix covers _run only. Under a full deploy-all the
-        # acquire pool (NXC_MAX_CONCURRENT+20 threads) fills with stage-1
-        # holders and stage-2 acquires starve: zero nxc, zero timeouts, forever
-        # (run-dfccb687 froze 17:37 with 40/40 threads parked; the fork's own
-        # wrapper.py comment logs the identical 2026-06-20 incident). Pool =
-        # limit+20, so a bigger limit leaves free threads for release paths;
-        # real exec concurrency stays capped by PER_BOX=10 x 8 boxes either way.
+        # Pool is limit+20; keep high enough that two-stage put_file acquires cannot starve.
         "NXC_MAX_CONCURRENT=140",
-        # per-box 3 (template tail) makes box slots < putfile(1)+exec demand,
-        # but 12 overshoots sshd's MaxStartups (10:30:100): the 11th concurrent
-        # handshake gets cut mid-banner — nxc logs 'Unknown SSH Version,
-        # skipping' (exit 0, invisible to retries-as-auth-failures). 8 sits
-        # safely under the drop threshold with room for the putfile slot.
+        # Under sshd MaxStartups (10:30:100) while leaving room for putfile + exec slots.
         "NXC_MAX_CONCURRENT_PER_BOX=8",
         "SLIVER_CFG_PATH=./sliver_operator.cfg",
         "RED_SCORING_ENABLED=true", "RED_SCORING_USERNAME=red_scoring",
@@ -264,24 +238,18 @@ def render_env(comp_dir, box_pw, *, red_ip, scoring_pw):
         f"DEFAULT_LINUX_USERNAME={box_user}", f"DEFAULT_LINUX_PASSWORD={box_pw}",
         "NXC_TIMEOUT=180",
         "CRED_REVALIDATION_INTERVAL_MINUTES=30",
-        # keep the event pristine until the harness flips the first two at T0: boot
-        # loops otherwise touch every box the moment the backend comes up.
+        # Keep box-touching loops off until T0.
         "SA_COLLECTION_ENABLED=false", "NMAP_HEALTH_ENABLED=false",
         "CRED_REVALIDATION_ENABLED=false", "PIVOT_KEEPALIVE_ENABLED=false",
         "DISPLAY_TIMEZONE=America/New_York", "LOG_LEVEL=INFO",
         "SLACK_ENABLED=false", "TEAMS_WEBHOOK_ENABLED=false",
     ]
-    # last-wins dedup: dotenv reads the LAST value of a duplicate key, so an
-    # override appended after the template's own line is silently shadowed
-    # (that is how NXC_MAX_CONCURRENT=140 became a dead knob under 8e22's
-    # convoy). Collapse by key, keeping our latest intent.
+    # Last-wins dedup so duplicate keys don't shadow overrides in dotenv.
     seen = {}
     for ln in lines:
         seen[ln.split("=", 1)[0]] = ln
     return "\n".join(seen[k] for k in seen) + "\n"
 
-
-# ---------------------------------------------------------------- install + plant
 
 def install(ssh_key, red_ip, *, comp_dir, box_pw, scoring_pw, runner=None):
     boot = BOOTSTRAP.read_text().replace("__REPO_URL__", repo_url(comp_dir))
@@ -306,11 +274,7 @@ def install(ssh_key, red_ip, *, comp_dir, box_pw, scoring_pw, runner=None):
 
 
 def wait_backend(ssh_key, red_ip, *, runner=None, timeout_s=1500):
-    """Both served faces must answer before a stage proceeds: the API gate alone
-    let deploys race the script server, which the backend supervises and which
-    comes up MINUTES later (the fetch-source probe's 'saw nothing' on warm
-    servers — run-f9b92d32/94316d50/cc86fe06). Any HTTP code from :4000 counts;
-    we only require the port to speak."""
+    """Wait until both the API (:3000/docs) and supervised script server (:4000) answer."""
     deadline = time.time() + timeout_s
     last = ["", ""]
     while time.time() < deadline:
@@ -334,9 +298,6 @@ def _wait_task(ssh_key, red_ip, token, task_id, *, runner=None, timeout_s=2400):
     while time.time() < deadline:
         doc = _api(ssh_key, red_ip, token, "GET", f"/c2/tasks/{task_id}", runner=runner,
                    timeout=30)
-        # the platform's own vocabulary (task_tracker.py: pending -> running ->
-        # done/failed/cancelled) — "completed" was a guess that stalled a finished
-        # preflight for its whole 2400s budget (live run-54d28d56, 2026-11-13)
         if doc.get("status") in ("done", "failed", "cancelled", "completed", "error"):
             return doc.get("status")
         time.sleep(15)
@@ -344,14 +305,7 @@ def _wait_task(ssh_key, red_ip, token, task_id, *, runner=None, timeout_s=2400):
 
 
 def _provision_linux_scoring(ssh_key, red_ip, inv_doc, box_pw, scoring_pw, *, runner=None):
-    """The platform's scoring contract (config.py RED_SCORING): a password-auth'd
-    uid-0 account on Linux — its IOC deploys are plain nxc put-files, so root
-    parity is structural. The packet's uid-1010 decoy authenticates but cannot
-    write System32//usr/local (Errno 13; runs 666952e9/702607be/da75e935), and a
-    second uid-0 account is PAM-refused under the goldens' prohibit-password
-    sshd. So: pin red_scoring to uid 0 with the seeded scoring password (direct
-    passwd edit — usermod refuses a uid-0 account sharing PID1) + a scoped
-    PermitRootLogin drop-in. Convergent/idempotent."""
+    """Pin red_scoring to uid 0 with the seeded scoring password and PermitRootLogin drop-in."""
     script = (
         "python3 -c \"import re;L=open('/etc/passwd').read();"
         "L=re.sub(r'^red_scoring:[^:]*:[^:]*:[^:]*:[^:]*:[^:]*:[^:]*$',"
@@ -373,9 +327,7 @@ def _provision_linux_scoring(ssh_key, red_ip, inv_doc, box_pw, scoring_pw, *, ru
                      f"{shlex.quote('sudo -n bash -c ' + shlex.quote(script))}",
                      runner=runner, timeout=120, check=False)
             out = (r.stdout or "") + (r.stderr or "")
-            # success = the sentinel echoed only when uid==0 — nxc colorizes and
-            # prefixes lines, so parsing its formatted tail fooled endswith("0") on a
-            # PROVISIONED box (trailing ANSI reset, run-f206355b).
+            # Strip ANSI codes from nxc output before checking the sentinel.
             clean = _re.sub(r"\x1b\[[0-9;]*m", "", out)
             if "TEZPROVOK" not in clean:
                 raise RuntimeError(f"linux scoring provisioning failed on {box['ip']}: "
@@ -401,13 +353,7 @@ def cred_preflight(ssh_key, red_ip, token, team_nums, *, runner=None):
 
 
 def _healthy_box_count(per):
-    """How many box IPs carry a real catalog. Size is legitimately per box TYPE — a Windows
-    DC carries 44 where a linux member carries 58 (cde-2026 run-84c0e45d) — so the estate
-    MEDIAN may only LOOSEN the floor for a small-but-complete catalog, never tighten it past
-    the 12-row floor: max(12, int(0.8*58)) = 46 refused two COMPLETE domain controllers, and
-    the same wrong rule then refused a healthy 449-row estate at a --skip-deploy scrim's
-    ensure-live (run-571515bf), one function away from where it was fixed. What this is for is
-    a box whose deploys all died — run-3f39134d, 0 active rows. ONE rule, both call sites."""
+    """Count box IPs carrying a real catalog; median only loosens the 12-row floor."""
     if not per:
         return 0
     _med = sorted(per.values())[len(per) // 2]
@@ -415,8 +361,7 @@ def _healthy_box_count(per):
 
 
 def plant(ssh_key, red_ip, token, team_nums, *, comp_dir=None, runner=None):
-    """Build the catalog and deploy it — c3rberus's assume-breach. Pre-competition
-    state accepts deploy-all without the RUNNING confirm flag."""
+    """Build and deploy the day-0 IOC catalog."""
     doc = _api(ssh_key, red_ip, token, "POST", "/admin/build-all-iocs",
                body={"include_implants": True, "force": False, "team_nums": team_nums},
                runner=runner, timeout=60)
@@ -427,9 +372,7 @@ def plant(ssh_key, red_ip, token, team_nums, *, comp_dir=None, runner=None):
     if not doc.get("task_id"):
         raise RuntimeError(f"deploy-all-iocs refused: {doc}")
     status = _wait_task(ssh_key, red_ip, token, doc["task_id"], runner=runner, timeout_s=5400)
-    # Settle poll: the parent task flips done while stragglers are still being
-    # stamped active; a single immediate read under-counted 3 boxes and refused
-    # a fully-planted estate (run-8ec19d10 — 5/8 at read, live-checked 8/8).
+    # Wait for active-row count to settle; parent task can finish before stragglers stamp active.
     rows, prev = [], None
     for _round in range(18):
         resp = _api(ssh_key, red_ip, token, "GET", "/c2/iocs/deployed", runner=runner)
@@ -439,10 +382,7 @@ def plant(ssh_key, red_ip, token, team_nums, *, comp_dir=None, runner=None):
             break
         prev, _ = sig, sig
         time.sleep(10)
-    # deploy-all-iocs returns per box, under a dict wrapper — the old bare
-    # len(list) read 0 on EVERY run while a 1107-row catalog sat planted.
-    # Self-heal first: failed rows get exactly one operator-style redeploy pass
-    # (the same /redeploy the red lane drives live), then the ledger re-settles.
+    # One redeploy pass for failed rows, then re-settle.
     dead = [r for r in rows if r.get("status") == "failed" and r.get("id")]
     if dead:
         print(f"  c3rberus    : {len(dead)} failed rows — redeploying once "
@@ -462,49 +402,29 @@ def plant(ssh_key, red_ip, token, team_nums, *, comp_dir=None, runner=None):
             time.sleep(10)
     per = Counter(r.get("box_ip") for r in rows if r.get("status") == "active")
     planted = sum(per.values())
-    # Catalog size is legitimately per-box-type (a DC carries 24 where a linux db01
-    # carries 35 — cde-2026 run-84c0e45d). Grading the small box against the estate's
-    # MEDIAN refused a fully-planted estate: int(0.8*35) = 28 > 24, so two complete
-    # DCs read as "not planted" and the gate said 6/8. The median may only ever LOOSEN
-    # the test (a tiny-but-complete estate), never tighten it past the floor. What this
-    # is for is a box whose deploys all died — run-3f39134d, 0 active rows.
     healthy_boxes = _healthy_box_count(per)
     want = 2 * len(_boxes(comp_dir)) if comp_dir else 8
     print(f"  c3rberus    : deploy-all-iocs {status}; {planted} active rows, "
           f"{healthy_boxes}/{want} boxes carry a catalog")
     if status not in ("done", "completed") and healthy_boxes < want:
-        # never stamp a half-planted catalog as the day-0 baseline (run-3f39134d:
-        # 21 windows deploys died on an unprovisioned scoring account)
         raise RuntimeError(f"deploy-all-iocs ended {status} with only "
                            f"{healthy_boxes}/{want} catalog-carrying boxes")
     if status not in ("done", "completed"):
-        # the parent grades itself per IOC (run-24737a0d: 'failed' over 21
-        # stragglers — mostly windows IOCs fighting still-running day-1 images
-        # from earlier eras — while every box kept its >=25-row catalog). The
-        # estate is planted; the operator re-plants deploy_failed rows live.
         print("  c3rberus    : WARNING tolerating per-IOC stragglers "
               "(re-deploy via /c2/iocs/deployed/<id>/redeploy during the event)")
     return planted
 
 
 def _probe_fetch_source(ssh_key, red_ip, comp_dir, box_pw, *, runner=None):
-    """What source ip does the script server actually see a box fetch come from?
-    The lab router NATs every box LAN->lab, and HMAC fetch tokens bind to that
-    observed ip — a box_ip-signed token 401s signature-mismatch on EVERY deploy
-    fetch (run-4f784bed). Ask live rather than trusting any constant."""
+    """Probe the NAT source IP the script server sees from a box fetch."""
     box_user = "blueteam"
     try:
         box_user = json.loads((Path(comp_dir) / "users.json").read_text()).get(
             "box_username", box_user)
     except (OSError, ValueError):
         pass
-    # Candidate passwords, most-published first: the packet box_pw is what the
-    # box stamp applied; state's secrets.box_password can be a mint that was
-    # never stamped (run-1f59bd06: the hop died at LOGON_FAILURE in silence for
-    # 15 minutes because the probe could only try the phantom).
+    # Published packet passwords first; state secrets may hold an unstamped mint.
     cands = []
-    # published packet first — it is the credential the stamp applied (inputs.py:
-    # passwords.json outranks state everywhere else; the probe must agree)
     try:
         _pk = json.loads((Path(comp_dir) / "passwords.json").read_text())
         for _v in ([_pk.get("box_password")] + list((_pk.get("box_creds") or {}).values())):
@@ -537,21 +457,11 @@ def _probe_fetch_source(ssh_key, red_ip, comp_dir, box_pw, *, runner=None):
         break
     else:
         raise RuntimeError("no linux box to probe for the fetch source")
-    # a Bearer-less GET 401s BEFORE the (logged) HMAC check — send a syntactically
-    # valid junk token so the request travels the same signature-mismatch path a
-    # real deploy fetch does, which is what records client= in the log.
-    # RETRY: :4000 is served by the backend but lags its readiness by tens of
-    # seconds after a restart, and a cold nxc negotiation adds another 30s — the
-    # single-shot probe failed twice on a WARM server the manual repro proved
-    # correct (run-94316d50). Each attempt re-tags so the log grep is exact.
+    # Send a syntactically valid junk Bearer token so the HMAC path logs client=; retry while :4000 warms.
     nat = ""
     for attempt in range(10):
         tag = "zz" + secrets.token_hex(6)
         exp = int(time.time()) + 600
-        # diagnostics-first: the hop's stderr goes to a file (not /dev/null) and
-        # the local :4000 listener answers too, so a retry failure names WHICH
-        # leg died instead of implying the server (three runs starved on the
-        # silent 2>&1 — run-1f59bd06)
         hop_pw = next((c for c in cands if c), box_pw)
         r = _ssh(ssh_key, red_ip,
                  f"nxc ssh {ip} -u {box_user} -p {shlex.quote(hop_pw)} -x "
@@ -606,11 +516,7 @@ def _bootstrap_admin(ssh_key, red_ip, seed, admin_pw, scoring_pw, seeded, runner
         if login is not None:
             token, user_id = login
         else:
-            # seed-carried password refused: rebuilt platform (or lost rotation).
-            # Re-establish from the fresh DB and rotate BACK to the seeded value,
-            # so every already-published credential stays true (run-327c994e: the
-            # destroy-and-rebuild made stale-seed the COMMON case and the tolerant
-            # path existed only in the no-seed branch).
+            # Rebuilt platform behind a stale seed: re-establish and rotate back to seeded password.
             login = (_login_or_none(ssh_key, red_ip, DEFAULT_ADMIN[1], runner=runner)
                      or _fresh_db_login())
             _tok, uid = login
@@ -655,9 +561,7 @@ def stage(comp_dir, *, ssh_key, red_ip, box_pw, runner=None, state=None):
     _ssh(ssh_key, red_ip, "sudo -n systemctl restart c3rberus-backend",
          runner=runner, timeout=60)
     wait_backend(ssh_key, red_ip, runner=runner)
-    # The seed must be on disk BEFORE anything can raise after it: a rotated admin
-    # password that was never persisted strands the platform behind credentials nobody
-    # holds (run-3a343726, parity died between rotate and write).
+    # Persist the seed before any subsequent call can raise.
     token = _bootstrap_admin(ssh_key, red_ip, seed, admin_pw, scoring_pw, seeded,
                              runner=runner)
     board = _api(ssh_key, red_ip, token, "GET", "/boxes", runner=runner)
@@ -667,11 +571,6 @@ def stage(comp_dir, *, ssh_key, red_ip, box_pw, runner=None, state=None):
         raise RuntimeError(f"c3rberus's inventory shows {sorted(missing)} missing — the "
                            "rendered inventory does not match the range")
     team_nums = list(range(1, len(_teams(comp_dir)) + 1))
-    # The platform's own pre-competition provisioning step: create the red_scoring
-    # account that EVERY IOC deploy authenticates with (the script and the deploy
-    # side resolve the password identically: seeded value in .env). The engine
-    # shipped the credential without planting the identity — every Windows deploy
-    # died LOGON_FAILURE (run-3f39134d, 2026-11-13).
     print("  c3rberus    : provisioning the scoring account on the boxes...")
     import yaml
     _provision_linux_scoring(ssh_key, red_ip, yaml.safe_load(

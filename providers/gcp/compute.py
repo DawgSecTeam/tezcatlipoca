@@ -35,9 +35,7 @@ def wait_op(creds, operation, timeout=900, poll=5.0):
     while True:
         if operation.get("error"):
             err = operation["error"]
-            # The async failures that matter arrive as errors[] entries, and a bare
-            # err.get('code') printed "None: " while the real reason sat one level down
-            # (live: IP_IN_USE listed only under errors).
+            # Async GCE failures carry their real reason under errors[], not top-level code.
             details = "; ".join(f"{e.get('code')}: {e.get('message')}"
                                 for e in err.get("errors", [])) \
                 or str(err)[:300]

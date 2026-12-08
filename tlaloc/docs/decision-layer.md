@@ -32,14 +32,14 @@ execute → record → log (bundle, answer, probabilities, theta, source, chosen
 
 ## The questions (the whole catalogue)
 
-| id | type | when | replaces (the earlier agent) |
-|---|---|---|---|
-| `next_effect` | noul per action (`A`…`H`, `HOLD`) | every cycle | 3 override gates + the fallback ladder's picks |
-| `pressure_count` | score 0–3 | every cycle | `press_impacts_per_cycle` + cap heuristics |
-| `escalate_now` | noul | every cycle | restore-streak escalation rules |
-| `command_intent` | choice: takedown/recon/persistence/benign | per LLM-authored command | `_IMPACTY_WORDS` substring sniff |
-| `step_verified` | noul | per improvised one-shot | `ok = any(rc == 0)` |
-| `blue_hunting` | noul | every `sensors.blue_hunting_every_n_cycles` | ad-hoc tempo/restore heuristics |
+| id | type | when |
+|---|---|---|
+| `next_effect` | noul per action (`A`…`H`, `HOLD`) | every cycle |
+| `pressure_count` | score 0–3 | every cycle |
+| `escalate_now` | noul | every cycle |
+| `command_intent` | choice: takedown/recon/persistence/benign | per LLM-authored command |
+| `step_verified` | noul | per improvised one-shot |
+| `blue_hunting` | noul | every `sensors.blue_hunting_every_n_cycles` |
 
 ## Reading an answer
 
@@ -56,7 +56,7 @@ execute → record → log (bundle, answer, probabilities, theta, source, chosen
   `escalate_now` / `blue_hunting` questions.
 - **`HOLD`** is a separate noul, not a choice option. Hold wins only when
   `p_hold >= theta` and `p_hold >=` every action's `p_yes`; otherwise the highest
-  action at or above theta acts, and below theta the old degradation ladder runs.
+  action at or above theta acts, and below theta the degradation ladder runs.
 
 ## The `next_effect` state and questions
 
@@ -73,13 +73,7 @@ downtime now or only protects access. `HOLD` is its own noul. The short-key →
 candidate-id map is kept in `meta.option_keys`; the candidate list remains the
 authority.
 
-Measured on 40 red event logs (453 `next_effect` decisions, Oct 15–23): the old
-8-way `choice` cleared theta 15/453 (3.8%); 0/298 passed with 8 candidates plus
-hold, median top probability 0.286. On 11 known high-value cycles the expanded
-state + per-action noul chose a high-value action **11/11**, median `p_yes`
-**0.811**, **8/11** at or above 0.6. The live probe in this change returned
-`nginx p_yes=0.865` with `input_tokens=1814`. The model's probabilities are not
-guaranteed calibrated; tune theta on range data, not on one probe.
+The model's probabilities are not guaranteed calibrated; tune theta on range data.
 
 ## Thresholds
 
@@ -109,8 +103,7 @@ per window rather than a timeout every question.
 ## Batch budget
 
 The whole request (state + questions) must fit the model's physical batch.
-**That batch is 16384 tokens** (was 512 at `--ubatch-size 512`
-when tlaloc was designed), and the endpoint states it in its own words when it
+**That batch is 16384 tokens**, and the endpoint states it in its own words when it
 refuses: `input (17783 tokens) is too large to process. increase the physical
 batch size (current batch size: 16384)`. Verified from red01's side of the wire:
 a realistic 24-box digest (5370 chars) reports 1826 input tokens and answers
@@ -119,17 +112,14 @@ reports 17783 and 500s.
 
 What that means in practice: the full digest goes out untrimmed, the full option
 list (8 candidates + `hold`) goes out, and the compaction machinery below is a
-fallback rather than the normal path. Three properties keep it safe, and all
-three were paid for on the old 512-token endpoint:
+fallback rather than the normal path. Three properties keep it safe:
 
 1. **Measured sizing, not a guess.** Token density varies by content: **~0.13-0.34
    tokens/char** for a wide, repetitive digest, **~0.55-0.93** for a compact
-   bundle of short ids and punctuation. `chars/4` is optimistic for the latter,
-   and an "≤512-token" bundle was once rejected as `input (960 tokens) is too
-   large` — silently making every cycle deterministic while every test stayed
-   green. `state/digest.py`'s `TOKENS_PER_CHAR` (0.7) is deliberately
-   conservative: over-estimating costs a compacted bundle, under-estimating
-   costs a 500.
+   bundle of short ids and punctuation. `chars/4` under-estimates compact
+   bundles and risks a 500 rejection. `state/digest.py`'s `TOKENS_PER_CHAR`
+   (0.7) is deliberately conservative: over-estimating costs a compacted bundle,
+   under-estimating costs a 500.
 2. **The bundle is built first, then the digest gets the remainder.**
    `Decider.compose()` measures the question bundle, subtracts a 24-token
    envelope margin, and sizes the digest to what is left (capped at
@@ -149,9 +139,7 @@ candidate reasons: ~577 tokens, so only a deliberately tiny endpoint hits it.
 
 `pressure_count`, `escalate_now` and `blue_hunting` are each asked as their own
 tiny call rather than bundled into the decision request — bundling them spent the
-batch twice for the same information. An uncertain `pressure_count` falls back
-to **0**, not the configured maximum: the old fallback fired the cap in 191/260
-low-confidence cycles even though the mean expected count was 1.37.
+batch twice for the same information. An uncertain `pressure_count` falls back to **0**, not the configured maximum.
 
 ## Replay
 
@@ -171,9 +159,9 @@ recorded a deterministic pick does not.
 3. write the after-action narrative.
 
 `llm.chat()` returns `content` only — a reasoning model's `reasoning_content` is
-kept on the side (`self.last_reasoning`) and never becomes prose (the earlier
-agent put raw chain-of-thought into an engagement report's executive summary that
-way). A read timeout is terminal; the identical request is never retried.
+kept on the side (`self.last_reasoning`) and never becomes prose (so raw
+chain-of-thought never leaks into reports). A read timeout is terminal; the
+identical request is never retried.
 
 ### Access-path health and C2 fallback
 

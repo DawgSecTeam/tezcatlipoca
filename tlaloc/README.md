@@ -89,8 +89,7 @@ tests/               pytest only; fixtures/comp-min + fixtures/decisions-recorde
    *judgment between bounded options* from clef; *generation* from the LLM.
 2. **One code path per concern.** One exec, one gate, one registry, one loop, one
    state file. If two components can disagree about "can I do this?", that is a
-   design bug (the earlier agent shipped six Windows exec idioms, three takedown
-   routers, three unrecoverable-mode lists and four copies of its doctrine).
+   design bug.
 3. **Infrastructure belongs to tezcatlipoca.** red01 provisioning, the red
    segment, the engine's red rules and C2 DNAT, teardown/verdicts are range
    components; tlaloc owns decisions + effects.

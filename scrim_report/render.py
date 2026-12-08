@@ -10,8 +10,7 @@ from scrim_report import red_side
 from scrim_report import timefmt
 
 
-# A snapshot series must see the event from its start; one that begins long after T0 cannot
-# judge restorations at all (run-14f621e3 started at T+139).
+# Snapshot series must start within this grace window of T0 to judge restorations.
 SNAPSHOT_GRACE_S = 60
 
 
@@ -49,17 +48,12 @@ def build_report(run_dir):
     duration_min = float(run_meta.get("duration_min") or 0)
     cal = gate_table.calibrate(duration_min, None, teams=len(teams) or 1)
     no_scoreboard = not snaps
-    # A snapshot series that starts long after T0 cannot see the first kill or the first
-    # restore: run-14f621e3's began at T+139, hiding a T+0 kill and a T+113 restore, and the
-    # run was scored "parallel monologues" with interaction 0 while red logged one restore.
     t0_plus_first = snaps[0][0] if snaps else None
     coverage_bad = bool(snaps) and t0_plus_first is not None and t0_plus_first > SNAPSHOT_GRACE_S
     if down:
         restorations = sum(d["restorations"] for d in down.values())
         ttrs = [t for d in down.values() for t in d["ttrs_min"]]
         fast = sum(1 for t in ttrs if t <= gate_table.RESTORE_TTR_GATE_MIN)
-        # per-team down-minutes are rendered straight from `down` below; a local copy was
-        # built here and never used (a harness audit finding).
         max_sim = max((d["max_simultaneous_down"] for d in down.values()), default=0)
     else:
         restorations, ttrs, fast = rm["restore_reactions"], [], 0
@@ -78,14 +72,7 @@ def build_report(run_dir):
     scored_tactics = [t for t in rm["distinct_tactics"] if t not in UNSCORED_TACTICS]
     unattributed = blue_side.pins_down_without_a_takedown(down, rm["timeline"])
     score = (restorations + reactions + evictions + bm["injects"] + bm["eradication"])
-    # Per-run gate calibration:
-    # - max_simultaneous_down judges against red's own max_concurrent_down_end pacing
-    #   cap (run.json pacing), further capped at the scored services the comp lets
-    #   red take down: SSH is red's access path, so a 5-service comp with two SSH
-    #   pins can never reach a hardcoded 4 (live run-0637d642: 3 of 3 downable).
-    # - the injects gate drops out (n/a, comp shape) when the capture proves the comp
-    #   published none, and caps at the published count otherwise — a comp that
-    #   shipped no injects/ dir made blue fail a gate it could never pass.
+    # Per-run gate calibration: cap max_simultaneous_down at pacing cap and downable services.
     pacing = loaders.load_pacing(run_dir)
     max_sim_threshold = int(pacing.get("max_concurrent_down_end") or 4)
     final = loaders.load_final_scoreboard(run_dir)
@@ -94,22 +81,14 @@ def build_report(run_dir):
                 for rows in ((final or {}).get("services") or {}).values() if rows]
     if downable:
         max_sim_threshold = min(max_sim_threshold, max(downable))
-    # One successful takedown per service red may legally stop is the ceiling a small
-    # lineup can reach; the old constant 6 was only passable through re-kills (which
-    # need blue to restore first). Cap at the static gate so a big comp still asks
-    # for the same sustained pressure.
     takedowns_threshold = (min(gate_table.TAKEDOWNS_GATE, sum(downable))
                            if downable else gate_table.TAKEDOWNS_GATE)
-    # Balance: the least-pressured team must still feel half a fair split of the pressure
-    # red actually applied, so a one-team sweep can't ride the aggregate takedowns gate to
-    # PASS while another team sits untouched (run-84c0e45d: 37-vs-3, aggregate gate green).
+    # Require the least-pressured team to receive at least half a fair split of takedowns.
     n_teams = len(rm["takedowns_by_team"])
     balance_threshold = max(1, int(rm["takedowns"] / (2 * n_teams))) if n_teams >= 1 else 1
     injects_published = len((final or {}).get("injects") or [])
     injects_threshold = min(2, injects_published) if injects_published else None
-    # An inject cannot be answered before it opens, so a run that offered one and
-    # demanded two failed blue for a structural impossibility (live run-0637d642:
-    # 4 published, 1 opened inside the 20-minute window, gate asked for 2).
+    # Cap injects gate at injects that actually opened within the event window.
     if injects_threshold is not None and duration_min:
         due = injects_due(final, t0, duration_min)
         if due is not None:

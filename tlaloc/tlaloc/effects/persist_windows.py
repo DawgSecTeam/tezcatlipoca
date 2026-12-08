@@ -1,7 +1,6 @@
 """persist_windows — the Windows mechanics behind `persist`, one handler per family."""
 
-# check_cmd must be ONE double-quote-free line — run.py re-runs it through the legacy
-# winexec wrap. Installs verify in the same round trip: the exit code is the proof.
+# check_cmd must be one double-quote-free line for winexec wrapping; installs verify in-place.
 
 import re
 
@@ -91,9 +90,7 @@ def _planted_paths(ctx, ip):
     for artifact in ctx.world.artifacts(ip):
         paths.update(artifact.get("paths") or [])
         paths.update(_WIN_PATH_RE.findall(artifact.get("detail") or ""))
-    # The artifact path list also names non-file locations (registry:<key>, service:<name>,
-    # task:<name>, wmi:<consumer>). timestomp and hide stamp bytes on disk, and a chunk of
-    # pure pseudo-paths found nothing (live: run-466d351c's seed).
+    # Filter out non-file pseudo-paths (registry:, service:, task:, wmi:) before timestomp/hide.
     return sorted(p for p in paths
                   if (len(p) > 2 and p[1] == ":" and p[2] == "\\")
                   or p.startswith("\\\\"))

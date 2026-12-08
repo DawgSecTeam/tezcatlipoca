@@ -64,10 +64,7 @@ class ImplantChannel(Effect):
         # false-reported "no callback".
         wait = int(ctx.cfg["c2"].get("callback_wait_sec", 120))
         detail = info.get("detail", "")
-        # A channel that installs but never checks in is undiagnosable from the
-        # agent's side alone: the payload prints its connect error to the journal
-        # and nowhere else (live: six implants "active", zero callbacks and no
-        # reason in the record).
+        # Capture journal output when an implant installs without checking in.
         fh = ctx.world.foothold(ip)
         if (info.get("ok") and not info.get("callback_seen")
                 and not ctx.is_windows(ip) and fh):

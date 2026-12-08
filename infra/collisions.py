@@ -280,8 +280,7 @@ def scan_vms_for(nodes):
     return out
 
 
-# red01's band (a tool constant); the legacy .196-.199 defaults are excluded so a selected
-# value can never be one of them.
+# red01's band; .196-.199 are reserved/excluded so selection never picks them.
 RED01_IP_BAND = ("10.0.0.240", "10.0.0.249")
 RED01_LEGACY_IPS = ("10.0.0.196", "10.0.0.197", "10.0.0.198", "10.0.0.199")
 
@@ -332,8 +331,7 @@ def select_engine_ip(vms, claimed=(), skip_vmids=(), ours_tags=None):
     takers, unchecked = running_guest_ips(vms, set(skip_vmids), ours_tags)
     if unchecked:
         return None, unchecked
-    # The default, red01's band and its legacy defaults are never engine candidates, even
-    # when a profile band override spans them.
+    # Never pick the default or red01's reserved addresses, even if a band override spans them.
     taken = (set(takers) | set(claimed) | {DEFAULT_ENGINE_MGMT_IP}
              | set(RED01_LEGACY_IPS) | _red_band_ips())
     lo, hi = engine_mgmt_band()
@@ -361,11 +359,8 @@ def _declared_ipv4s(value):
 def guest_ipv4s(vm):
     """IPv4 addresses a running guest holds, or None when it can't be determined.
 
-    Ask the guest agent first. A container has no agent, and a VM without it installed answers
-    404, so both fall back to the address DECLARED in the guest's config — a container's `netN`
-    or a VM's `ipconfigN`. Without those fallbacks every container on the host was
-    "uncheckable", and `select_red_ip` refuses the whole band when anything is unchecked
-    (run-14e4d785: 15 permanent club containers blocked a deploy whose band they cannot touch).
+    Ask the guest agent first; fall back to declared `netN`/`ipconfigN` config so containers
+    and agent-less VMs do not read as uncheckable and block band selection.
     """
     kind = (vm.get("type") or "qemu").lower()
     addrs = _agent_ipv4s(vm) if kind == "qemu" else None
@@ -529,9 +524,7 @@ def engine_mgmt_ip_gate(node, vms, engine_vmid, engine_mgmt_ip, ours_tags=None, 
     takers, unchecked = running_guest_ips(vms, _own_build_vmids(vms, engine_vmid, ours_tags),
                                           ours_tags, bridges=bridges)
     if engine_mgmt_ip in takers:
-        # Auto-selection only runs when nobody pinned an address; a profile that pins a
-        # taken one left the operator to guess (live: the profile's .252 was the co-tenant
-        # tiny-linux engine). Name a free address in the band instead.
+        # Suggest a free address in the band when a pinned mgmt IP is already taken.
         free, _unchecked = select_engine_ip(vms, claimed={engine_mgmt_ip},
                                             skip_vmids=_own_build_vmids(
                                                 vms, engine_vmid, ours_tags),

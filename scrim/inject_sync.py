@@ -86,12 +86,7 @@ def reanchor_injects(args, comp, creds):
         return
     updates, missing = _inject_reanchor_plan(injects, remote)
     if missing:
-        # --hold-start defers phase-8 inject creation to competition-ops start, and a
-        # scrim (skip_deploy or its own T0 path) never walks that door: run-bd70a985
-        # entered a 4-team event with 0 injects and only a WARNING beside it. Create
-        # them here on the engine clock — the same admin jar this function already
-        # holds, because Quotient allows ONE session per account and a fresh login
-        # would evict it mid-event.
+        # Create injects deferred by --hold-start using the existing admin jar (one session per account).
         by_title = {inj["title"]: inj for inj in injects}
         failed = []
         for title in missing:

@@ -57,9 +57,7 @@ def _await_base_volumes(node, vmid, box_name):
 
 def _build_unbooted_goldens(node, cold, templates, comp_dir, own_set, ownership_tag_str,
                            golden_hashes):
-    # A kept golden is this competition's template carrying an EARLIER run's id; on hash
-    # drift the rebuild must reclaim it, or the strict run-id guard refuses the deploy
-    # (live: cde-2026 reuse run-438f7c08). A foreign comp's template still fails this set.
+    # Match this competition's golden tag without run_id so drift rebuilds can reclaim kept goldens.
     reclaim_set = ownership_tags(competition_name(comp_dir), None, GOLDEN_TAG)
     for t in cold:
         # Resolve BEFORE anything is destroyed: an ambiguous source must refuse the
@@ -282,7 +280,7 @@ def build_golden_set(node, teams, boxes, ctx, comp_dir, engine_vmid, box_passwor
                 "un-templated).")
     if len(converted) == len(targets):
         print(f"  Golden set already converted ({len(converted)} template(s)) — skipping "
-              f"build (resume; M4 hash gate passed or rebuild already handled upstream)")
+              f"build (resume; hash gate passed or rebuild already handled upstream)")
         # Kept templates carry an earlier run's ownership; re-stamp so teardown recognizes them.
         for t in converted:
             retag_ownership(node, t["vmid"], own_set)
@@ -306,13 +304,7 @@ def build_golden_set(node, teams, boxes, ctx, comp_dir, engine_vmid, box_passwor
     planted = [t for t in planted if t in booted]
     targets_all, targets = targets, booted
 
-    # A booted-but-unconverted golden is reused as-is only when the clone it came from was
-    # FINISHED: right base, placed on this range's bridge, and holding its pre-plant point.
-    # Each missing piece was a live failure — a full clone of the wrong twin is unfixable by
-    # config PUTs (2026-11-13: fedora 109 planted while preflight verified 1016); a clone
-    # interrupted before the placement PUT keeps the base image's e1000 on the mgmt bridge, so
-    # bootstrap re-addresses a NIC on the wrong L2 and nakon cannot reach port 22 (2026-11-17,
-    # vmid 3450, twice); a build with no `tz-base` never finished its plant. Re-clone all three.
+    # Reuse an unconverted golden only if it has the right base, bridge placement, and tz-base snapshot; else re-clone.
     for t in list(planted):
         try:
             cfg = proxmox_api("GET", f"/nodes/{node}/qemu/{t['vmid']}/config")["data"]

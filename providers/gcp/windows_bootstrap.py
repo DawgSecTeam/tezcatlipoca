@@ -143,9 +143,7 @@ def windows_bootstrap(ctx, target, features=(), timeout=1800):
             ok = ssh_via_gateway(ctx.tf_ctx, ip, marker_cmd, timeout=30,
                                  user=ctx.tf_ctx.get("box_username", "ubuntu")).returncode == 0
         except subprocess.TimeoutExpired:
-            # A box still in sysprep accepts the TCP hop and then says nothing; that is the
-            # wait's own subject, not a failure — a fresh clone of a Windows golden hit it
-            # (live 2026-11-29, scrim-one-gcp team1-win02).
+            # A box still in sysprep may accept TCP and hang; keep waiting until deadline.
             ok = False
         if ok:
             now = time.time()

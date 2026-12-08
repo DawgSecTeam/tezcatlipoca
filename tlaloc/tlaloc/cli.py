@@ -364,10 +364,7 @@ def _prep_sliver(ctx, client, out_dir, manifest, transports, *, write=True):
     # jobs are split across them; each thread stays serial for its server.
     builders = [b for b in (getattr(ctx, "c2_builders", None) or [client])
                 if b is not None]
-    # A WG payload registers its peer in the server process that generated it, and
-    # only the main server owns the WG listener. A WG built on a build-only server
-    # can never handshake (live: dc01/win01/web01 WG silent; db01's main-built WG
-    # worked). Pin every WG job to the main builder.
+    # Pin WG jobs to the main builder: WG peers register in the generating process, and only main owns the WG listener.
     chunks = [[] for _ in builders]
     for index, job in enumerate(jobs):
         target = 0 if job["transport"] == "wg" else index % len(builders)

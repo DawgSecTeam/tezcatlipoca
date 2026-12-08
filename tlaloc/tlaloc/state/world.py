@@ -254,10 +254,7 @@ class World:
         return len(self._d["artifacts"]) - 1
 
     def _retire_family(self, ip, family):
-        """A re-plant REPLACES the dead same-family instance it re-planted, so that key
-        stops bidding a re-plant forever (live: persist:192.168.152.3 re-bid eight times
-        in ten minutes while every attempt succeeded). Live instances are left alone —
-        a family may legitimately stand more than once on a box."""
+        """Retire dead same-family instances on re-plant so they stop bidding; leave live ones alone."""
         dead = self.dead_artifacts()
         keep, retired = [], set()
         for art in self._d["artifacts"]:
@@ -400,14 +397,7 @@ class World:
     FAILURE_WINDOW_MIN = 30
 
     def tally_failure(self, effect, ip, scope=None):
-        """Record WHEN a failure happened, not just how many ever happened.
-
-        A bare counter bans an (effect, box) pair for the rest of the event: live
-        2026-10-18, web01's takedowns were still refused hours after the condition
-        that caused them was gone ("already failed twice — switch target"). The
-        timestamps let the guard age out. `scope` keys a service-specific effect to
-        the service it targeted, so one broken unit does not ban its siblings.
-        """
+        """Record a timestamped failure (optionally scoped to a service) so guards age out."""
         if not ip:
             return
         key = f"{effect}:{scope}" if scope else effect

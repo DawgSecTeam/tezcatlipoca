@@ -89,9 +89,7 @@ def snap_prepared(ctx):
 #     Taken once — a resume must never capture a disk an earlier attempt already armed.
 #     The point is only half of it: what the range LOOKS like at that moment (rules, listeners,
 #     bound ports, VM definitions) is recorded beside it, so a reset can show its work.
-    # The provider answers "does this target already carry the point": the PVE snapshot
-    # listing is a PVE call, and passing the zone as a node 500'd every gcp deploy at the
-    # prepared snapshot (live 2026-11-29, scrim-one-gcp).
+    # Delegate snapshot listing to the provider so GCP does not hit PVE APIs.
     impl = providers.of_ctx(ctx)
 
     def _points(target):

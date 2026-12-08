@@ -45,13 +45,7 @@ def restores(down):
 
 
 def reactions_after_restores(down, timeline, window_s=900):
-    """Takedowns within `window_s` of a restore, matched greedily (one take, one restore).
-
-    red_side only counts a re-kill of the same service, which tlaloc never does — the gate
-    read 0 where red plainly reacted (run-d9fcfb56: restore at 03:11:27, another service
-    taken 6 s later). No name join: event labels and pin names differ ("dc01 ADDS" vs
-    "dc01-ldap").
-    """
+    """Takedowns within `window_s` of a restore, matched greedily (one take, one restore)."""
     if not down or not timeline:
         return 0
     takes = sorted(tp for tp, *_ in timeline)

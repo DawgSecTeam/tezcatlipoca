@@ -30,10 +30,7 @@ def _vm_exists(node, vmid):
     return any(v["vmid"] == vmid for v in vms)
 
 
-# The satellite's own endpoint owns its templates; a primary-side cluster query would never see them.
-# Colliding names collect into a list instead of silently overwriting: a duplicate template name
-# once made preflight verify one vmid while the clones took the other (109 vs 1016, 2026-11-12),
-# and the goldens booted with no cloud-init drive. Resolve every read through template_vmid().
+# Query the node's own endpoint and collect duplicate template names into a list (resolve via template_vmid()).
 def _template_vmid_map(node):
     vms = cluster_vms_for(node)
     out = {}
