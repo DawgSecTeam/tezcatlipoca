@@ -65,7 +65,7 @@ class RenderPolicyTest(unittest.TestCase):
                         "dst": ["192.168.100.0/24"], "ip": ["*"]}],
         }
         with patch.object(ra, "_read_live_policy", return_value=policy):
-            groups, preserved = ra._read_live_grants()
+            groups, preserved, _ = ra._read_live_grants()
         self.assertEqual(len(preserved), 1, "the grant must survive — team-friends still exists")
         self.assertEqual(preserved[0]["src"], ["group:team-friends"])
         self.assertEqual(preserved[0]["dst"], ["192.168.100.0/24"])
@@ -77,7 +77,7 @@ class RenderPolicyTest(unittest.TestCase):
             "grants": [{"src": ["group:alumni"], "dst": ["192.168.100.0/24"], "ip": ["*"]}],
         }
         with patch.object(ra, "_read_live_policy", return_value=policy):
-            groups, preserved = ra._read_live_grants()
+            groups, preserved, _ = ra._read_live_grants()
         self.assertEqual(preserved, [], "a grant with no live source can never match")
 
     def test_grant_naming_an_undefined_group_gets_a_definition(self):
@@ -101,6 +101,61 @@ class RenderPolicyTest(unittest.TestCase):
         named = {s for g in data["grants"] for s in g.get("src", [])
                  if s.startswith("group:")}
         self.assertEqual(sorted(n for n in named if n not in data["groups"]), [])
+
+    # The club's live policy: CIDR acls (grants cannot express CIDRs), autoApprovers for
+    # routes this module does not advertise, a club-owned tag, groups, and grants. A
+    # grants-only rewrite dropped the acls/autoApprovers/tagOwners, so every key here must
+    # survive a re-render with only the managed entries added.
+    LIVE_POLICY = {
+        "groups": {"group:team-friends": ["amerrym1@"], "group:alumni": ["jgorsch2@"],
+                   "group:full-access": ["stale-user@"]},
+        "tagOwners": {"tag:range-router": ["cyberrange-infra@"],
+                      "tag:club-jump": ["amerrym1@"]},
+        "autoApprovers": {"routes": {"192.168.100.0/24": ["tag:club-jump"],
+                                     "198.51.100.2/32": ["tag:club-jump"]}},
+        "acls": [{"action": "accept", "src": ["group:team-friends"],
+                  "dst": ["192.168.100.0/24:*"]}],
+        "hosts": {"club-jump": "100.64.0.5"},
+        "grants": [
+            {"src": ["group:full-access"], "dst": ["*"], "ip": ["*"]},
+            {"src": ["group:team-friends", "group:alumni"],
+             "dst": ["192.168.100.0/24"], "ip": ["*"]},
+            {"src": ["comp-spring-aaaaaaaa-team-101@"], "dst": ["192.168.101.0/24"],
+             "ip": ["*"]},
+        ],
+    }
+
+    def test_a_rewrite_keeps_every_non_grants_key_from_the_live_policy(self):
+        with patch.object(ra, "_read_live_policy", return_value=self.LIVE_POLICY):
+            groups, preserved, keys = ra._read_live_grants()
+        data = json.loads(ra._strip_hujson(
+            ra.render_policy(FULL_ACCESS, COMPS_ONE, preserved_grants=preserved,
+                             preserved_groups=groups, preserved_keys=keys)))
+        # every top-level key of the live fixture is still there ...
+        self.assertLessEqual(set(self.LIVE_POLICY) - {"grants"}, set(data))
+        # ... and the live values ride through verbatim
+        self.assertEqual(data["acls"], self.LIVE_POLICY["acls"])
+        self.assertEqual(data["hosts"], self.LIVE_POLICY["hosts"])
+        self.assertEqual(data["tagOwners"]["tag:club-jump"], ["amerrym1@"])
+        self.assertEqual(data["autoApprovers"]["routes"]["192.168.100.0/24"],
+                         ["tag:club-jump"])
+        self.assertEqual(data["groups"]["group:team-friends"], ["amerrym1@"])
+        self.assertEqual(data["groups"]["group:alumni"], ["jgorsch2@"])
+        # group:full-access stays managed from state, not copied from the stale live file
+        self.assertNotIn("stale-user@", data["groups"]["group:full-access"])
+        # our managed entries are added without dropping the live tag lists
+        route = data["autoApprovers"]["routes"]["198.51.100.2/32"]
+        self.assertIn("tag:club-jump", route)
+        self.assertIn("tag:range-router", route)
+        self.assertIn("tag:range-router", data["autoApprovers"]["routes"]["192.168.0.0/16"])
+        self.assertIn("cyberrange-infra@", data["tagOwners"]["tag:range-router"])
+        # grants are regenerated, not duplicated: the live comp row is ours to re-render
+        self.assertEqual([g for g in data["grants"] if "group:full-access" in g["src"]],
+                         [{"src": ["group:full-access"], "dst": ["*"], "ip": ["*"]}])
+        self.assertEqual(sum(1 for g in data["grants"]
+                             if "comp-spring-aaaaaaaa-team-101@" in g["src"]), 2)
+        self.assertIn({"src": ["group:team-friends", "group:alumni"],
+                       "dst": ["192.168.100.0/24"], "ip": ["*"]}, data["grants"])
 
 class FirewallScriptTest(unittest.TestCase):
 

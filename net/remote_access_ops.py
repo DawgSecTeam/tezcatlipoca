@@ -72,8 +72,9 @@ def _strip_hujson(text):
 
 
 def _read_live_grants():
-    # Preserve externally-managed grants (anything other than full-access and comp-*) verbatim;
-    # fail closed if the live policy cannot be read so re-rendering never strips them.
+    # Preserve externally-managed grants (anything other than full-access and comp-*) and
+    # every other top-level policy key verbatim; fail closed if the live policy cannot be
+    # read so re-rendering never strips them.
     policy = _read_live_policy()
     groups = {name: members for name, members in (policy.get("groups") or {}).items()
               if name != "group:full-access"}
@@ -92,7 +93,10 @@ def _read_live_grants():
             print(f"  dropping a preserved grant with no live source: {srcs}")
             continue
         preserved.append({**g, "src": live_srcs})
-    return groups, preserved
+    # groups/grants render from their own sources; every other top-level key rides along
+    # for render_policy to merge (acls, tagOwners, autoApprovers, and anything else).
+    return groups, preserved, {k: v for k, v in policy.items()
+                               if k not in ("groups", "grants")}
 
 
 def _read_live_policy():
@@ -103,7 +107,7 @@ def _read_live_policy():
     if r.returncode != 0 or not r.stdout.strip():
         raise SystemExit(f"  ERROR: cannot read live headscale policy {POLICY_FILE} "
                          f"before re-render — refusing to regenerate without the "
-                         f"externally-managed grants (would re-strip the policy)")
+                         f"externally-managed policy keys (would re-strip the policy)")
     try:
         return json.loads(_strip_hujson(r.stdout))
     except ValueError as e:
@@ -111,7 +115,8 @@ def _read_live_policy():
                          f"parse as huJSON: {e}")
 
 
-def render_policy(full_access_users, comps, preserved_grants=None, preserved_groups=None):
+def render_policy(full_access_users, comps, preserved_grants=None, preserved_groups=None,
+                  preserved_keys=None):
     # The WHOLE headscale ACL policy, regenerated every time; this module is the only writer of acl.hujson.
     # Grants key on the participant USERNAME, not a node tag: headscale v0.29 builds routers' packet
     # filters for user sources but NOT tag sources, so a tag-sourced dial black-holes elsewhere.
@@ -119,6 +124,10 @@ def render_policy(full_access_users, comps, preserved_grants=None, preserved_gro
     # carried over verbatim from the live policy — never dropped by a re-render.
     # preserved_groups: those grants' group definitions, for the same reason — a grant
     # naming group:team-friends without the group's members is refused by policy check.
+    # preserved_keys: every other top-level key from the live policy (acls, tagOwners,
+    # autoApprovers, hosts, ...), merged verbatim — grants cannot express CIDR acls, and
+    # a grants-only rewrite silently revokes them. Only our own entries are added when
+    # the live file lacks them.
     out = []
     out.append("{")
     out.append("  // Managed by tezcatlipoca (remote_access_ops.render_policy) — do not")
@@ -140,13 +149,29 @@ def render_policy(full_access_users, comps, preserved_grants=None, preserved_gro
         row = ", ".join(f'"{m}"' for m in members)
         group_rows.append(f'"{name}": [{row}]')
     out.append("  \"groups\": {" + ", ".join(group_rows) + "},")
-    out.append("  \"tagOwners\": {")
+    keys = dict(preserved_keys or {})
+    # The router's preauth key is minted by the infra user, so it must own
+    # tag:range-router; live owners survive and ours is added if absent.
     infra = config.active().headscale.infra_user or INFRA_USER_DEFAULT
-    out.append(f'    "tag:range-router": {json.dumps([infra + "@"])},')
-    out.append("  },")
-    routes = {"192.168.0.0/16": ["tag:range-router"]}
-    routes.update({f"{c['engine_ip']}/32": ["tag:range-router"] for c in comps})
-    out.append(f'  "autoApprovers": {json.dumps({"routes": routes})},')
+    owners = {tag: list(users) for tag, users in
+              (keys.pop("tagOwners", None) or {}).items()}
+    router_owners = owners.setdefault("tag:range-router", [])
+    if infra + "@" not in router_owners:
+        router_owners.append(infra + "@")
+    out.append(f'  "tagOwners": {json.dumps(owners)},')
+    # Live routes (CIDRs this module does not advertise) survive; our range-router
+    # approval is added to each managed route instead of replacing its tag list.
+    auto = keys.pop("autoApprovers", None) or {}
+    routes = {cidr: list(tags) for cidr, tags in (auto.get("routes") or {}).items()}
+    for cidr in ["192.168.0.0/16"] + [f"{c['engine_ip']}/32" for c in comps]:
+        tags = routes.setdefault(cidr, [])
+        if "tag:range-router" not in tags:
+            tags.append("tag:range-router")
+    out.append(f'  "autoApprovers": {json.dumps({**auto, "routes": routes})},')
+    if "acls" in keys:
+        out.append(f'  "acls": {json.dumps(keys.pop("acls"))},')
+    for key in sorted(keys):
+        out.append(f'  {json.dumps(key)}: {json.dumps(keys[key])},')
     out.append('  "grants": [')
     out.append('    {"src": ["group:full-access"], "dst": ["*"], "ip": ["*"]},')
     for g in (preserved_grants or []):
@@ -364,9 +389,9 @@ def _apply_policy(full_access, comps):
     # Validate inside the container before replacing the active policy.
     env = _headscale_env()
     pw = env["TEZ_HEADSCALE_SSH_PASSWORD"]
-    groups, preserved = _read_live_grants()
+    groups, preserved, keys = _read_live_grants()
     policy = render_policy(full_access, comps, preserved_grants=preserved,
-                           preserved_groups=groups)
+                           preserved_groups=groups, preserved_keys=keys)
     remote = (f"cat > /tmp/acl.next.hujson <<'TEZEOF'\n{policy}TEZEOF\n"
               f"sudo -S -p '' cp /tmp/acl.next.hujson {POLICY_FILE}.next")
     _hs_ssh(remote, pw, input_text=pw + "\n", timeout=60)
