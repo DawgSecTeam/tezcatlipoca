@@ -492,7 +492,7 @@ def live_unit_numbers():
 
 def destroy_estate(document, *, full=True, nodes=None, keep_red=False, log=print):
     from estate.destroy import destroy_estate as _destroy
-    return _destroy(document, full=full, nodes=nodes, log=log)
+    return _destroy(document, full=full, nodes=nodes, keep_red=keep_red, log=log)
 
 
 def sweep_tagged_leftovers(nodes, ownership, keep_templates=False, keep_red=False):

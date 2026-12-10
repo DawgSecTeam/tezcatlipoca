@@ -25,6 +25,8 @@ INTERNAL_ENV = {
     # Platform selection handed to a driver run by the dashboard (or an operator shell);
     # the state document records the resolved platform for every later tool.
     "TEZ_PLATFORM": "tezcatlipoca-dashboard -> providers/__init__.py platform handoff",
+    # The sibling portal checkout scripts/sync-ui-kit.py diffs against; never read by a deploy.
+    "TEZ_DASHBOARD_ROOT": "scripts/sync-ui-kit.py compares this repo's ui-kit with the portal's",
     "ENGINE_IP": "scrim.env handoff written by run-agent-scrim.py",
     "MY_TEAM": "scrim.env handoff written by run-agent-scrim.py",
     "JAR": "scrim.env handoff written by run-agent-scrim.py",

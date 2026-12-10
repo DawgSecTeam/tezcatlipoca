@@ -42,16 +42,37 @@ def _owner(comp_dir):
     return str(Path(comp_dir).resolve())
 
 
+def _holder_alive(entry):
+    """Whether the process that claimed this entry still exists.
+
+    A killed run (a service restart, a SIGKILLed deploy) leaves its claims behind for the full
+    TTL, and every later deploy of that competition was refused for hours with "another deploy
+    running on this host" while nothing was running. An entry that names a dead pid is stale.
+    An entry with no pid predates this check and is treated as live: staleness is only provable
+    when it is recorded.
+    """
+    pid = entry.get("pid")
+    if not pid:
+        return True
+    try:
+        os.kill(int(pid), 0)
+    except (OSError, TypeError, ValueError):
+        return False
+    return True
+
+
 def claim(comp_dir, resources, run_id="", ttl=TTL):
     """Reserve `resources`; returns [(resource, holder)] conflicts, empty when claimed."""
     owner = _owner(comp_dir)
     with _transaction() as (entries, now):
         conflicts = [(r, entries[r]) for r in map(str, resources)
-                     if r in entries and entries[r].get("owner") != owner]
+                     if r in entries and entries[r].get("owner") != owner
+                     and _holder_alive(entries[r])]
         if conflicts:
             return conflicts
         for resource in map(str, resources):
-            entries[resource] = {"owner": owner, "run_id": str(run_id), "expires": now + ttl}
+            entries[resource] = {"owner": owner, "run_id": str(run_id),
+                                 "pid": os.getpid(), "expires": now + ttl}
     return []
 
 

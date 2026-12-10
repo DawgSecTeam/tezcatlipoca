@@ -10,7 +10,8 @@ from common.constants import red_bridge_name
 from common.utils import competition_name
 from red.tlaloc_config import (
     CONFIG_PATH, INSTALL_DIR, INTEL_DIR, RED_USER, STATE_DIR, TLALOC_REPO, UNIT,
-    compfile_value, red_block, red_disk_gb, tlaloc_config, validate_red_block, write_config,
+    _default_runner, compfile_value, red_block, red_disk_gb, tlaloc_config,
+    validate_red_block, write_config,
 )
 from red.tlaloc_evidence import _now, _seeded_boxes
 

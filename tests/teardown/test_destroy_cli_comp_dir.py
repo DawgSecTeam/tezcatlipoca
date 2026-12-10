@@ -75,7 +75,14 @@ class ConfigLessWorkspace(unittest.TestCase):
     two runs were handed another run's config-less workspace — one died in
     preflight-placement with a deploy state but no generated competition config)."""
 
-    def test_a_missing_generated_config_is_refused_before_anything_is_planned(self):
+    def test_a_workspace_that_never_built_anything_tears_down_as_a_no_op(self):
+        """Exit 0, destroy nothing, release the slots.
+
+        A deploy that died before generating teams.json wrote no run id and recorded no
+        resource. The old refusal made that range impossible to clear: the board kept it
+        `teardown_failed`/live, every retry refused again, and the slots the dead run had
+        claimed kept refusing the next deploy of the same competition for the whole TTL.
+        """
         import contextlib
         import io
         import tempfile
@@ -85,19 +92,50 @@ class ConfigLessWorkspace(unittest.TestCase):
                 comp = make_workspace(tmp_path)
                 (comp / name).unlink()
                 module = load_destroy_cli(tmp_path)
-                calls, out = [], io.StringIO()
+                calls, released, out = [], [], io.StringIO()
                 with mock.patch.object(sys, "argv",
                                        ["destroy-competition.py", "--comp-dir", str(comp),
                                         "--yes"]), \
                         mock.patch.dict(os.environ, {"TEZ_PROXMOX_ENDPOINT": IDENTITY}), \
                         mock.patch("teardown.runner.run_terminal_teardown",
                                    side_effect=lambda *a, **k: calls.append(a)), \
+                        mock.patch("infra.reservations.release",
+                                   side_effect=lambda d: released.append(str(d))), \
                         contextlib.redirect_stdout(out):
-                    with self.assertRaises(SystemExit) as e:
-                        module.main()
-                self.assertEqual(e.exception.code, 1)
+                    module.main()             # no SystemExit: a no-op teardown succeeds
                 self.assertEqual(calls, [], "no teardown may be planned or run")
-                self.assertIn(name, out.getvalue())
+                self.assertEqual(released, [str(comp.resolve())])
+                self.assertIn("Nothing of this run exists", out.getvalue())
+
+    def test_a_config_less_workspace_that_records_a_resource_is_still_refused(self):
+        # The guard the no-op must not weaken: a workspace naming someone's VM without the
+        # ownership proof (no run id) is never acted on.
+        import contextlib
+        import io
+        import json as _json
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            comp = make_workspace(tmp_path)
+            for name in ("teams.json", "boxes.json"):
+                (comp / name).unlink()
+            (comp / "estate-state.json").write_text(_json.dumps(
+                {"schema_version": 1, "resources": [
+                    {"kind": "engine", "node": "pve", "name": "scoring-engine",
+                     "vmid": 1000}]}))
+            module = load_destroy_cli(tmp_path)
+            calls, out = [], io.StringIO()
+            with mock.patch.object(sys, "argv",
+                                   ["destroy-competition.py", "--comp-dir", str(comp), "--yes"]), \
+                    mock.patch.dict(os.environ, {"TEZ_PROXMOX_ENDPOINT": IDENTITY}), \
+                    mock.patch("teardown.runner.run_terminal_teardown",
+                               side_effect=lambda *a, **k: calls.append(a)), \
+                    contextlib.redirect_stdout(out):
+                with self.assertRaises(SystemExit) as e:
+                    module.main()
+            self.assertEqual(e.exception.code, 1)
+            self.assertEqual(calls, [])
+            self.assertIn("REFUSED", out.getvalue())
 
     def test_a_run_id_workspace_is_torn_down_by_its_recorded_resources(self):
         # A deploy that died before generating teams.json still owns a run id, and its range

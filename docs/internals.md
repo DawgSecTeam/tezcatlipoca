@@ -230,6 +230,23 @@ Exit 0 = `verify_clean`: plan completed, nothing of ours running or tagged (team
 - **Orphan reclaim** (`teardown/orphan_ops.py`): for a run whose comp dir is gone, the caller names the comp + run tags and the VMs' own tag set is the proof — the only path that needs no state. It refuses the clone-marker adoption every other path allows (`destroy_vm_if_exists(..., require_owned=True)`: the marker names the competition, not the run), requires `--allow-templates` for golden/engine-template VMs (no freeze record survives to consult), refuses when a comp dir still holds the run id, and takes out a bridge only when its PVE comment proves this competition and run id (a bridge carries no tags, so the comment is its only identity; a foreign or uncommented bridge is named and left alone). Once nothing of the ownership set is left it retires the range in the dashboard store (`POST /api/ranges/retire`), because a reclaim is not a run and nothing else would tell the board. The dashboard address and bearer are the run-queue handoff (`TEZ_DASHBOARD_HOST`/`TEZ_DASHBOARD_PORT`/`TEZ_DASHBOARD_TOKENS`, inherited from the service), never estate config; an unset, refused or unreachable handoff only prints the `curl` to make, never failing the reclaim.
 - **Golden wave**: `EstateStep` destroys the recorded golden tier right after the team-box/jump tier. A full teardown whose document records no `golden`/`engine_template` resources falls back to `teardown_templates`, which API-destroys goldens by vmid math (`engine_vmid + 150 + slot*10 + i`) with the ownership check.
 - **Templates are a per-competition cache, not the recording run's property**: every later deploy of the same competition (same `--scoring-vmid` rerun) adopts the kept engine template/goldens and re-stamps them with its own run id, so an earlier run's document can name a template another run now owns. `destroy_tier` classifies a recorded template before the strict guard: this run's or absent → destroy; this competition's tag + role tag with another run's id → **kept**, its record dropped, reported as a `kept …` note (never destroyed, never a failed teardown); this competition's tag + role tag with no run id → reclaimed under the competition set, since no run can claim it and a full teardown is the documented reclaim path; a foreign competition's template → refused and left recorded. The vmid-math fallback applies the same run-scoped verdict but leaves a no-run template alone, so an adopted cache never strands a range in `teardown_failed`.
+- **red01 is a clone, so it is in the inventory**: `_CLONE_KINDS["golden"]` names the recorded
+  `red` rows, and `TIERS` destroys them before the golden tier. It was recorded only in the
+  state's `red` section, so the estate pass could not see it: when the `RedStep` warned, the
+  golden tier tried to destroy a base whose clone was still alive and the API refused with
+  "base volume … is still in use by linked clones", aborting the whole teardown. `--keep-red`
+  skips the red tier, which therefore also skips the goldens red01 is cloned from — the order
+  is a dependency, not a preference.
+- **A workspace that never built anything tears down as a no-op**: no generated config, no run
+  id and no recorded resource means nothing of this run's can exist there, so the destroy prints
+  that, releases the run's slot reservations and exits 0. Refusing there (which is right for a
+  workspace that names someone's resources without the ownership proof) made an abandoned
+  deploy's range impossible to clear: it read `teardown_failed`/live forever, every retry refused
+  again, and its reservations refused the competition's next deploy for the whole TTL.
+- **The slot ledger is not a heartbeat**: `infra/reservations.py` records the claiming pid, and a
+  claim whose pid is gone no longer conflicts. A killed run used to refuse every later deploy with
+  "another deploy running on this host" while nothing was running. An entry with no pid predates
+  the check and is treated as live — staleness is only provable when it is recorded.
 - The recorded-estate destroy walks `TIERS` serially; the run-id-scoped leftover sweep behind it uses `TEARDOWN_WORKERS = 4` (deletes are metadata-light; bulk clone writes stay serial).
 - `load_destroyable_competitions()` (the comps-root picker) accepts any comp dir carrying `Compfile` plus either `estate-state.json` or (`teams.json` + `boxes.json`), so preflight-failed dirs remain selectable; the `--comp-dir` path the dashboard uses needs only a `run_id` and proceeds from the recorded resources when the generated files are absent.
 

@@ -96,14 +96,17 @@ def reserve_planned_slots(ctx, comp_dir, plan):
         return
     vmids = sorted(str(r) for r, _ in conflicts if str(r).isdigit())
     bridges = sorted(str(r) for r, _ in conflicts if not str(r).isdigit())
-    holders = ", ".join(sorted({f"{e.get('owner')} (run {e.get('run_id') or 'unknown'})"
+    holders = ", ".join(sorted({f"{e.get('owner')} (run {e.get('run_id') or 'unknown'}, "
+                                 f"pid {e.get('pid') or 'unrecorded'})"
                                 for _, e in conflicts}))
     clauses = ([f"vmid collisions: [{', '.join(vmids)}]"] if vmids else []) + \
               ([f"bridge collisions: [{', '.join(bridges)}]"] if bridges else [])
     raise SystemExit(
-        f"  ERROR: preflight refused: {'; '.join(clauses)} — another deploy running on this "
-        f"host reserved them: {holders}. Wait for that run to finish (or destroy it), then "
-        f"deploy again.")
+        f"  ERROR: preflight refused: {'; '.join(clauses)} — a deploy that is still ALIVE on this "
+        f"host reserved them: {holders}. Wait for that run to finish, or destroy it, then deploy "
+        f"again. A reservation whose process is gone does not block: if the pid above is dead, "
+        f"the ledger is stale — remove the entry with python3 destroy-competition.py --comp-dir "
+        f"<that workspace> --yes, which also reclaims what the killed run built.")
 
 
 def run_capacity_preflight(ctx, comp_dir, from_phase):

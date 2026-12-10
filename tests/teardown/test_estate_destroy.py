@@ -266,3 +266,45 @@ class BridgeSurvives(FakeAPI):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def red_state(comp_dir):
+    """A range whose recorded estate includes red01 — a linked clone of a golden."""
+    state = full_state(comp_dir)
+    state.record("red", "pve", "tlaloc-red01", vmid=1160, tags=sorted(BASE))
+    return state
+
+
+class Red01IsAClone(FakeAPI):
+    def test_red01_dies_before_the_golden_it_was_cloned_from(self):
+        state = red_state(self.comp)
+        fake = self.patch_api(state)
+        summary = destroy.destroy_estate(state, log=lambda *a: None)
+        self.assertEqual([vmid for _, vmid in fake.deleted][:3], [2001, 2002, 1160])
+        self.assertLess(fake.deleted.index(("pve", 1160)), fake.deleted.index(("pve", 1151)))
+        self.assertEqual(summary["refused"], [])
+        self.assertEqual(state.resources("red"), [])
+
+    def test_a_stranded_red01_makes_the_golden_skip_instead_of_failing(self):
+        # 1160 keeps foreign tags, so the red tier refuses it; the golden whose base volume it
+        # holds is skipped (recorded, retried) instead of failing on "base volume is in use".
+        state = red_state(self.comp)
+        foreign = {"tezcatlipoca", f"comp-{COMP}", "run-99999999"}
+        fake = self.patch_api(state, tags_by_vmid={1160: foreign})
+        summary = destroy.destroy_estate(state, log=lambda *a: None)
+        self.assertNotIn(("pve", 1160), fake.deleted)
+        self.assertEqual([r["entry"]["vmid"] for r in summary["refused"]], [1160])
+        self.assertEqual([e["vmid"] for e in summary["skipped"]], [1151])
+        self.assertIn("red", _CLONE_KINDS_OF_GOLDEN)
+        self.assertEqual([e["vmid"] for e in state.resources("golden")], [1151])
+
+    def test_keep_red_leaves_red01_and_its_golden_recorded(self):
+        state = red_state(self.comp)
+        fake = self.patch_api(state)
+        summary = destroy.destroy_estate(state, keep_red=True, log=lambda *a: None)
+        self.assertNotIn(("pve", 1160), fake.deleted)
+        self.assertEqual(sorted(e["kind"] for e in summary["skipped"]), ["golden", "red"])
+        self.assertEqual(sorted(r["kind"] for r in state.resources()), ["golden", "red"])
+
+
+_CLONE_KINDS_OF_GOLDEN = destroy._CLONE_KINDS["golden"]
