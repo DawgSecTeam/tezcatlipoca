@@ -7,15 +7,21 @@ from infra.client import apply_network, destroy_bridge_if_exists, node_bridges
 from infra.ownership import (MARKER, OWNED, Ownership, Refusal, bridge_owned_by,
                              destroy_vm_if_exists, ownership_identity, vm_occupancy)
 
-TIERS = (("team_box", "jump"), ("golden",), ("engine",), ("engine_template",), ("bridge",))
+TIERS = (("team_box", "jump"), ("red",), ("golden",), ("engine",), ("engine_template",),
+         ("bridge",))
 
 # Only a TEMPLATE carries a role tag; narrowing the deployed engine to "engine-template" would make teardown refuse its own engine.
 _ROLE = {"golden": (GOLDEN_TAG,), "engine_template": ("engine-template",)}
 
 # Clone kinds whose survivors keep the base volume in use; a refused clone stays recorded.
-_CLONE_KINDS = {"golden": ("team_box", "jump"), "engine_template": ("engine",)}
+# red01 is a clone of a golden too: leaving it out let a stranded red01 turn the golden tier's
+# destroy into a base-volume refusal that aborted the whole teardown.
+_CLONE_KINDS = {"golden": ("team_box", "jump", "red"), "engine_template": ("engine",)}
 
 _KEPT_WHEN_TEAMS_ONLY = ("golden", "engine_template")
+
+# --keep-red leaves the agent's VM standing; its recorded row must survive the pass too.
+_KEEP_RED_KINDS = ("red",)
 
 
 def _clones_remain(state, kind, nodes):
@@ -141,7 +147,7 @@ def destroy_tier(state, kind, *, nodes=None, only=None, log=print):
     return destroyed, refused, skipped, kept
 
 
-def destroy_estate(state, *, full=True, nodes=None, log=print):
+def destroy_estate(state, *, full=True, nodes=None, keep_red=False, log=print):
     identity = state.data.get("identity") or {}
     comp_name = ownership_identity(state.comp_dir, identity.get("comp_name"))
     run_id = identity.get("run_id") or ""
@@ -151,6 +157,10 @@ def destroy_estate(state, *, full=True, nodes=None, log=print):
     recorded_nodes = sorted({r["node"] for r in state.resources() if r.get("node")})
     for tier in TIERS:
         for kind in tier:
+            if keep_red and kind in _KEEP_RED_KINDS:
+                skipped += [_entry(row) for row in state.resources(kind)
+                            if nodes is None or row["node"] in nodes]
+                continue
             if not full and kind in _KEPT_WHEN_TEAMS_ONLY:
                 skipped += [_entry(row) for row in state.resources(kind)
                             if nodes is None or row["node"] in nodes]

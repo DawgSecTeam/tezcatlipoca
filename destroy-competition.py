@@ -224,12 +224,23 @@ def main():
     name, scenario, difficulty = load_compfile(comp_dir / "Compfile")
     missing = [f for f in ("teams.json", "boxes.json") if not (comp_dir / f).exists()]
     if missing and not estate_state.load_flat(comp_dir).get("run_id"):
-        refusal = Refusal(
-            saw=f"{comp_dir} has no {', '.join(missing)}",
-            expected="the teams.json + boxes.json a deploy generates once its range is built",
-            remedy="destroy the workspace that owns the range; this one never held one")
-        print(f"\n  REFUSED — {refusal}")
-        sys.exit(1)
+        if estate_state.EstateState.load(comp_dir).resources():
+            refusal = Refusal(
+                saw=f"{comp_dir} has no {', '.join(missing)}",
+                expected="the teams.json + boxes.json a deploy generates once its range is built",
+                remedy="destroy the workspace that owns the range; this one never held one")
+            print(f"\n  REFUSED — {refusal}")
+            sys.exit(1)
+        # No generated config, no run id, nothing recorded: this workspace never built anything,
+        # so teardown of it is a successful no-op. Refusing here left an abandoned deploy's range
+        # on the board as teardown_failed/live forever, retried forever, and never released the
+        # slots that block the next deploy of the same competition.
+        from infra import reservations
+        reservations.release(comp_dir)
+        print(f"\n  Nothing of this run exists in {comp_dir} — no generated config, "
+              "no run id and no recorded resource.")
+        print("  Nothing was destroyed; the run's slot reservations are released.")
+        return
     # Allow teardown of a partially-built run that has state/tags but no generated config yet.
     teams = json.loads((comp_dir / "teams.json").read_text()) \
         if (comp_dir / "teams.json").exists() else {}

@@ -764,3 +764,21 @@ class SeedChannelGateTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self._run({"depth": 3, "c2_implant_spread": "full"},
                       {"1.1.1.1": ["access", "channel"], "2.2.2.2": ["access"]})
+
+
+class DestroyRedDefaults(unittest.TestCase):
+    """destroy_tlaloc_red must resolve its own runner: a teardown passes none.
+
+    Live 2026-12: the missing name raised NameError before the destroy call, the step was
+    reported "warned — continuing", and a surviving red01 then blocked the golden tier's
+    destroy of a base volume it was cloned from.
+    """
+
+    def test_no_runner_is_not_a_name_error(self):
+        from red import tlaloc_plant
+        with tempfile.TemporaryDirectory() as tmp:
+            compfile(tmp)
+            with self.assertRaises(RuntimeError) as caught:
+                tlaloc_plant.destroy_tlaloc_red(Path(tmp) / "comp", ownership=None)
+            self.assertNotIsInstance(caught.exception, NameError)
+            self.assertIn("not recorded", str(caught.exception))

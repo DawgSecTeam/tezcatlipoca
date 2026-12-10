@@ -25,6 +25,7 @@ Every doc, grouped by what it is for. Entry points: [README.md](../README.md) (q
 | `../infrastructure-status.md` (gitignored, local only) | Which hosts exist, token sources, datastores, template vmids, live ownership. **Read before any deploy** |
 | [e2e-testing.md](e2e-testing.md) | Triaging a failed deploy or planning a full pipeline test |
 | [known-issues.md](known-issues.md) | Something is broken or a decision is needed. Open/pending only |
+| [teardown-remediation-plan.md](teardown-remediation-plan.md) | The open work list for the recurring teardown defects; delete it when every item is closed |
 | [environment-facts.md](environment-facts.md) | Host-agnostic runtime, template and vmid behavior |
 | [scrim-harness.md](scrim-harness.md) | Running or modifying the red-vs-blue agent scrim |
 | [automated-test-artifacts.md](automated-test-artifacts.md) | Finding a run's reports and evidence, or changing what teardown collects |

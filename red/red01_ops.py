@@ -129,6 +129,10 @@ def record_identity(comp_dir, placement, *, vmid, ip, node):
     # section is what teardown reads, so it is written either way.
     document = state.EstateState.load(comp_dir)
     document.section("red").update(vmid=int(vmid), ip=ip, node=node)
+    # red01 is a linked clone of a golden, so it belongs in the inventory the teardown walks:
+    # a red01 recorded only in the `red` section was invisible to the clone-before-base order
+    # and could only be removed by one step, whose failure then broke the golden tier.
+    document.record("red", node, NAME, vmid=int(vmid))
     document.save()
     if placement is None:
         return

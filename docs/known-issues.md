@@ -1,3 +1,22 @@
+### Teardown debris the run queue cannot reach
+
+Whole ranges — team boxes, red01s, an engine with its goldens, and their bridges — outlive the
+runs that built them when those runs are not in the live queue's store (a manual run, another
+session, a workspace that was archived away). No range record can be resolved to them, so no
+destroy walks them, and a bridge of that set refuses the next deploy of the same competition
+("collides with VMs/bridges already on node …"). They are identifiable: the bridge comment and
+the VMs' tags name the comp and run. Reclaim with `destroy-competition.py --orphan-comp <comp>
+--orphan-run <run-tag>`; the remaining work is [teardown-remediation-plan.md](teardown-remediation-plan.md)
+item 5.
+
+### A live range's recorded per-box tags can disagree with the node
+
+A live range's workspace recorded one engine run id for its team boxes while the VMs themselves
+carry another (an adoption/re-stamp between attempts). The workspace's own ownership run id is
+what a destroy matches, so this may be a stale record rather than a mismatch — but it is unproven
+either way, and the difference is "tears the range down" versus "reports clean while the VMs keep
+running". Read the workspace's `estate-state.json` before assuming the destroy covers it.
+
 ### Student portal staging
 
 The named Cloudflare hostname and a two-node Proxmox range still need a staging
