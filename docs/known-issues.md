@@ -106,3 +106,14 @@ pin only if the API starts accepting its own reservations.
 Live acceptance still needs to confirm that the engine's cloud-init and package checks pass over
 direct SSH (without `engine build VM never fully settled` timeouts) and every `tz-base` image
 completes its post-restart probe without false post-snapshot SSH failures.
+
+### red01's in-band address selection cannot succeed on the shared realm node
+
+`select_red_ip` selects nothing unless every running guest's management address is verifiable, and
+the realm node runs five co-tenant appliances that expose none (vyos, vyos-2, wr-3-wrt,
+REALWINDOWS, Themis-vyos). The refusal is correct — a guessed address could land on another
+tenant — but it arrives in phase 7, after the golden set and every team box are already built, so
+a competition without a pinned address loses the whole deploy to it. Pin `red01_ip` in the
+Compfile for every competition on that node; the tracked definitions there already do
+(.241/.242/.243, and maccdc-r-2026 at .240). Making the scan tolerate named unverifiable guests
+would weaken the collision rail, so the pin stays the answer.
