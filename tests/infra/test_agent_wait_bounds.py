@@ -101,5 +101,52 @@ class NestedWaitIsBounded(unittest.TestCase):
 
 
 
+    def test_featureless_bootstrap_uses_the_callers_budget_and_retries_a_timeout(self):
+        clock = FakeClock()
+        seen = []
+
+        def fake_exec(node, vmid, script, timeout=None):
+            seen.append(timeout)
+            clock.now += timeout
+            if len(seen) == 1:
+                raise RuntimeError(
+                    f"guest-agent exec pid=1 on vmid 221 did not finish within {timeout}s")
+            return 0, "", ""
+
+        with patch.object(windows_ops, "time", clock), \
+                patch.object(windows_ops, "_wait_for_windows_setup_complete", return_value=True), \
+                patch.object(windows_ops, "guest_agent_exec_windows", side_effect=fake_exec), \
+                patch.object(windows_ops, "wait_for_guest_agent", return_value=True):
+            windows_ops.bootstrap_windows_box("pve", 221, "192.168.125.3", "192.168.125.1",
+                                              "192.168.125.2", "pw", timeout=1800)
+
+        self.assertGreater(seen[0], 120,
+                           "a featureless box must get the caller's budget, not a flat 120s")
+        self.assertEqual(len(seen), 2, "a timeout inside the budget must retry, not abort")
+
+    def test_bootstrap_timeout_raises_only_at_the_deadline(self):
+        clock = FakeClock()
+        attempts = []
+
+        def fake_exec(node, vmid, script, timeout=None):
+            attempts.append(timeout)
+            clock.now += timeout
+            raise RuntimeError(
+                f"guest-agent exec pid=1 on vmid 221 did not finish within {timeout}s")
+
+        with patch.object(windows_ops, "time", clock), \
+                patch.object(windows_ops, "_wait_for_windows_setup_complete", return_value=True), \
+                patch.object(windows_ops, "guest_agent_exec_windows", side_effect=fake_exec), \
+                patch.object(windows_ops, "wait_for_guest_agent", return_value=True):
+            with self.assertRaises(RuntimeError) as caught:
+                windows_ops.bootstrap_windows_box("pve", 221, "192.168.125.3",
+                                                  "192.168.125.1", "192.168.125.2", "pw",
+                                                  timeout=1800)
+
+        self.assertIn("never completed", str(caught.exception))
+        self.assertGreater(len(attempts), 1, "one timeout must not end the bootstrap")
+        self.assertGreaterEqual(clock.now, 1000.0 + 1800)
+
+
 if __name__ == "__main__":
     unittest.main()

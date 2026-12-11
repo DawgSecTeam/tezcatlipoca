@@ -154,14 +154,16 @@ Start-Service -Name TermService -ErrorAction SilentlyContinue
 Enable-NetFirewallRule -Name RemoteDesktop-UserMode-In-TCP,RemoteDesktop-UserMode-In-UDP,RemoteDesktop-Shadow-In-TCP -ErrorAction SilentlyContinue
 {feature_block}"""
     deadline = time.time() + timeout
+    # The caller's budget is the only limit: a featureless box still uninstalls Defender and
+    # reconfigures the firewall, which outlasts a flat 120s. A timeout retries inside the
+    # budget — the script is idempotent, and a timed-out call usually completed in the guest.
     while True:
-        exec_timeout = (min(900, max(120, int(deadline - time.time())))
-                        if features else 120)
+        exec_timeout = min(900, max(120, int(deadline - time.time())))
         try:
             rc, out, err = guest_agent_exec_windows(node, vmid, ps_script, timeout=exec_timeout)
             break
         except Exception as e:
-            if "did not finish within" in str(e) or time.time() >= deadline:
+            if time.time() >= deadline:
                 raise RuntimeError(f"vmid {vmid}: bootstrap exec never completed: {e}") from e
             time.sleep(15)
             wait_for_guest_agent(node, vmid, timeout=max(1, int(deadline - time.time())))
