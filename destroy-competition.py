@@ -48,6 +48,16 @@ def orphan_reclaim(args):
         print(f"  '{run_tag}' is not a run tag — pass the tag itself (run-<8hex>), "
               f"not the bare id.")
         return 1
+    # A FROZEN record refuses the reclaim BEFORE the prompt and before any dispatch: the
+    # templates it protects are the verified artifacts the event runs on (F-064).
+    try:
+        orphan_ops.refuse_frozen_reclaim(
+            args.orphan_comp, run_tag,
+            allow_templates=args.allow_templates,
+            end_of_competition=getattr(args, "end_of_competition", False))
+    except Refusal as r:
+        print(f"\n  REFUSED — {r}")
+        return 1
     platform = providers.platform_from_env(getattr(args, "platform", None), {})
     if platform == providers.GCP:
         providers.require_identity(providers.GCP)
@@ -64,8 +74,10 @@ def orphan_reclaim(args):
                 if typed != run_tag:
                     print("Cancelled — nothing was destroyed.")
                     return 0
-            result = orphan_ops.reclaim_gcp(args.orphan_comp, run_tag,
-                                            allow_templates=args.allow_templates)
+            result = orphan_ops.reclaim_gcp(
+                args.orphan_comp, run_tag,
+                allow_templates=args.allow_templates,
+                end_of_competition=getattr(args, "end_of_competition", False))
         except Refusal as r:
             print(f"\n  REFUSED — {r}")
             return 1
@@ -104,8 +116,10 @@ def orphan_reclaim(args):
             if typed != run_tag:
                 print("Cancelled — nothing was destroyed.")
                 return 0
-        result = orphan_ops.reclaim(args.orphan_comp, run_tag, node=node,
-                                    nodes=nodes, allow_templates=args.allow_templates)
+        result = orphan_ops.reclaim(
+            args.orphan_comp, run_tag, node=node, nodes=nodes,
+            allow_templates=args.allow_templates,
+            end_of_competition=getattr(args, "end_of_competition", False))
     except Refusal as r:
         print(f"\n  REFUSED — {r}")
         return 1
@@ -171,7 +185,8 @@ def main():
                         help="orphan reclaim: the deploy's run tag verbatim, e.g. run-1a2b3c4d")
     parser.add_argument("--allow-templates", action="store_true", dest="allow_templates",
                         help="orphan reclaim: also destroy this run's golden + engine-template "
-                             "VMs (irreversible — there is no freeze record left to consult)")
+                             "VMs (irreversible; a FROZEN record found in any visible comps "
+                             "root still refuses without --end-of-competition)")
     parser.add_argument("--platform", choices=("proxmox", "gcp"), default=None,
                         help="orphan reclaim: target platform (defaults to TEZ_PLATFORM or proxmox)")
     args = parser.parse_args()

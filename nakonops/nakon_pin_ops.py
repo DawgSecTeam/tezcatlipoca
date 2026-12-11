@@ -12,6 +12,13 @@ def _config_name(c):
     return c if isinstance(c, str) else c["name"]
 
 
+def _known_broken_config(name):
+# The list is authored in its own casing; compare normalized so `Mssql` cannot slip past.
+    wanted = str(name).strip().casefold()
+    return next((reason for broken, reason in KNOWN_BROKEN_CONFIGS.items()
+                 if broken.strip().casefold() == wanted), None)
+
+
 def _pin_key(c):
     # same-named pins with different vars are DIFFERENT plants (box_baseline emits 3+ same-named decoy accounts per box)
     return (_config_name(c),
@@ -115,7 +122,7 @@ def _validate_known_broken_pins(configurations, where, exempt=frozenset()):
     # exempt: a competition already recording the pin stays re-deployable (warning, not error)
     for c in configurations:
         name = _config_name(c)
-        reason = KNOWN_BROKEN_CONFIGS.get(name)
+        reason = _known_broken_config(name)
         if not reason:
             continue
         if name in exempt:
@@ -166,7 +173,7 @@ def _drop_catalog_var_bare(names, where, banned):
 
 def _bare_unplantable_reason(name):
     # randomize returns bare names with no vars, so a config needing literals cannot be planted bare
-    if name in KNOWN_BROKEN_CONFIGS:
+    if _known_broken_config(name):
         return "known-broken"
     required = REQUIRED_VARS.get(name)
     if required and any(kind == "literal" for kind in required.values()):

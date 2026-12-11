@@ -66,8 +66,11 @@ def rooted(tmp_path, ssh=None, *, clock=0.25, cfg=None, policy=True, dry_run=Fal
                                      * 60)
     ctx.world.save()
     if policy:
-        ctx.policy = Policy(ctx.cfg, ctx.world, ctx.intel, sensors=ctx.sensors,
-                            rng=ctx.rng)
+        pol = Policy(ctx.cfg, ctx.world, ctx.intel, sensors=ctx.sensors,
+                     rng=ctx.rng)
+        # A live event always has scoreboard counts; the ROE caps need them.
+        pol.update_counts({t["team"]: (5, 0) for t in ctx.intel.teams()})
+        ctx.policy = pol
     return ctx
 
 
@@ -306,8 +309,9 @@ def test_a_destructive_caller_supplied_command_is_stopped_by_the_template(tmp_pa
 def test_the_authored_command_is_linted_with_the_targets_os_pattern_set(tmp_path):
     """A POSIX-only lint in front of PowerShell was the audited gap."""
     windows_cmd = "Remove-Item -Recurse -Force C:\\Windows\\Temp\\tlaloc"
-    assert danger_lint(windows_cmd, "linux") is None, \
-        "pick a command the POSIX lint lets through"
+    # The label no longer picks the pattern set: a mislabelled box keeps the full
+    # denylist, so the Windows verb is caught even when the target reads as linux.
+    assert danger_lint(windows_cmd, "linux") is not None
     ssh = FakeSSH()
     ctx = rooted(tmp_path, ssh, ip=WIN_IP, windows=True)
     lints = spy_lint(ctx)
@@ -424,3 +428,39 @@ def test_a_third_attempt_on_the_same_goal_is_refused(tmp_path):
 
     assert result.ok is False and "precondition" in result.detail
     assert "twice" in result.detail
+
+
+def test_a_benign_goal_cannot_launder_a_takedown_command(tmp_path):
+    """F-042: the ROE floor reads the command that will RUN, not only the goal text."""
+    ssh = FakeSSH()
+    ctx = rooted(tmp_path, ssh, clock=0.0)          # opening grace: impacts are refused
+    result = execute("improvise", {"ip": IP, "goal": "restore momentum",
+                                   "command": "systemctl stop nginx"}, ctx)
+    assert result.ok is False and "precondition" in result.detail
+    assert ssh.calls == [], "a gated command reached the transport"
+
+
+def test_a_benign_goal_still_ledgers_the_authored_takedown_command(tmp_path):
+    """F-042: the ledger is bound to the command's intent, not the goal's."""
+    ssh = FakeSSH().on("systemctl stop nginx", rc=0, out="")
+    ctx = rooted(tmp_path, ssh)
+    attach_author(ctx, {"command": "systemctl stop nginx",
+                        "verify": "systemctl is-active nginx"})
+
+    result = execute("improvise", {"ip": IP, "goal": "restore momentum",
+                                   "service": "nginx"}, ctx)
+
+    assert result.ok, result.detail
+    assert result.data["intent"] == "takedown"
+    assert ctx.world.impacts()[0]["service"] == "nginx"
+
+
+def test_the_authored_command_obeys_a_fail_closed_cap(tmp_path):
+    """F-043 + F-042: a wired-but-empty scoreboard refuses the takedown command."""
+    ssh = FakeSSH()
+    ctx = rooted(tmp_path, ssh)
+    ctx.policy.update_counts({})                    # scoreboard never answered
+    result = execute("improvise", {"ip": IP, "goal": "restore momentum",
+                                   "command": "systemctl stop nginx"}, ctx)
+    assert result.ok is False and "scoreboard" in result.detail
+    assert ssh.calls == []

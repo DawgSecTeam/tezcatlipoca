@@ -33,6 +33,18 @@ def apply_engine_placement(ctx, comp_dir, team_node, engine_node, nodes_path=Non
         # One zone per range is the gcp model (config gcp.zone): no PVE nodes to place
         # across, no per-node endpoints to activate, and no nodes.json to read. A
         # placement recorded by an old proxmox range never survives the platform gate.
+        # Silently discarding an explicitly requested topology is not fail-closed
+        # (F-090): refuse by name, before any cloud mutation.
+        requested = [flag for flag, value in
+                     (("--team-node", team_node), ("--engine-node", engine_node),
+                      ("--nodes", nodes_path)) if value]
+        if requested:
+            raise SystemExit(
+                f"  ERROR: {', '.join(requested)} cannot be honored on the gcp "
+                f"platform: one range is one zone (gcp.zone), with no per-team hosts "
+                f"or satellite jumps to place. This deploy would silently be "
+                f"single-zone, so it is refused — drop the flag(s), or deploy on "
+                f"proxmox.")
         ctx.placement = None
         ctx.state["multi_node"] = False
         run_id = ctx.state.get("run_id") or ctx.comp_name

@@ -96,6 +96,14 @@ class Rules(unittest.TestCase):
         self.assertIn("RANGE-RED-DNAT -p tcp", s)
         self.assertIn("RANGE-RED-DNAT -p udp", s)
 
+    def test_callback_accepts_are_scoped_to_the_team_sources(self):
+        # F-044: the DNAT'd callback exception is for team-sourced traffic only; an
+        # unscoped ACCEPT let any peer routing to the red segment hit the C2 ports.
+        s = self._script()
+        for line in s.splitlines():
+            if "-d 10.200.0.10 --dport 80 -j ACCEPT" in line:
+                self.assertIn("-s 192.168.0.0/16", line, line)
+
     def test_the_c2_flow_is_exempted_from_the_team_snat_on_proxmox(self):
         s = self._script()
         self.assertIn("-t nat -A RANGE-RED-SNAT -s 192.168.0.0/16 -d 10.200.0.10", s)

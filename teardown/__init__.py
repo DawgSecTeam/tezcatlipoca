@@ -3,8 +3,9 @@
 from teardown.engine import CleanReport, TeardownEngine  # noqa: F401
 from teardown.inventory import Inventory  # noqa: F401
 from teardown.machinery import (TEARDOWN_WORKERS, load_ownership,  # noqa: F401
-                                pre_stop_windows_boxes, refuse_frozen_full_teardown,
-                                sweep_tagged_leftovers, teardown_templates)
+                                pre_stop_windows_boxes, recorded_nodes,
+                                refuse_frozen_full_teardown, sweep_tagged_leftovers,
+                                teardown_templates)
 from teardown.plan import PlanError, TeardownPlan  # noqa: F401
 from teardown.refusal import Refusal  # noqa: F401
 from teardown.steps import (EVIDENCE, REFUSE, TEARDOWN, WARN_AND_PROCEED,  # noqa: F401
@@ -34,6 +35,7 @@ __all__ = [
     "TEARDOWN_WORKERS",
     "load_ownership",
     "pre_stop_windows_boxes",
+    "recorded_nodes",
     "refuse_frozen_full_teardown",
     "sweep_tagged_leftovers",
     "teardown_templates",

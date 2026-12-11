@@ -2,8 +2,8 @@
 
 The portal itself (portal/) is a FastAPI app the engine runs as a second docker compose project
 at /opt/tez-portal, next to Quotient. Students log in with their Quotient team credentials (read
-from Quotient's own event.conf, never by logging into Quotient) and get a Proxmox web
-console on their team's boxes. docs/portal.md is the design doc.
+from a minimal portal-auth.conf the deploy derives from the accounts, never by logging into
+Quotient) and get a Proxmox web console on their team's boxes. docs/portal.md is the design doc.
 
 Opt-in: Compfile `portal 1`. Everything here is NON-FATAL to the deploy — a portal that cannot
 start records a degradation and the range is still a range.
@@ -23,6 +23,8 @@ import secrets
 import tarfile
 import time
 from pathlib import Path
+
+import toml
 
 from config.config_ops import write_text_atomic
 from engine.engine_cmd_ops import _run_engine_cmd
@@ -85,6 +87,7 @@ def _env_file(session_secret, open_gate, student_secret, ops_url="", ops_token="
     lines = [f"PORTAL_SECRET_KEY={session_secret}",
              f"PORTAL_OPEN={'1' if open_gate else '0'}",
              "PORTAL_COOKIE_SECURE=0",
+             "PORTAL_EVENT_CONF=/config/portal-auth.conf",
              f"PORTAL_STUDENT_SECRET={student_secret}"]
     if ops_url and ops_token:
         lines.append(f"TEZ_OPS_URL={ops_url}")
@@ -92,7 +95,16 @@ def _env_file(session_secret, open_gate, student_secret, ops_url="", ops_token="
     return "\n".join(lines) + "\n"
 
 
-def bundle(config, env_text, src=PORTAL_SRC):
+def _auth_conf(teams, admin_password):
+# The portal answers team + admin logins itself; scoring/inject accounts and the box checks in
+# Quotient's event.conf are not portal inputs, so they must not be mounted into it (F-036).
+    return toml.dumps({
+        "admin": [{"name": "admin", "pw": admin_password}],
+        "team": [{"name": key, "pw": data["password"]} for key, data in teams.items()],
+    })
+
+
+def bundle(config, env_text, auth_conf, src=PORTAL_SRC):
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
         def add_bytes(name, data, mode=0o644):
@@ -107,6 +119,7 @@ def bundle(config, env_text, src=PORTAL_SRC):
             if path.is_file() and not (_FRONTEND_SKIP & set(rel.parts)):
                 add_bytes(f"frontend/{rel.as_posix()}", path.read_bytes())
         add_bytes("portal.json", json.dumps(config, indent=2).encode(), 0o600)
+        add_bytes("portal-auth.conf", auth_conf.encode(), 0o600)
         add_bytes(".env", env_text.encode(), 0o600)
     return buf.getvalue()
 
@@ -194,10 +207,12 @@ def _deploy_portal(ctx, env):
                                    gate_open,
                                    ctx.state["portal_student_secret"],
                                    ops_url=env.get("TEZ_OPS_URL", ""),
-                                   ops_token=env.get("TEZ_OPS_TOKEN", "")))
+                                   ops_token=env.get("TEZ_OPS_TOKEN", "")),
+                 _auth_conf(ctx.teams, ctx.admin_password))
     _run_engine_cmd(ctx.tf_ctx,
                     f"sudo mkdir -p {REMOTE_DIR}/state && sudo tar xzf - -C {REMOTE_DIR} && "
-                    f"sudo chmod 600 {REMOTE_DIR}/portal.json {REMOTE_DIR}/.env",
+                    f"sudo chmod 600 {REMOTE_DIR}/portal.json {REMOTE_DIR}/portal-auth.conf "
+                    f"{REMOTE_DIR}/.env",
                     input=tar, timeout=60, step="portal push")
     # `restart portal` after `up`: portal.json is read once at startup and compose never
     # recreates an unchanged container, so a re-push would keep serving the old config.

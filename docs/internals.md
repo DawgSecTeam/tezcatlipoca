@@ -65,12 +65,47 @@ One submodule per concern; **tests patch the owning module** (`infra.client.prox
 
 - **Ownership** (`ownership_verdict(node, vmid, raw_tags, expect_tags)`): `owned` (full set), `marker` (no tags + this competition's clone marker), `unproven` (no tags, no marker), `missing` (tags present, set incomplete). `destroy_vm_if_exists` (refuses unless owned/marker) and the preflight collision gate (ours = owned/marker) share it, so teardown and preflight can't disagree.
 - **Run ids**: `utils.mint_run_id` mints `run-<8 hex>` once per competition dir (persisted in the document, reused by resume/redeploy). `estate.apply` stamps the full ownership set on every VM it creates; the golden/jump/engine-template creators build it themselves, and an adopted template is re-stamped for the current run. The comp tag is shared by every worktree running that competition ID, so destruction identity is the full set. Preflight treats a comp-tagged VM without the run tag as a collision.
-- The API runs with `verify=False` by default unless `proxmox.tls_fingerprint` (cert pinning) or `proxmox.ca_bundle` is set; entry points call `urllib3.disable_warnings()`. `proxmox_api()` retries `ConnectionError`/`Timeout` up to 4× (never HTTP errors). Task wait is 1800 s.
+- The API **requires** `proxmox.tls_fingerprint` (cert pinning) or `proxmox.ca_bundle`: an unpinned `https://` request is refused (`config.ConfigError`) because the near-root API token and every box password ride that channel. The console WebSocket applies the same pin/CA (it used to accept any certificate regardless of the pin). The offline suite's `TEZ_TEST_OFFLINE` is the only bypass. `proxmox_api()` retries `ConnectionError`/`Timeout` up to 4× (never HTTP errors). Task wait is 1800 s.
 - `guest_agent_exec_root`: bash as root over virtio-serial; bypasses broken sudo, needs no network; returns `(rc, out, err)`, raises on agent failure. `guest_agent_exec_windows`: PowerShell as SYSTEM via `-EncodedCommand` (UTF-16LE base64); the only channel into Windows before bootstrap. `wait_for_guest_agent` returns bool.
 - `stop_vm`/`start_vm`: ACPI first, forced stop only if ignored (for VMs that survive; teardown force-stops). `take_snapshot` is disk-only, replaces a same-named snapshot, and **never raises** (optional recovery; thick LVM can't snapshot). `rollback_snapshot` needs stop/start and raises. `list_snapshots` returns an empty set when the VM is gone or the API refuses, so callers fall back to a mode needing none.
 - Phase-1 cleanup: scans only the vmids this deploy plans to use (deliberately broader than the recorded inventory: a skipped clone would let a resume land on a stale disk with old passwords) and destroys only VMs whose `ownership_verdict` is MARKER. Every destroy needs the PRIOR run's ownership set (`ctx.reclaim_tags`).
 
-### Preflight (`infra/gates.py`)
+### Security boundaries (hardening invariants)
+
+- **Competition-authored inputs are validated once, at the deploy boundary** (`config/comp_validation.py`,
+  called by `deploy_lib/inputs.py::load_competition_spec` and by `--plan-only`): `quotient_ref`,
+  `domain_prefix`/`domain_suffix` (composed DNS grammar), `red.*` keys, `firewall_dnat`, box
+  name/template/`last_octet`/typed sizes, and the box-count cap. Readers downstream still treat
+  values as data and quote them (`shlex.quote`, `common.utils.ps_quote`) at every remote sink.
+  The packet pipeline applies the same rules at compile time (`config/packet_ops.py`).
+- **The in-path firewall seed is trusted only when byte-identical to the supported factory export**
+  (sha256); a custom seed requires `knobs.allow_custom_firewall_seed` and may not carry boot-time
+  command tags or a non-`admin` uid-0 user.
+- **Isolation is an installed policy, asserted by the watchdog**: the engine and each jump drop
+  team→team, team→management-LAN and team→tailnet forwarding, and a strict reverse-path rule drops
+  spoofed sources; the engine's INPUT is a `RANGE-IN` chain (loopback/established/icmp, operator
+  SSH+80 from the management /24, scoreboard+apt-cache from teams, scoreboard from the tailnet,
+  then DROP); red01 carries `range-red01-ingress` (management SSH + red segment only). All of it is
+  re-asserted every 30 s and asserted by `range-healthcheck`.
+- **Template stamps hash transitively**: `code_hash` walks the in-repo callables/classes a build
+  entry point reaches plus material module constants, so a callee edit (firewall unit, sudoers shim,
+  nakon plan prep) changes the stamp. An unrelated module edit does not.
+- **Freeze needs the complete gate set**: strict services, red identity, per-team red reachability,
+  and (for a packet comp) the packet gates must have run and passed; a missing/SKIP/waived gate
+  refuses the freeze by name (verify exit 3) with no override.
+- **Lifecycle order**: freeze and end hold red first and prove it inactive before the engine is
+  paused; `ended` is written only after a proven hold; `resume` refuses a finished event; the event
+  start time (T0) is persisted once and inject windows are resolved from it, never from the clock.
+- **State and secrets**: every state write is lock-serialized and merged; `write_text_atomic` fsyncs
+  and applies the documented mode after the rename; a missing lock fails loudly; a declined deploy
+  releases its locks and slot reservations; a state document from another pipeline version is
+  refused even on a fresh deploy.
+- **Teardown**: clone markers match as whole tokens (no prefix-sibling claim), a tagless
+  clone-marker leftover and a leftover owned bridge fail the clean verdict, verified scope follows
+  the deploy's recorded node(s), and orphan reclaim refuses a frozen (comp, run) found in any
+  visible comps root.
+
+## Preflight (`infra/gates.py`)
 
 `run_preflight(plan)` is the one gate before Proxmox mutation. A `PreflightPlan` is a list of `NodeShare`s (single-node = one share over the cluster view; multi-node = one per hosting node). Order: remote-access gate (if enabled); per share, template checks, vmid and bridge collisions (via `ownership_verdict`), datastore headroom; then engine and jump mgmt-IP gates, the red01 gate (`infra/red01.py`), and the nakon catalog check. Concurrent deploys aren't warned about: per-resource gates refuse real collisions and `acquire_engine_lock` (`nakonops/nakon_lock_ops.py`) serializes deploys sharing one engine. Call `run_preflight` before any new mutation path.
 

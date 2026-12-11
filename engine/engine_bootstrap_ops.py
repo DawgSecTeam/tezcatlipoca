@@ -2,10 +2,18 @@
 
 import base64
 import re
+import shlex
 import time
 
-from engine.engine_cmd_ops import _retry_over_flaky_uplink, _run_engine_cmd, start_quotient
+from common.constants import RED_SEGMENT_SUBNET
+from engine.engine_cmd_ops import (
+    _retry_over_flaky_uplink,
+    _run_engine_cmd,
+    push_engine_secret,
+    start_quotient,
+)
 from engine.engine_health_ops import gcp_docker_egress_pair, install_range_healthcheck
+from estate import config
 
 
 def _clone_quotient_cmd(quotient_ref):
@@ -16,13 +24,14 @@ def _clone_quotient_cmd(quotient_ref):
         return (
             f"sudo mkdir -p /opt/quotient && cd /opt/quotient && "
             f"sudo git init -q && sudo git remote add origin {url} && "
-            f"sudo git fetch --depth 1 origin {ref} && "
+            f"sudo git fetch --depth 1 origin {shlex.quote(ref)} && "
             f"sudo git checkout -q FETCH_HEAD && "
             f"sudo git submodule update --init --recursive"
         )
     if ref:
         return (f"sudo mkdir -p /opt/quotient && "
-                f"sudo git clone --depth 1 --branch {ref} --recurse-submodules {url} /opt/quotient "
+                f"sudo git clone --depth 1 --branch {shlex.quote(ref)} "
+                f"--recurse-submodules {url} /opt/quotient "
                 f"2>/dev/null || (cd /opt/quotient && sudo git submodule update --init --recursive)")
     return (f"sudo mkdir -p /opt/quotient && "
             f"sudo git clone --depth 1 --recurse-submodules {url} /opt/quotient "
@@ -179,6 +188,55 @@ def bootstrap_scoring_engine(ctx, postgres_password, redis_password, quotient_re
     return {"quotient_head": quotient_head, "quotient_ref": quotient_ref or ""}
 
 
+def _engine_mgmt_cidr(ctx):
+    ip = ((ctx or {}).get("scoring_engine_ip")
+          or config.active().engine.mgmt_ip or "")
+    return ip.rsplit(".", 1)[0] + ".0/24" if "." in ip else "10.0.0.0/24"
+
+
+def range_firewall_rules(ctx=None):
+    """The engine's forwarding/ingress policy, one shell text used both immediately and by the timer.
+
+    Four classes of leak are closed here, all asserted again by the healthcheck: team-to-team
+    (existing), team-to-management/tailnet forwarding, blue-to-red (the red segment is an island
+    too, and the red-segment rules' own timer must not be its only drop), and source spoofing (a
+    team box sourcing the red segment). Ingress is a dedicated chain so Docker's own INPUT rules
+    stay intact.
+    """
+    mgmt = _engine_mgmt_cidr(ctx)
+    return (
+        "iptables -P FORWARD ACCEPT\n"
+        "iptables -C FORWARD -s 192.168.0.0/16 -d 192.168.0.0/16 -j DROP 2>/dev/null || "
+        "iptables -I FORWARD 1 -s 192.168.0.0/16 -d 192.168.0.0/16 -j DROP\n"
+        # The flat management L2 holds co-tenant infrastructure; team traffic must not reach it.
+        "iptables -C FORWARD -s 192.168.0.0/16 -d 10.0.0.0/8 -j DROP 2>/dev/null || "
+        "iptables -I FORWARD 1 -s 192.168.0.0/16 -d 10.0.0.0/8 -j DROP\n"
+        "iptables -C FORWARD -s 192.168.0.0/16 -d 100.64.0.0/10 -j DROP 2>/dev/null || "
+        "iptables -I FORWARD 1 -s 192.168.0.0/16 -d 100.64.0.0/10 -j DROP\n"
+        # Blue -> red is dropped here as well as in the red chain: that chain is rebuilt
+        # by red01's own 30s timer, and a dead/absent red timer must not reopen it.
+        f"iptables -C FORWARD -s 192.168.0.0/16 -d {RED_SEGMENT_SUBNET} -j DROP 2>/dev/null || "
+        f"iptables -I FORWARD 1 -s 192.168.0.0/16 -d {RED_SEGMENT_SUBNET} -j DROP\n"
+        # A team box must not source the red segment: the kernel's loose rp_filter=2 allows it.
+        "iptables -C FORWARD -m rpfilter --strict --invert -j DROP 2>/dev/null || "
+        "iptables -I FORWARD 1 -m rpfilter --strict --invert -j DROP\n"
+        "iptables -N RANGE-IN 2>/dev/null || true\n"
+        "iptables -F RANGE-IN\n"
+        "iptables -C INPUT -j RANGE-IN 2>/dev/null || iptables -I INPUT 1 -j RANGE-IN\n"
+        "iptables -A RANGE-IN -i lo -j ACCEPT\n"
+        "iptables -A RANGE-IN -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT\n"
+        "iptables -A RANGE-IN -p icmp -j ACCEPT\n"
+        f"iptables -A RANGE-IN -s {mgmt} -p tcp --dport 22 -j ACCEPT\n"
+        f"iptables -A RANGE-IN -s {mgmt} -p tcp --dport 80 -j ACCEPT\n"
+        "iptables -A RANGE-IN -s 192.168.0.0/16 -p tcp --dport 80 -j ACCEPT\n"
+        "iptables -A RANGE-IN -s 192.168.0.0/16 -p tcp --dport 3142 -j ACCEPT\n"
+        "iptables -A RANGE-IN -s 100.64.0.0/10 -p tcp --dport 80 -j ACCEPT\n"
+        "iptables -A RANGE-IN -j DROP\n"
+        "iptables -t nat -C POSTROUTING -s 192.168.0.0/16 ! -d 192.168.0.0/16 -j MASQUERADE 2>/dev/null || "
+        "iptables -t nat -A POSTROUTING -s 192.168.0.0/16 ! -d 192.168.0.0/16 -j MASQUERADE\n"
+    )
+
+
 def _install_firewall_and_healthcheck(ctx):
     # gcp: the fabric drops egress whose source the NIC does not own, so Quotient's
     # containerized checks need their team-bound egress masked as the engine (live
@@ -196,14 +254,15 @@ def _install_firewall_and_healthcheck(ctx):
         "sysctl -w net.ipv6.conf.all.forwarding=0 >/dev/null 2>&1 || true; "
         "ip6tables -P FORWARD DROP 2>/dev/null || true"
     )
+    immediate_script = (
+        "#!/bin/bash\nset -u\n"
+        + range_firewall_rules(ctx)
+        + f"{ipv6_guard}\n{acng_guard}\n"
+        + (gcp_egress + "\n" if gcp_egress else "")
+    )
+    immediate_b64 = base64.b64encode(immediate_script.encode()).decode()
     _run_engine_cmd(ctx, (
-            "sudo iptables -P FORWARD ACCEPT && "
-            "sudo iptables -C FORWARD -s 192.168.0.0/16 -d 192.168.0.0/16 -j DROP 2>/dev/null || "
-            "sudo iptables -I FORWARD 1 -s 192.168.0.0/16 -d 192.168.0.0/16 -j DROP && "
-            "sudo iptables -t nat -A POSTROUTING -s 192.168.0.0/16 ! -d 192.168.0.0/16 -j MASQUERADE && "
-            f"sudo bash -c '{ipv6_guard}; {acng_guard}' && "
-            + (gcp_egress + " && " if gcp_egress else "")
-            +
+            f"echo '{immediate_b64}' | base64 -d | sudo bash && "
             # MaxSessions 64 for the operator's ControlMaster multiplexing: every per-box
             # ProxyCommand shares one engine connection and the default 10 throttles it.
             "sudo sed -i -e 's/^#*AllowTcpForwarding.*/AllowTcpForwarding yes/' "
@@ -215,14 +274,9 @@ def _install_firewall_and_healthcheck(ctx):
 
     print("  Installing range-firewall systemd unit + timer (keeps team NAT + isolation durable)...")
     firewall_script = (
-        "#!/bin/bash\n"
-        "iptables -P FORWARD ACCEPT\n"
-        "iptables -C FORWARD -s 192.168.0.0/16 -d 192.168.0.0/16 -j DROP 2>/dev/null || "
-        "iptables -I FORWARD 1 -s 192.168.0.0/16 -d 192.168.0.0/16 -j DROP\n"
-        "iptables -t nat -C POSTROUTING -s 192.168.0.0/16 ! -d 192.168.0.0/16 -j MASQUERADE 2>/dev/null || "
-        "iptables -t nat -A POSTROUTING -s 192.168.0.0/16 ! -d 192.168.0.0/16 -j MASQUERADE\n"
-        f"{ipv6_guard}\n"
-        f"{acng_guard}\n"
+        "#!/bin/bash\nset -u\n"
+        + range_firewall_rules(ctx)
+        + f"{ipv6_guard}\n{acng_guard}\n"
         + (gcp_egress + "\n" if gcp_egress else "")
     )
     firewall_service = (
@@ -270,8 +324,6 @@ def push_quotient_env(ctx, postgres_password, redis_password):
         "POSTGRES_DB=engine\n"
         f"REDIS_PASSWORD={redis_password}\n"
     )
-    env_b64 = base64.b64encode(quotient_env.encode()).decode()
-    _run_engine_cmd(ctx, (
-        f"echo '{env_b64}' | base64 -d | sudo tee /opt/quotient/.env > /dev/null && "
-        "sudo chmod 600 /opt/quotient/.env"
-    ), timeout=10, step="write Quotient .env")
+    # stdin, not the ssh argv: any same-uid process can read /proc/<pid>/cmdline.
+    push_engine_secret(ctx, "/opt/quotient/.env", quotient_env,
+                       step="write Quotient .env", timeout=10)

@@ -1,5 +1,6 @@
 """Between-phase engine-context read, and the end-of-deploy credentials/summary output."""
 
+import os
 import time
 from pathlib import Path
 
@@ -66,6 +67,14 @@ def write_credentials_file(ctx):
 
 def print_live_summary(ctx):
     # the only place the generated secrets are printed
+    # The dashboard persists this stdout to run.log and serves it; TEZ_REDACT_CONSOLE makes it
+    # keep the operator-facing banner without the credential values (F-056). credentials.txt
+    # remains the 0600 place an operator reads them from.
+    redact = bool(os.environ.get("TEZ_REDACT_CONSOLE"))
+
+    def secret(value):
+        return "<redacted>" if redact else value
+
     print(f"\n{'='*60}")
     print(f"  {ctx.name} is live")
     print(f"{'='*60}")
@@ -78,20 +87,21 @@ def print_live_summary(ctx):
     portal = ctx.state
     if portal.get("portal_up"):
         print(f"Portal:        {portal.get('portal_url')}")
-    print(f"Admin login:   admin / {ctx.admin_password}")
+    print(f"Admin login:   admin / {secret(ctx.admin_password)}")
     if ctx.scoring_password:
-        print(f"Scoring login: scoring / {ctx.scoring_password}   (automation; separate "
-              f"session from admin)")
+        print(f"Scoring login: scoring / {secret(ctx.scoring_password)}   (automation; "
+              f"separate session from admin)")
     if ctx.inject_password:
         # the count is local either way; "loaded" was a claim about the engine the deploy never
         # checked, and on a held start it was false — seed.py defers create_injects to `start`
-        print(f"Inject login:  inject / {ctx.inject_password}   ({len(ctx.injects)} inject(s) "
-              f"{'created at start' if ctx.state.get('hold_start') else 'loaded'})")
+        print(f"Inject login:  inject / {secret(ctx.inject_password)}   ({len(ctx.injects)} "
+              f"inject(s) {'created at start' if ctx.state.get('hold_start') else 'loaded'})")
     print("\nTeam logins:")
     for team_name, team_data in ctx.teams.items():
-        print(f"  {team_name} / {team_data['password']}  (subnet 192.168.{team_data['identifier']}.0/24)")
-    print(f"\nBox login:     {ctx.box_username} / {ctx.box_password}  (every team box)")
-    print("Box credlist:  " + ", ".join(f"{u}/{p}" for u, p in ctx.box_creds.items()))
+        print(f"  {team_name} / {secret(team_data['password'])}  "
+              f"(subnet 192.168.{team_data['identifier']}.0/24)")
+    print(f"\nBox login:     {ctx.box_username} / {secret(ctx.box_password)}  (every team box)")
+    print("Box credlist:  " + ", ".join(f"{u}/{secret(p)}" for u, p in ctx.box_creds.items()))
     print(f"\nScoring engine SSH: ssh -i {ctx.ssh_key} {ctx.scoring_user}@{ctx.scoring_ip}")
     print(f"{'='*60}")
 

@@ -146,6 +146,18 @@ def validate_red_block(block):
     if caps and int(caps.get("min_standing", 1)) < 1:
         problems.append({"field": "red.caps.min_standing",
                          "problem": "must be >= 1 (the pin needs one reachable service)"})
+    # 0 means NO limit. An omitted cap silently ships an uncapped red (F-043), so the
+    # comp must state both; only an explicit 0 is an opt-in to unlimited.
+    if mode != "off":
+        for field in ("max_down", "impact_cap_per_team"):
+            value = caps.get(field)
+            if value is None:
+                problems.append({"field": f"red.caps.{field}",
+                                 "problem": "must be set explicitly — 0 opts into NO "
+                                            "limit; an omitted cap is refused"})
+            elif isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                problems.append({"field": f"red.caps.{field}",
+                                 "problem": "must be an integer >= 0 (0 = no limit)"})
     engine = str(block.get("c2_engine") or "sliver").strip().lower()
     if engine not in ("sliver", "mythic"):
         problems.append({"field": "red.c2_engine",

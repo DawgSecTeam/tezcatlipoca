@@ -6,7 +6,7 @@ both engine/red01 bases, the leftover-range label sweep, the engine NIC ceiling,
 quota headroom, and the headscale contract.
 """
 
-from providers.gcp import compute, network_ops
+from providers.gcp import compute, instance_ops, network_ops
 from providers.gcp.naming import LABEL_ROLE, LABEL_RUN
 from providers.gcp.client import gapi
 
@@ -60,8 +60,23 @@ def _image_map_gate(creds, ctx):
     missing = []
     sa = config.active().gcp.windows_service_account
     if sa and any(is_windows_template(box["template"]) for box in ctx.boxes):
+        scopes = instance_ops.guest_scopes()
         if sa == compute.default_service_account(creds):
-            missing.append("  ERROR: gcp.windows_service_account must be a dedicated guest identity")
+            missing.append(
+                "  ERROR: gcp.windows_service_account is the project's default service "
+                "account. Give the Windows guests their own identity (e.g. "
+                "windows-guest@<project>.iam.gserviceaccount.com) that holds NO project "
+                "IAM role — at most roles/logging.logWriter — because the guest is "
+                "deliberately vulnerable and any role on that SA is reachable from it.")
+        if any(not scope.startswith("https://") for scope in scopes):
+            missing.append(
+                "  ERROR: gcp.windows_service_account_scopes must be a comma list of "
+                "OAuth scope URLs")
+        if instance_ops.CLOUD_PLATFORM_SCOPE in scopes:
+            print("  WARNING: gcp.windows_service_account_scopes grants the MAXIMAL "
+                  "cloud-platform OAuth scope to the Windows guest service account. "
+                  "A participant on a compromised box can mint that token; keep the SA's "
+                  "IAM to no role or roles/logging.logWriter, or drop the scope.")
     for template in sorted(wanted):
         try:
             image_ops.resolve_base(creds, template)

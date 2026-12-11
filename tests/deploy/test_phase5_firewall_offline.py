@@ -6,6 +6,7 @@ in-path-firewall deploy would have died with a TypeError at phase 5 (the live ru
 had no in_path box, and every test stubbed the call). The consoles/engine are faked; the
 config writer is real."""
 
+import hashlib
 import sys
 import tempfile
 import unittest
@@ -28,6 +29,13 @@ BOXES = [{"name": "fw01", "template": "pfsense", "last_octet": 1, "unmanaged": T
 
 
 class Phase5Firewall(unittest.TestCase):
+    def setUp(self):
+        # The fixture seed is this test's stand-in for the factory pfSense export.
+        patcher = patch.object(firewall_ops, "FACTORY_PFSENSE_SEED_SHA256",
+                               hashlib.sha256(SEED.encode()).hexdigest())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def _ctx(self, comp, from_phase=5):
         targets = [{"team_key": k, "box": b, "ip": f"192.168.{t['identifier']}.{b['last_octet']}",
                     "vm_name": f"{b['name']}-{k}", "vmid": 1}

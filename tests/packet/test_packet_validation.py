@@ -2,8 +2,11 @@
 
 import copy
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+
+import yaml
 
 _REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(_REPO))
@@ -166,6 +169,137 @@ class FirewallBoxes(unittest.TestCase):
                            "cpu": 1, "memory_mb": 512, "fidelity": "substituted",
                            "unmanaged": True, "in_path": True})
         self.assertTrue(any("one per-team lineup" in e for e in validate_profile(p)))
+
+
+class PasswordCharset(unittest.TestCase):
+    # credentials land in the engine credlist CSV and guest auth command text; the same
+    # grammar config.comp_validation enforces at the deploy boundary is enforced here.
+    BAD = ("n0t sus", "n0t,sus", 'n0t"sus', "n0t`sus", "n0t\\sus", "n0t\nsus")
+
+    def test_box_password_charset(self):
+        for bad in self.BAD:
+            with self.subTest(bad=bad):
+                errs = validate_profile(_mutated(credentials={
+                    **_BASE["credentials"], "box_password": bad}))
+                self.assertTrue(any("credentials.box_password must be 1..128 printable" in e
+                                    for e in errs), errs)
+
+    def test_credlist_passwords_charset(self):
+        for name in ("linux", "domain"):
+            with self.subTest(list=name):
+                errs = validate_profile(_mutated(credentials={
+                    **_BASE["credentials"],
+                    "credlists": {name: {"blueteam": "n0t sus"}}}))
+                self.assertTrue(any(f"credentials.credlists.{name}['blueteam'] must be "
+                                    "1..128 printable" in e for e in errs), errs)
+
+    def test_domain_account_password_charset(self):
+        errs = validate_profile(_mutated(credentials={
+            **_BASE["credentials"],
+            "domain_accounts": [{"username": "Red", "password": "Red\n123!",
+                                 "admin": True}]}))
+        self.assertTrue(any("domain_accounts[0].password must be 1..128 printable" in e
+                            for e in errs), errs)
+
+    def test_benign_profile_has_no_errors(self):
+        self.assertEqual(validate_profile(copy.deepcopy(_BASE)), [])
+
+
+class UnknownKeys(unittest.TestCase):
+    # The compiler silently ignores unread keys; a typo must be a refusal, not a
+    # different-but-valid competition.
+    def test_top_level_typo_rejected(self):
+        p = copy.deepcopy(_BASE)
+        p["box_passsword"] = "n0t_sus1"
+        errs = validate_profile(p)
+        self.assertTrue(any("packet profile has unknown key(s) ['box_passsword']" in e
+                            for e in errs), errs)
+
+    def test_event_key_typo_rejected(self):
+        p = copy.deepcopy(_BASE)
+        p["event"]["team_identifers"] = [1]
+        errs = validate_profile(p)
+        self.assertTrue(any("event has unknown key(s) ['team_identifers']" in e
+                            for e in errs), errs)
+
+    def test_domain_key_typo_rejected(self):
+        p = copy.deepcopy(_BASE)
+        p["domain"]["name"] = "mira-{team}.corp.sus"
+        errs = validate_profile(p)
+        self.assertTrue(any("domain has unknown key(s) ['name']" in e for e in errs), errs)
+
+    def test_credentials_key_typo_rejected(self):
+        p = copy.deepcopy(_BASE)
+        p["credentials"]["credslists"] = {}
+        errs = validate_profile(p)
+        self.assertTrue(any("credentials has unknown key(s) ['credslists']" in e
+                            for e in errs), errs)
+
+    def test_box_key_typo_rejected(self):
+        p = copy.deepcopy(_BASE)
+        p["boxes"][1]["templat"] = "base-fedora44-fix"
+        errs = validate_profile(p)
+        self.assertTrue(any("box 'web01' has unknown key(s) ['templat']" in e
+                            for e in errs), errs)
+
+    def test_domain_account_key_typo_rejected(self):
+        p = copy.deepcopy(_BASE)
+        p["credentials"]["domain_accounts"][0]["admn"] = True
+        errs = validate_profile(p)
+        self.assertTrue(any("domain_accounts[0] has unknown key(s) ['admn']" in e
+                            for e in errs), errs)
+
+    def test_loaded_profile_source_key_is_not_unknown(self):
+        from config.packet_ops import load_profile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "packet.yaml"
+            path.write_text(yaml.safe_dump(_BASE))
+            self.assertEqual(validate_profile(load_profile(path)), [])
+
+
+class CompileCeilings(unittest.TestCase):
+    # Unbounded counts multiply the compiled bundle and the deploy's work; the cpu/memory
+    # bounds mirror config.comp_validation's boxes.json limits.
+    def test_cpu_bounds(self):
+        for cpu in (0, 65):
+            with self.subTest(cpu=cpu):
+                p = copy.deepcopy(_BASE)
+                p["boxes"][1]["cpu"] = cpu
+                errs = validate_profile(p)
+                self.assertTrue(any("cpu must be an int 1-64" in e for e in errs), errs)
+
+    def test_memory_bounds(self):
+        for memory in (255, 262145):
+            with self.subTest(memory=memory):
+                p = copy.deepcopy(_BASE)
+                p["boxes"][1]["memory_mb"] = memory
+                errs = validate_profile(p)
+                self.assertTrue(any("memory_mb must be an int 256-262144" in e
+                                    for e in errs), errs)
+
+    def test_services_per_box_ceiling(self):
+        p = copy.deepcopy(_BASE)
+        p["services"] = [{"box": "web01", "name": f"svc{i}", "port": 80, "pin": "apache",
+                          "display": f"http{i}", "fidelity": "exact"}
+                         for i in range(201)]
+        errs = validate_profile(p)
+        self.assertTrue(any("box 'web01': 201 services; the limit is 200 per box" in e
+                            for e in errs), errs)
+
+    def test_inject_ceiling(self):
+        p = copy.deepcopy(_BASE)
+        p["injects"] = [{"slug": f"{i:03d}-task", "title": "Task"}
+                        for i in range(201)]
+        errs = validate_profile(p)
+        self.assertTrue(any("injects: 201 declared; the limit is 200" in e
+                            for e in errs), errs)
+
+    def test_out_of_scope_ceiling(self):
+        p = copy.deepcopy(_BASE)
+        p["credentials"]["out_of_scope"] = [f"decoy{i:03d}" for i in range(201)]
+        errs = validate_profile(p)
+        self.assertTrue(any("out_of_scope has 201 accounts; the limit is 200" in e
+                            for e in errs), errs)
 
 
 if __name__ == "__main__":

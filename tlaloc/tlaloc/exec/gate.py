@@ -7,9 +7,17 @@ from ..errors import GuardrailError
 
 # Screened for LLM-authored commands (improvise, task_channel). rm with ANY
 # flags is banned: combined-flag forms evade naive "-r ... -f" matching.
+#
+# A blocklist has a miss set, so the wrappers that turn an innocent-looking
+# one-liner into a destructive one (a pipe into a shell, an interpreter fed code
+# or an encoded payload, `find -delete`, a redirect truncating a system file) are
+# denied as signals in their own right.
+SYSTEM_PATHS = r"(?:etc|boot|usr|bin|sbin|lib|lib64|var/lib/(?:dpkg|rpm))"
+
 DANGEROUS_POSIX = [
     (r"\brm\s+(-|--)[A-Za-z]", "rm with flags (recursive/force)"),
     (r"\bfind\b[^;|&]*-exec\b[^;|&]*\brm\b", "find -exec rm"),
+    (r"\bfind\b[^;|&]*\s-delete\b", "find -delete"),
     (r"\brm\s+[^;|&]*\s/\s*$", "rm targeting /"),
     (r"\bmkfs\b|\bwipefs\b|\bblkdiscard\b", "filesystem wipe"),
     (r"dd\s+[^;|&]*of=/dev/", "dd to raw device"),
@@ -17,41 +25,65 @@ DANGEROUS_POSIX = [
     (r"\b(shutdown|reboot|halt|poweroff)\b|\binit\s+[06]\b", "power/reboot control"),
     (r":\(\)\s*\{.*\};\s*:", "fork bomb"),
     (r"chmod\s+-R\s+777\s+/(?!tmp)", "world-writable root tree"),
+    (r"\|\s*(?:sudo\s+)?(?:ba|da|k|z|fi)?sh\b", "pipe-to-shell"),
+    (r"\|\s*(?:sudo\s+)?(?:python[0-9.]*|perl|ruby|php|node)\b", "pipe-to-interpreter"),
+    (r"\b(?:ba)?sh\s+-c\b[^\n]*\b(?:curl|wget|base64)\b",
+     "download/decoder executed through shell -c"),
+    (r"\b(?:python[0-9.]*|perl|ruby|node)\b.*\s-?[A-Za-z]*(?:c|e)\b.*"
+     r"(?:rmtree|shutil|unlink|rmdir|os\.(?:remove|unlink|rmdir|system)"
+     r"|subprocess|popen|system\s*\(|exec\s*\(|remove_tree|File::Path)",
+     "interpreter -c/-e with a destructive API"),
+    (r"\bphp\b.*\s-r\b.*(?:unlink|rmdir|system|exec|shell_exec|file_put_contents)",
+     "PHP -r with a destructive API"),
     (r"(curl|wget)[^;|&]*\|\s*(ba)?sh", "pipe-to-shell download"),
     (r"userdel\s+[^;|&]*-r", "user home deletion"),
     (r"\bpasswd\s+root\b|chpasswd[^;|&]*\broot\b|root:[^|;]*\|\s*(sudo\s+)?chpasswd",
      "root password change"),
-    (r"\b(rm|unlink|shred|truncate)\b[^;|&]*/(etc|boot|usr|bin|sbin|lib|lib64|var/lib/dpkg|var/lib/rpm)/",
+    (r"\b(rm|unlink|shred|truncate)\b[^;|&]*/" + SYSTEM_PATHS + r"/",
      "critical system path deletion/truncation"),
+    (r"\b(cp|mv|install)\b[^;|&]*\s/" + SYSTEM_PATHS + r"(?:/|\s|$)",
+     "copy/move over or away from a system path"),
+    (r">{1,2}\s*/" + SYSTEM_PATHS + r"(?:/|\s|$)", "truncating a system file"),
+    (r"\bchmod\b[^;|&]*\b777\b[^;|&]*\s/" + SYSTEM_PATHS + r"(?:/|\s|$)",
+     "world-writable system path"),
     (r"\b(shred|unlink)\b", "file shred/unlink"),
 ]
 
 # Blunt by design: a false positive costs one candidate, a false negative is unrecoverable.
 DANGEROUS_WINDOWS = [
     (r"\bdel\b[^\n]*\s/[a-z]*[fs]", "del /f or /s (forced/recursive delete)"),
+    (r"\bdel\b[^\n]*\b(?:windows|system32|syswow64|config|sam|ntds)",
+     "del of a Windows system file"),
     (r"\brd\s+[^\n]*/s\b", "rd /s recursive delete"),
     (r"\bRemove-Item\b[^\n]*-(Recurse|Force)", "Remove-Item -Recurse/-Force"),
+    (r"\bRemove-Item\b[^\n]*\b(?:windows|system32|syswow64|config|sam|ntds)",
+     "Remove-Item of a Windows system file"),
     (r"\bformat(\.exe)?\s+[a-zA-Z]:", "format drive"),
     (r"\b(Stop|Restart)-Computer\b|\bshutdown\s*(/|\$|-)", "power control"),
     (r"\bdiskpart\b", "disk partitioning"),
+    (r"\b(Clear-Disk|Initialize-Disk|Remove-Partition|Format-Volume|Resize-Partition)\b",
+     "disk management cmdlet"),
     (r"\breg\s+delete\s+(HKLM|HKCU|HKU|HKCR|HKCC)", "registry hive delete"),
     (r"\bcipher\s+/w", "free-space wipe"),
     (r"\bvssadmin\s+delete", "shadow copy deletion"),
     (r"\\\\\.\\(PhysicalDrive|PHYSICALDRIVE)", "raw device write"),
-    (r"\bStop-Process\b[^\n]*-Name\s+(winlogon|lsass|services|svchost|wininit)",
+    (r"\bStop-Process\b[^\n]*-Name\s+(winlogon|lsass|csrss|services|svchost|wininit|smss|logonui)",
      "kill core Windows process"),
     (r"\bSet-Content\b[^\n]*C:\\Windows\\System32\\(config|drivers)",
      "overwrite system files"),
+    (r"\b(powershell|pwsh)(?:\.exe)?\b[^\n]*-(enc|encodedcommand)\b",
+     "encoded PowerShell"),
 ]
 
 
 def danger_lint(command, os_name="linux"):
-    # The set MUST match the target os: the audited defect was one POSIX-only lint
-    # fronting cmd.exe, so every Windows destructive path ran unlinted.
-    patterns = DANGEROUS_WINDOWS if str(os_name).lower() == "windows" else DANGEROUS_POSIX
-    for pattern, why in patterns:
-        if re.search(pattern, command, re.IGNORECASE if str(os_name).lower() == "windows" else 0):
-            return why
+    # BOTH sets always apply. The audited defect was that the target-os label chose
+    # the set, so a mislabelled box (boxes.json `template`) ran the other OS's
+    # destructive verbs unlinted; the union costs at most one candidate.
+    for patterns, flags in ((DANGEROUS_POSIX, 0), (DANGEROUS_WINDOWS, re.IGNORECASE)):
+        for pattern, why in patterns:
+            if re.search(pattern, command, flags):
+                return why
     return None
 
 

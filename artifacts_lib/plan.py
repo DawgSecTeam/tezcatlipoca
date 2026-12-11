@@ -1,9 +1,24 @@
-"""Target planning: what a run's artifacts are and where each comes from (pure, no I/O)."""
+"""Target planning: what a run's artifacts are and where each comes from."""
 
 from pathlib import Path
 
 from .constants import SIDES, SKIPPED, UNRECOVERABLE
 from .manifest import resolve_recorded
+
+
+def _engine_ssh(comp_dir):
+    # The engine outlives the range until the teardown's destructive steps, so its live-ops log
+    # is collectable here. Its address comes from the deploy's own state document, never the
+    # ambient profile (a cross-node profile copy would dial the wrong engine).
+    try:
+        from estate import config, state
+        ip = (state.read_flat(comp_dir) or {}).get("engine_mgmt_ip")
+        if not ip:
+            return None
+        return {"host": ip, "user": config.active().engine.username,
+                "key": str(config.ssh_key_path())}
+    except Exception:                                        # noqa: BLE001 - optional record
+        return None
 
 
 def plan_targets(manifest, *, comp_dir=None):
@@ -103,6 +118,19 @@ def plan_targets(manifest, *, comp_dir=None):
                         "want": [], "status": SKIPPED,
                         "note": ("no engine capture exists (the harness captures it before the "
                                  "scoring DB is destroyed)")})
+    # The dead-man's switch: the healthcheck only logs, so a failed watchdog is invisible unless
+    # its log/status come back with the run (F-039).
+    engine_ssh = _engine_ssh(comp_dir) if comp_dir else None
+    if engine_ssh:
+        targets.append({"name": "engine-host", "route": "scp-jump", "kind": "remote",
+                        "ssh": engine_ssh,
+                        "note": "the engine's live-ops healthcheck (FAIL lines + last status)",
+                        "want": [
+                            {"remote": "/var/log/range-healthcheck.log",
+                             "local": "evidence/engine/range-healthcheck.log"},
+                            {"remote": "/var/log/range-healthcheck.status",
+                             "local": "evidence/engine/range-healthcheck.status"},
+                        ]})
     return targets
 
 

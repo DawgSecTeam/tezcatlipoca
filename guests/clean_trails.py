@@ -35,8 +35,13 @@ def _is_windows_box(box):
 
 
 def _engine_proxy(key, user, engine):
-    return (f"ssh -i {key} -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "
-            f"-W %h:%p {user}@{engine}")
+    # The engine hop carries the box password on stdin, so authenticate it: accept-new records
+    # the key once and rejects a later change (the box hop inside it stays unpinned because
+    # clones legitimately get new keys and are tunnelled through this authenticated channel).
+    import shlex
+    from common.ssh_ops import DEFAULT_KNOWN_HOSTS
+    return (f"ssh -i {key} -o UserKnownHostsFile={shlex.quote(DEFAULT_KNOWN_HOSTS)} "
+            f"-o StrictHostKeyChecking=accept-new -W %h:%p {user}@{engine}")
 
 
 def box_ssh_base(creds, connect_timeout=None):

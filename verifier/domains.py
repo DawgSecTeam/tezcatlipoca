@@ -1,6 +1,7 @@
 """AD domain gate: DC serving the team domain, valid unique DomainSIDs, every member joined."""
 
 import json
+import shlex
 
 from guests.domain_ops import team_domain
 from infra.guest_exec import guest_agent_exec_root, guest_agent_exec_windows
@@ -182,7 +183,8 @@ def check_domains(comp_dir, teams, boxes, ctx=None):
                         "fail": f"  FAIL  {team_key}/{name}: guest-agent probe failed "
                                 f"({str(e)[:80]})"}
         realm_cmd = (f"echo HOST=$(hostname -s); "
-                     f"realm list 2>/dev/null | grep -qi 'domain-name: *{domain}' "
+                     f"realm list 2>/dev/null | grep -qi "
+                     f"{shlex.quote(f'domain-name: *{domain}')} "
                      f"&& echo JOINED=1 || echo JOINED=0")
         if gcp:
             try:

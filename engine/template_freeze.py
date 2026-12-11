@@ -94,10 +94,70 @@ def _source(function):
         return f"{function.__module__}.{getattr(function, '__qualname__', function)}"
 
 
+# Top-level packages whose code shapes a template disk. Hashing is transitive through these:
+# a function's own body is not enough (an edit to a helper it calls changed nothing before, so a
+# kept template was silently reused stale).
+_CODE_SCOPE = frozenset({
+    "engine", "golden", "guests", "deploy_lib", "common", "nakonops", "providers",
+    "red", "estate", "infra", "net", "config", "multinode", "prepared", "quotient",
+})
+_SCALAR = (str, int, float, bool)
+# Modules whose module-level scalars are material template text (firewall/healthcheck scripts,
+# sudoers lines, template names). Scoped by the module that REFERENCES the name, so an
+# environment-derived constant from an unrelated module can never make the stamp host-specific.
+_SCALAR_MODULES = frozenset({
+    "engine.engine_bootstrap_ops", "engine.engine_health_ops", "engine.engine_identity_ops",
+    "engine.engine_template_ops", "golden.golden_ops", "golden.golden_disk_ops",
+    "golden.golden_target_ops", "guests.ubuntu_auth_ops", "guests.alpine_ops",
+    "guests.apt_dns_ops", "guests.service_fixup_ops", "guests.converge_ops",
+    "guests.domain_ops", "net.firewall_ops", "deploy_lib.golden_plan",
+    "deploy_lib.phases.golden", "nakonops.nakon_config_ops", "common.constants",
+})
+
+
+def _in_scope(value):
+    module = getattr(value, "__module__", "") or ""
+    return module.split(".", 1)[0] in _CODE_SCOPE
+
+
+def _callable_parts(value, seen):
+    if id(value) in seen:
+        return []
+    seen.add(id(value))
+    parts = [_source(value)]
+    if isinstance(value, type):
+        for name, member in sorted(vars(value).items()):
+            if not name.startswith("__") and callable(member) and _in_scope(member):
+                parts.extend(_callable_parts(member, seen))
+        return parts
+    code = getattr(value, "__code__", None)
+    if code is None:
+        return parts
+    namespace = getattr(value, "__globals__", {})
+    for name in sorted(code.co_names):
+        if name.startswith("__"):
+            continue  # __file__ and friends are host paths, not material input
+        referenced = namespace.get(name)
+        if referenced is None or referenced is value:
+            continue
+        if callable(referenced):
+            if _in_scope(referenced):
+                parts.extend(_callable_parts(referenced, seen))
+        elif isinstance(referenced, _SCALAR) and getattr(value, "__module__", "") in _SCALAR_MODULES:
+            # Script/template text held in a module constant is material input too.
+            value_text = repr(referenced)
+            if len(value_text) <= 8192:
+                parts.append(f"{name}={value_text}")
+    return parts
+
+
 def code_hash(*functions):
-    parts = []
+    seen, parts = set(), []
     for f in functions:
-        parts.append(_source(f) if callable(f) else str(f))
+        if callable(f):
+            parts.extend(_callable_parts(f, seen))
+        else:
+            parts.append(str(f))
     return sha256_text("\n\x00\n".join(parts))
 
 

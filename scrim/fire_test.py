@@ -86,7 +86,7 @@ def write_verify_log(args, label, r):
 def stage_verify(args, comp, creds, label="interim (pre-staging)"):
     log(f"verify-competition + fire test [{label}]")
     r = procs.run(compworld.verify_cmd(comp, creds, "--interim"),
-                  cwd=core.REPO, timeout=1800, check=False)
+                  cwd=core.REPO, env=compworld.verify_env(creds), timeout=1800, check=False)
     print("\n".join((r.stdout or "").splitlines()[-25:]))
     write_verify_log(args, label, r)
     if r.returncode != 0:

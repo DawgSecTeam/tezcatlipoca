@@ -26,6 +26,8 @@ def load_packet_passwords(comp_dir):
         raise SystemExit(f"  ERROR: {path} is not valid JSON: {e}")
     if not isinstance(data, dict):
         raise SystemExit(f"  ERROR: {path} must be a JSON object")
+    from config.comp_validation import validate_packet_passwords
+    validate_packet_passwords(data)
     return data
 
 

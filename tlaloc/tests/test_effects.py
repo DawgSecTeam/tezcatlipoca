@@ -272,7 +272,9 @@ def _rooted_ctx(tmp_path, ssh, **cfg_over):
     ctx.world.meta["event_start"] -= 0.25 * ctx.cfg["red"]["duration_min"] * 60
     ctx.world.save()
     from tlaloc.policy import Policy
-    ctx.policy = Policy(ctx.cfg, ctx.world, ctx.intel, sensors=ctx.sensors)
+    policy = Policy(ctx.cfg, ctx.world, ctx.intel, sensors=ctx.sensors)
+    policy.update_counts({t["team"]: (5, 0) for t in ctx.intel.teams()})
+    ctx.policy = policy
     return ctx
 
 

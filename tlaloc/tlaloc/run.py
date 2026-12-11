@@ -16,7 +16,7 @@ from .c2 import (FakeMythic, FakeSliver, MythicClient, SliverClient,
 from .ctx import Ctx
 from .effects import execute, get as get_effect, reload_registry
 from .errors import (EffectParamError, GuardrailError, PolicyError,
-                     TlalocError)
+                     RosterError, TlalocError)
 from .events import EventLog
 from .exec.gate import Gate
 from .exec.ssh import SSH
@@ -513,6 +513,25 @@ def _short(effect, params, result):
     return f"{effect} {what}@{target} {'ok' if result.ok else 'fail'}"[:60]
 
 
+def _validate_roster(gate, intel):
+    """Refuse a roster whose targets the gate can never allow, once and visibly.
+
+    A comp-authored boxes.json `ip` outside the ROE scope used to raise GuardrailError
+    from the first effect: the unit's Restart=on-failure restarted the agent forever.
+    The targeting gate still holds loudly, but as a single abort (exit 3) instead.
+    """
+    problems = []
+    for box in intel.boxes():
+        ip = box.get("ip")
+        try:
+            gate.ensure_target(ip)
+        except (GuardrailError, ValueError) as exc:
+            problems.append(f"{box.get('box')} ({ip}): {exc}")
+    if problems:
+        raise RosterError("intel roster carries target(s) the gate can never allow — "
+                          + "; ".join(problems))
+
+
 def build_context(cfg, *, comp_dir=None, dry_run=None, clef=None, llm=None, c2=None,
                   sensors=None, ssh=None, rng=None, decider=None):
     """The CLI's one Ctx construction path; tests use helpers.make_ctx."""
@@ -526,6 +545,7 @@ def build_context(cfg, *, comp_dir=None, dry_run=None, clef=None, llm=None, c2=N
     world = World(state_dir, comp=cfg["run"].get("comp") or "")
     log = EventLog(state_dir)
     gate = Gate(cfg, intel.subnets())
+    _validate_roster(gate, intel)
     transport = ssh or SSH(cfg, state_dir)
 
     c2_client = c2

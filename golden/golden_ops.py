@@ -15,7 +15,7 @@ from infra.client import proxmox_api, storage_queue_lock, wait_for_proxmox_task
 from infra.lifecycle import (delete_snapshot, list_snapshots, rollback_snapshot, start_vm, stop_vm, take_snapshot,)
 from infra.ownership import (MARKER, MISSING, OWNED, clone_marker, comp_name_from_tags,
                              destroy_role_template, destroy_vm_if_exists, gc_orphan_volumes,
-                             retag_ownership, vm_occupancy,)
+                             marker_in_description, retag_ownership, vm_occupancy,)
 from multinode.placement_record import golden_vmid_for_slot
 from common.ssh_ops import ssh_via_gateway, wait_for_boxes_ssh, wait_for_cloud_init
 from engine.template_freeze import (
@@ -69,10 +69,11 @@ def _build_unbooted_goldens(node, cold, templates, comp_dir, own_set, ownership_
         # the strict guard refuses forever — adopt one on our slot with our clone marker.
         try:
             cfg = proxmox_api("GET", f"/nodes/{node}/qemu/{t['vmid']}/config")["data"]
-            desc = str(cfg.get("description") or "")
             raw_tags = str(cfg.get("tags") or "")
             tags = {x.strip() for x in raw_tags.replace(";", ",").split(",") if x.strip()}
-            if (cfg.get("name") == t["vm_name"] and clone_marker(competition_name(comp_dir)) in desc
+            if (cfg.get("name") == t["vm_name"]
+                    and marker_in_description(cfg.get("description"),
+                                              competition_name(comp_dir))
                     and "tezcatlipoca" not in tags):
                 print(f"    vmid {t['vmid']}: untagged dead-attempt clone of "
                       f"'{t['vm_name']}' (our clone marker in description) — adopting")
@@ -114,7 +115,8 @@ def _clone_missing_goldens(node, missing, templates, comp_dir, ctx, box_password
                         break
                     # An interrupted clone (half-copied disk) is never usable — destroy it, but only if the
                     # description proves it ours.
-                    if clone_marker(competition_name(comp_dir)) not in str(locked_cfg.get("description") or ""):
+                    if not marker_in_description(locked_cfg.get("description"),
+                                                 competition_name(comp_dir)):
                         raise RuntimeError(
                             f"refusing to destroy locked vmid {t['vmid']} on reserved golden "
                             f"slot '{t['vm_name']}' — no clone marker in its description, "
@@ -326,10 +328,10 @@ def build_golden_set(node, teams, boxes, ctx, comp_dir, engine_vmid, box_passwor
             print(f"  Golden {t['vm_name']} (vmid {t['vmid']}): {why} — re-cloning")
             # A clone that died before the tag PUT wears the base image's tags, which the strict
             # guard refuses forever; there the clone marker in its description is the only proof.
-            marker = clone_marker(competition_name(comp_dir))
+            ours = marker_in_description(cfg.get("description"),
+                                         competition_name(comp_dir))
             destroy_vm_if_exists(node, t["vmid"],
-                                 expect_tags=None
-                                 if marker in str(cfg.get("description") or "") else own_set)
+                                 expect_tags=None if ours else own_set)
             planted.remove(t)
             missing.append(t)
 

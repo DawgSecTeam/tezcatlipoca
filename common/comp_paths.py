@@ -22,7 +22,9 @@ def _main_worktree():
 def comps_root():
     env = config.active().knobs.competitions_root
     if env:
-        return Path(env)
+        # Absolute: a relative TEZ_COMPETITIONS_ROOT resolved later from another cwd would
+        # silently point at a different farm.
+        return Path(env).expanduser().resolve()
     for candidate in (Path("competitions"), REPO_ROOT / "competitions"):
         if candidate.is_dir():
             # absolute: a root handed back relative to this cwd breaks confusingly when a
@@ -32,6 +34,21 @@ def comps_root():
         if base and (base.parent / "tezcatlipoca-competitions").is_dir():
             return base.parent / "tezcatlipoca-competitions"
     return REPO_ROOT / "competitions"
+
+
+def visible_comps_roots():
+    """Every comps root this checkout can see, not just the one CWD config resolves.
+
+    A practice worktree has no local `competitions`, so `comps_root()` there falls back to
+    the sibling farm and cannot see the MAIN worktree's farm — the frozen records a reclaim
+    must honour can live in either (or in a `TEZ_COMPETITIONS_ROOT` farm). Existing dirs
+    only, in resolution order, deduped.
+    """
+    roots = [comps_root()]
+    for base in (REPO_ROOT, _main_worktree()):
+        if base:
+            roots += [base / "competitions", base.parent / "tezcatlipoca-competitions"]
+    return [r for r in dict.fromkeys(roots) if r.is_dir()]
 
 
 def resolve_comp_dir(name=None, comp_dir=None):

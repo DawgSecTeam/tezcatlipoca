@@ -13,12 +13,10 @@ def persist_state(ctx):
     # and redeploy. The module-level seam is deliberate — tests stub persistence through it.
     if ctx.comp_dir is None:
         return
-    # Always reload: `templates`, `roster`, `placement`, `red` and the resource inventory are
-    # written straight to the file by their owning modules, and a cached document here would
-    # overwrite them with a stale copy (the lost-update bug this replaced).
-    document = estate_state.EstateState.load(ctx.comp_dir)
-    document.absorb(ctx.state)
-    document.save()
+    # One locked load -> absorb -> save, and always against the file: `templates`, `roster`,
+    # `placement`, `red` and the resource inventory are written straight to it by their owning
+    # modules, so a cached document here would overwrite them with a stale copy.
+    estate_state.update(ctx.comp_dir, lambda document: document.absorb(ctx.state))
 
 
 @dataclass

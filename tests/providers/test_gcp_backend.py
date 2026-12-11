@@ -1072,6 +1072,86 @@ class ServiceAccountTest(GcpBase):
                     if c[:2] == ("POST", "zones/us-central1-a/instances"))
         self.assertEqual(post["serviceAccounts"][0]["email"], account)
 
+    def test_the_guest_scope_is_least_privilege_by_default(self):
+        # F-088: the old body attached the maximal cloud-platform scope unconditionally.
+        account = "windows-guest@t-proj.iam.gserviceaccount.com"
+        self.config.activate({"gcp.windows_service_account": account})
+        creds = {"client_email": "sa@t-proj.iam.gserviceaccount.com", "project_id": "t-proj"}
+        instance_ops.create(creds, "windows", image="image", machine="e2-custom-2-2048",
+                            nics=[], labels={}, meta=instance_ops.metadata(windows_startup_ps1="script"))
+        post = next(c[2] for c in self.fake.calls
+                    if c[:2] == ("POST", "zones/us-central1-a/instances"))
+        self.assertEqual(post["serviceAccounts"][0]["scopes"],
+                         [instance_ops.DEFAULT_GUEST_SCOPE])
+        self.assertNotIn(instance_ops.CLOUD_PLATFORM_SCOPE,
+                         post["serviceAccounts"][0]["scopes"])
+
+    def test_a_profile_can_explicitly_opt_into_the_maximal_scope(self):
+        self.config.activate({
+            "gcp.windows_service_account": "windows-guest@t-proj.iam.gserviceaccount.com",
+            "gcp.windows_service_account_scopes": instance_ops.CLOUD_PLATFORM_SCOPE})
+        creds = {"client_email": "sa@t-proj.iam.gserviceaccount.com", "project_id": "t-proj"}
+        instance_ops.create(creds, "windows", image="image", machine="e2-custom-2-2048",
+                            nics=[], labels={}, meta=instance_ops.metadata(windows_startup_ps1="script"))
+        post = next(c[2] for c in self.fake.calls
+                    if c[:2] == ("POST", "zones/us-central1-a/instances"))
+        self.assertEqual(post["serviceAccounts"][0]["scopes"],
+                         [instance_ops.CLOUD_PLATFORM_SCOPE])
+
+    def test_create_refuses_the_projects_default_guest_account(self):
+        default = "default@t-proj.iam.gserviceaccount.com"
+        self.config.activate({"gcp.windows_service_account": default})
+        creds = {"client_email": "sa@t-proj.iam.gserviceaccount.com", "project_id": "t-proj"}
+        with patch.object(compute, "default_service_account", return_value=default):
+            with self.assertRaises(RuntimeError):
+                instance_ops.create(
+                    creds, "windows", image="image", machine="e2-custom-2-2048",
+                    nics=[], labels={},
+                    meta=instance_ops.metadata(windows_startup_ps1="script"))
+
+    def _windows_image_setup(self):
+        self.fake.add_image("windows-2022-v20261105", "", None)
+        self.fake.images["windows-2022-v20261105"]["family"] = "windows-2022"
+        self.config.activate({"gcp.image_map": {
+            **self.config.get("gcp.image_map"),
+            "Windows-Server": {"project": "windows-cloud", "image": "windows-2022"}}})
+
+    def test_preflight_refuses_the_default_guest_sa_and_names_the_expected_iam(self):
+        import types
+        account = "default@t-proj.iam.gserviceaccount.com"
+        self.config.activate({"gcp.windows_service_account": account})
+        self._windows_image_setup()
+        ctx = types.SimpleNamespace(
+            boxes=[{"name": "win01", "template": "Windows-Server"}])
+        creds = {"client_email": "sa@t-proj.iam.gserviceaccount.com",
+                 "project_id": "t-proj"}
+        with patch.object(compute, "default_service_account", return_value=account):
+            with self.assertRaises(SystemExit) as caught:
+                preflight._image_map_gate(creds, ctx)
+        text = str(caught.exception)
+        self.assertIn("default service account", text)
+        self.assertIn("roles/logging.logWriter", text)
+
+    def test_preflight_warns_loudly_on_the_maximal_guest_scope(self):
+        import contextlib
+        import io
+        import types
+        self.config.activate({
+            "gcp.windows_service_account": "windows-guest@t-proj.iam.gserviceaccount.com",
+            "gcp.windows_service_account_scopes": instance_ops.CLOUD_PLATFORM_SCOPE})
+        self._windows_image_setup()
+        ctx = types.SimpleNamespace(
+            boxes=[{"name": "win01", "template": "Windows-Server"}])
+        creds = {"client_email": "sa@t-proj.iam.gserviceaccount.com",
+                 "project_id": "t-proj"}
+        out = io.StringIO()
+        with patch.object(compute, "default_service_account", return_value="default@x"), \
+                contextlib.redirect_stdout(out):
+            preflight._image_map_gate(creds, ctx)
+        text = out.getvalue()
+        self.assertIn("WARNING", text)
+        self.assertIn("cloud-platform", text)
+
 
 class ResumeIdentityTest(GcpBase):
     def test_cli_checks_recorded_gcp_identity_before_resuming(self):
@@ -1087,6 +1167,29 @@ class ResumeIdentityTest(GcpBase):
              patch.object(estate_config, "require_gcp_identity") as identity:
             cli.main()
         identity.assert_called_once()
+
+    def test_multi_node_flags_are_refused_by_name_on_gcp(self):
+        # F-090: silently deploying single-zone when a topology was requested is not
+        # fail-closed; the refusal names the flag(s).
+        from deploy_lib.context import DeployContext
+        from deploy_lib.placement import apply_engine_placement
+        comp = Path(self.tmp.name)
+        ctx = DeployContext(comp_dir=comp, platform="gcp", state={"last_phase": 0})
+        with self.assertRaises(SystemExit) as caught:
+            apply_engine_placement(ctx, comp, "101=node-b", "node-b")
+        text = str(caught.exception)
+        self.assertIn("--team-node", text)
+        self.assertIn("--engine-node", text)
+        self.assertIn("gcp", text)
+
+    def test_a_nodes_file_alone_is_refused_too(self):
+        from deploy_lib.context import DeployContext
+        from deploy_lib.placement import apply_engine_placement
+        comp = Path(self.tmp.name)
+        ctx = DeployContext(comp_dir=comp, platform="gcp", state={"last_phase": 0})
+        with self.assertRaises(SystemExit) as caught:
+            apply_engine_placement(ctx, comp, None, None, "/tmp/nodes.json")
+        self.assertIn("--nodes", str(caught.exception))
 
     def test_placement_preserves_checkpoint_until_after_preflight(self):
         from deploy_lib.context import DeployContext

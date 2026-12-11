@@ -10,7 +10,7 @@ from . import config as config_mod
 from . import report as report_mod
 from . import run as run_mod
 from . import seed as seed_mod
-from .errors import ConfigError, TlalocError
+from .errors import ConfigError, RosterError, TlalocError
 
 # Fields the deploy pushes to /etc/tlaloc/config.yaml; an unlisted DEFAULTS leaf is
 # dead on the VM while local tests stay green. The engine and tests/test_config_contract.py key off this list.
@@ -72,6 +72,7 @@ CONFIG_CONTRACT = (
     "red.budget.improvise_commands",
     "red.budget.improvise_rounds",
     "red.caps.grace_min",
+    "red.caps.impact_cap_per_team",
     "red.caps.max_down",
     "red.caps.min_standing",
     "red.depth",
@@ -439,6 +440,13 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         return args.func(args)
+    except RosterError as exc:
+        # Exit 3, not a generic failure: the unit's RestartPreventExitStatus=3 keeps a
+        # bad roster a visible one-shot abort instead of a silent crash/restart loop.
+        print(f"tlaloc: {type(exc).__name__}: {exc}", file=sys.stderr)
+        print("tlaloc: refusing to start — fix the competition's intel (boxes.json/"
+              "teams.json/nakon-config.json); this failure is not restarted.", file=sys.stderr)
+        return 3
     except (ConfigError, TlalocError) as exc:
         print(f"tlaloc: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 2

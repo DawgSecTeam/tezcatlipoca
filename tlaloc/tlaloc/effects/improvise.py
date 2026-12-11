@@ -144,13 +144,18 @@ class Improvise(Effect):
         ip = params["ip"]
         goal = goal_of(params)
         # deterministic word-boundary floor decides whether the impact gate
-        # applies; never consults the model (check() runs under --dry-run too)
+        # applies; never consults the model (check() runs under --dry-run too).
+        # A supplied command is what will RUN, so its text is read too: a benign
+        # goal must not launder an impact command past the ROE ledger (F-042).
         policy = getattr(ctx, "policy", None)
-        if policy is not None and keyword_intent(goal) == "takedown":
+        supplied = str(params.get("command") or "").strip()
+        reads_as_impact = (keyword_intent(goal) == "takedown"
+                           or bool(supplied) and keyword_intent(supplied) == "takedown")
+        if policy is not None and reads_as_impact:
             ok, why = policy.can_impact(ctx.intel.team_of(ip))
             if not ok:
-                raise PolicyError(f"the improvise goal reads as an impact move "
-                                  f"(deterministic floor): {why}")
+                raise PolicyError(f"the improvise goal/command reads as an impact "
+                                  f"move (deterministic floor): {why}")
         if ctx.world.failure_count(self.id, ip) >= 2:
             raise PolicyError(f"improvise already failed twice on {ip} — switch "
                               "target or goal")
@@ -180,6 +185,21 @@ class Improvise(Effect):
             return Result(False, f"the command was rejected by the lint: "
                                  f"{rejected}",
                           data={"goal": goal, "command": command})
+        # The ledger is bound to the command that will run, not the goal an author
+        # was handed: a takedown-intent command under a benign goal must obey the
+        # same ROE floor before it executes (F-042).
+        intent, intent_source = intent_of(ctx, command, os_name)
+        policy = getattr(ctx, "policy", None)
+        if policy is not None and intent == "takedown":
+            ok, why = policy.can_impact(ctx.intel.team_of(ip))
+            if not ok:
+                ctx.log.emit("improvise_impact_refused", ip=ip, intent=intent,
+                             source=intent_source, why=why,
+                             command=command[:120])
+                return Result(False, f"the command reads as an impact move "
+                                     f"(intent {intent_source}): {why}",
+                              data={"goal": goal, "command": command,
+                                    "intent": intent})
         try:
             rc, out, err = run_cmd(ctx, ip, fh, command, as_root=as_root)
         except Exception as exc:             # TransportError: the box is gone
@@ -190,7 +210,6 @@ class Improvise(Effect):
         # a failed command has nothing to prove: the probe only runs on rc 0
         probe = (self._probe(ctx, ip, fh, proposal, os_name, as_root)
                  if rc == 0 else None)
-        intent, intent_source = intent_of(ctx, command, os_name)
         trace = {"goal": goal, "command": command,
                  "verify": (probe or {}).get("command"),
                  "rc": rc, "output": (out or "")[:400], "intent": intent,
@@ -315,6 +334,10 @@ class Improvise(Effect):
             if service:
                 impact = {"ip": ip, "service": service, "mode": MODE,
                           "detail": f"authored command: {command[:120]}"}
+                # the in-cycle ledger must see this landed impact like any other
+                policy = getattr(ctx, "policy", None)
+                if policy is not None:
+                    policy.note_cycle_impact(ip, service)
             else:
                 ctx.log.emit("improvise_impact_unattributed", ip=ip,
                              command=command[:120],

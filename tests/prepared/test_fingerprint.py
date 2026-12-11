@@ -236,16 +236,16 @@ class CaptureAndCompare(unittest.TestCase):
         self.assertTrue(deltas[0].startswith("note: the engine-rules probe grew"), deltas)
         self.assertIn("team1-web01", deltas[1], deltas)
 
-    def test_check_records_a_range_that_has_no_reference_yet(self):
+    def test_check_refuses_to_rebaseline_a_range_with_no_reference(self):
+        # A missing reference means the restore cannot be attested; silently recording the
+        # post-rollback state as the new reference made "restored" unverifiable.
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         with mock.patch.object(fp, "spec", lambda comp_dir: _spec(comp_dir)), \
                 mock.patch.object(fp, "capture", lambda s: {"vms": {}}):
             deltas = fp.check(tmp.name)
-            self.assertTrue(deltas[0].startswith("note: no reference"), deltas)
-            self.assertEqual(json.loads((Path(tmp.name) / fp.REFERENCE).read_text()),
-                             {"vms": {}, "probe": fp.PROBE})
-            self.assertEqual(fp.check(tmp.name), [])
+            self.assertTrue(deltas[0].startswith("reference:"), deltas)
+            self.assertFalse((Path(tmp.name) / fp.REFERENCE).exists())
 
     def test_a_gcp_range_is_not_measured_through_pve_channels(self):
         # On GCP, spec() sets vms=[] and probes boxes/engine over gateway SSH rather than

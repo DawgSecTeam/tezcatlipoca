@@ -795,3 +795,50 @@ class HeldRangeWithoutPreflight(HeldRangePins):
                           {"web01-ssh"})
         pins = next(r for r in results if r.name == "pins_registered")
         self.assertIs(pins.status, v_model.Status.FAIL)
+
+
+class BlueToRedIsolationProbe(unittest.TestCase):
+    """F-044: verify must probe blue -> red01 (mgmt + red segment), not only red -> teams."""
+
+    def _probe(self, replies):
+        calls = []
+
+        def fake_ssh(_ctx, ip, cmd, timeout=60):
+            calls.append((ip, cmd))
+            return _proc(*replies.pop(0))
+
+        with patch.object(v_red.context, "ssh_via_gateway", side_effect=fake_ssh):
+            verdict, detail = v_red._blue_to_red_blocked(
+                {}, "192.168.1.10", "10.0.0.241", "10.200.0.10")
+        return verdict, detail, calls
+
+    def test_both_addresses_blocked_with_a_live_egress_is_a_pass(self):
+        verdict, detail, calls = self._probe(
+            [(0, "RC=1"), (0, "RC=124"), (0, "RC=0")])    # mgmt, red segment, control
+        self.assertIs(verdict, True, detail)
+        self.assertEqual(len(calls), 3)
+        self.assertIn("10.0.0.241", detail)
+        self.assertIn("10.200.0.10", detail)
+
+    def test_reaching_red01_mgmt_is_a_fail(self):
+        verdict, detail, _ = self._probe([(0, "RC=0")])
+        self.assertIs(verdict, False)
+        self.assertIn("management", detail)
+
+    def test_reaching_the_red_segment_is_a_fail(self):
+        verdict, _detail, _ = self._probe([(0, "RC=1"), (0, "RC=0")])
+        self.assertIs(verdict, False)
+
+    def test_blocked_without_an_egress_control_is_unproven(self):
+        # Blocked could be a dead from-box: no PASS without an egress control.
+        verdict, _detail, _ = self._probe([(0, "RC=1"), (0, "RC=1"), (1, "")])
+        self.assertIsNone(verdict)
+
+    def test_a_non_ipv4_red_address_is_refused_before_any_probe(self):
+        calls = []
+        with patch.object(v_red.context, "ssh_via_gateway",
+                          side_effect=lambda *a, **k: calls.append(a)):
+            verdict, _detail = v_red._blue_to_red_blocked(
+                {}, "192.168.1.10", "1.2.3.4; id", "10.200.0.10")
+        self.assertIsNone(verdict)
+        self.assertEqual(calls, [])

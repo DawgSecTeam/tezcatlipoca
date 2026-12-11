@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 from config.config_prompts import _prompt_difficulty, collect_boxes, collect_users_config
+from config.comp_validation import validate_comp_dir
 from config.config_ops import load_previous_competitions
 from common.comp_paths import resolve_comp_dir
 from common.utils import valid_comp_name
@@ -109,7 +110,9 @@ def build_parser():
 
 
 def print_plan(comp_name, comp_dir):
-    boxes = json.loads((comp_dir / "boxes.json").read_text())
+    # The plan is the documented "review before deploy" step, so it validates like the deploy:
+    # a hostile or typo'd competition is refused here, not after a real deploy starts.
+    boxes = validate_comp_dir(comp_dir)
     print(f"\n  ── PLAN for '{comp_name}' — nothing has been deployed " + "─" * 20)
     for b in boxes:
         disk = f"{b['disk_gb']} GB disk" if b.get("disk_gb") else "template's own disk"
@@ -130,6 +133,11 @@ def print_plan(comp_name, comp_dir):
 
 def write_new_competition(comp_dir, comp_name, scenario, difficulty,
                           box_username_flag=None, credlist_flag=None):
+    # The comps farm is symlinks into a data dir; a link is for an EXISTING competition. Writing
+    # scaffolding through one would let a name place files at an arbitrary target.
+    if Path(comp_dir).is_symlink():
+        sys.exit(f"  ERROR: {comp_dir} is a symlink; refusing to create competition files "
+                 f"through it. Point at the real directory (or remove the link).")
     (comp_dir / "Compfile").write_text(
         f"name {comp_name}\n"
         f"scenario {scenario}\n"

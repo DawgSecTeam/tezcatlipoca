@@ -306,5 +306,31 @@ class CatalogCheckFilter(unittest.TestCase):
 
 
 
+class ScoreOnlyOverrides(unittest.TestCase):
+    # A score-only pin's path/status/scheme are honored by quotient.setup._pin_overrides;
+    # the compiler used to drop them, emitting a check for a different URL.
+    def test_compile_carries_path_scheme_status_into_event_conf(self):
+        svc = {"box": "web01", "name": "Native admin", "port": 8443,
+               "pin": "score/web", "path": "/healthz", "scheme": "https",
+               "status": 204, "display": "native", "fidelity": "exact"}
+        self.assertEqual(validate_profile({
+            "event": {"comp_id": "pkt-override", "name": "Override",
+                      "difficulty": 3},
+            "credentials": {"box_username": "blueteam"},
+            "boxes": [{"name": "web01", "template": "base-fedora44-fix",
+                       "last_octet": 4, "fidelity": "exact"}],
+            "services": [svc],
+        }), [])
+        pin = packet_ops._service_pins(svc)[0]
+        self.assertEqual(pin, {"name": "score/web", "score_only": True, "check": "Web",
+                               "display": "native", "port": 8443,
+                               "path": "/healthz", "scheme": "https", "status": 204})
+        conf = build_event_conf(CTX, {"web01": [pin]})
+        web = next(b for b in conf["box"] if b["name"] == "web01")["Web"][0]
+        self.assertEqual(web["Url"], [{"Path": "/healthz", "Status": 204}])
+        self.assertEqual(web["Scheme"], "https")
+        self.assertEqual(web["Port"], 8443)
+
+
 if __name__ == "__main__":
     unittest.main()

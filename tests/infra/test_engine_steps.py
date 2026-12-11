@@ -40,25 +40,28 @@ class SecretHygiene(unittest.TestCase):
     PG = "PG-CLEARTEXT-W8"
     REDIS = "REDIS-CLEARTEXT-W8"
 
-    def test_env_secrets_reach_the_box_base64_wrapped_never_literal_in_argv(self):
+    def test_env_secrets_ride_stdin_never_literal_in_argv(self):
+        # F-055: ssh argv is /proc/<pid>/cmdline-readable by same-uid processes, so the .env
+        # payload goes on stdin and the remote side only sees `base64 -d | sudo tee`.
         calls = []
 
         def fake_run(argv, **kwargs):
-            calls.append(argv)
+            calls.append((argv, kwargs))
             return subprocess.CompletedProcess(argv, 0)
 
         with mock.patch.object(subprocess, "run", side_effect=fake_run):
             push_quotient_env(_CTX, self.PG, self.REDIS)
 
         self.assertEqual(len(calls), 1)
-        argv = calls[0]
+        argv, kwargs = calls[0]
         joined = " ".join(argv)
         self.assertNotIn(self.PG, joined, "postgres password leaked into argv")
         self.assertNotIn(self.REDIS, joined, "redis password leaked into argv")
+        self.assertFalse([m for arg in argv for m in [_BLOB_RE.search(arg)] if m],
+                         "the payload must not travel base64-wrapped in argv")
 
-        blobs = [m.group(1) for arg in argv for m in [_BLOB_RE.search(arg)] if m]
-        self.assertEqual(len(blobs), 1, "expected exactly one base64-wrapped .env write")
-        decoded = base64.b64decode(blobs[0]).decode()
+        self.assertIn("base64 -d | sudo tee /opt/quotient/.env", argv[-1])
+        decoded = base64.b64decode(kwargs["input"]).decode()
         self.assertIn(f"POSTGRES_PASSWORD={self.PG}\n", decoded)
         self.assertIn(f"REDIS_PASSWORD={self.REDIS}\n", decoded)
 

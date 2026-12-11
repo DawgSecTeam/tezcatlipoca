@@ -49,8 +49,10 @@ DEFAULTS = {
             # mercy rule: recent blue remediation shifts the ladder clock back
             "pause_after_restore_min": 10,
         },
-        # max_down 0 means no limit on concurrent takedowns per team.
-        "caps": {"max_down": 0, "min_standing": 1, "grace_min": 2},
+        # max_down/impact_cap_per_team 0 means no limit; the deploy's plant-time
+        # validation refuses an OMITTED cap, so 0 is only ever an explicit comp choice.
+        "caps": {"max_down": 0, "min_standing": 1, "grace_min": 2,
+                 "impact_cap_per_team": 0},
         # The observe tier is a recon pass, not a ten-minute no-op: after this
         # long the first stop is legal even while the ladder still says observe.
         "opening_takedown_min": 2,
@@ -339,8 +341,11 @@ def validate_config(cfg):
     if caps.get("min_standing", 1) < 1:
         raise ConfigError("red.caps.min_standing must be >= 1 "
                           "(a team must always have one service the pin can reach)")
-    if caps.get("max_down", 1) < 0:
-        raise ConfigError("red.caps.max_down must be >= 0")
+    for field in ("max_down", "impact_cap_per_team"):
+        value = caps.get(field, 0)
+        if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+            raise ConfigError(f"red.caps.{field} must be an integer >= 0 "
+                              f"(0 = explicitly no limit)")
 
     clef = cfg.get("clef") or {}
     if not 0.0 < float(clef.get("theta", 0.6)) <= 1.0:

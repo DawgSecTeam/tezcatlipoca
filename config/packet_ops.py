@@ -6,11 +6,12 @@ from pathlib import Path
 
 import yaml
 
+from config.comp_validation import validate_packet_password
 from config.config_ops import random_password
 from common.comp_paths import comps_root
-from common.constants import KNOWN_BROKEN_CONFIGS, MAX_BOXES_PER_TEAM, REQUIRED_VARS
+from common.constants import MAX_BOXES_PER_TEAM, REQUIRED_VARS
 from nakonops.nakon_config_ops import os_to_platform
-from nakonops.nakon_pin_ops import _windows_password_error
+from nakonops.nakon_pin_ops import _known_broken_config, _windows_password_error
 from quotient.setup import _SERVICE_TO_CHECK
 from common.utils import is_legacy_account_name, valid_comp_name, valid_unix_username
 
@@ -46,6 +47,27 @@ _CHECK_SLICES = set(_SCORE_CHECK_DEFAULTS.values())
 _BASELINE_WIN_CONFIG = "local-user-win"
 _BASELINE_LINUX_CONFIG = "local-user"
 
+# Every key the compiler reads, per level. An unread key is a typo the compile used to
+# swallow (box_passsword), silently producing a valid-but-different competition.
+_PROFILE_KEYS = {"packet", "event", "domain", "credentials", "boxes", "services",
+                 "injects", "scoring", "schedule", "_source"}
+# `teams_suggested` is intentional metadata (a UI hint) that no engine code reads; it stays
+# allowed so the reference profiles compile, but it is not a silent typos escape: every other
+# unknown event key is an error.
+_EVENT_KEYS = {"comp_id", "name", "scenario", "difficulty", "team_identifiers",
+               "teams_suggested"}
+_DOMAIN_KEYS = {"name_template"}
+_CREDENTIALS_KEYS = {"box_username", "box_password", "credlists", "domain_accounts",
+                     "out_of_scope", "note"}
+_DOMAIN_ACCOUNT_KEYS = {"username", "password", "admin", "full_name"}
+_BOX_KEYS = {"name", "template", "last_octet", "cpu", "memory_mb", "disk_gb",
+             "disk_iface", "domain_role", "fidelity", "unmanaged", "in_path",
+             "packet_os", "note"}
+# Bound the compile-time fan-out; cpu/memory mirror config.comp_validation's box limits.
+_MAX_SERVICES_PER_BOX = 200
+_MAX_INJECTS = 200
+_MAX_OUT_OF_SCOPE = 200
+
 # Decoy baseline passwords come from config_ops.random_password — its charset is load-bearing,
 # and a second copy could silently drift on it.
 
@@ -73,6 +95,21 @@ def _check_username(err, where, user):
         err(f"{where}: {user!r} collides with a legacy distro system account")
 
 
+def _check_unknown_keys(err, mapping, allowed, where):
+    if isinstance(mapping, dict):
+        unknown = sorted(set(mapping) - allowed)
+        if unknown:
+            err(f"{where} has unknown key(s) {unknown} — allowed: {sorted(allowed)}")
+
+
+def _check_packet_password(err, value, where):
+# The deploy boundary's rule, reused so the two cannot drift; it raises, validation collects.
+    try:
+        validate_packet_password(value, where)
+    except SystemExit as e:
+        err(str(e).removeprefix("  ERROR: "))
+
+
 def load_profile(path):
     path = Path(path)
     if not path.exists():
@@ -93,12 +130,14 @@ def validate_profile(p):
     def err(msg):
         errors.append(msg)
 
+    _check_unknown_keys(err, p, _PROFILE_KEYS, "packet profile")
     omissions = (p.get("packet") or {}).get("omissions", [])
     if not isinstance(omissions, list) or any(
             not isinstance(note, str) or not note.strip() for note in omissions):
         err("packet.omissions must be a list of nonempty strings")
 
     event = p.get("event") or {}
+    _check_unknown_keys(err, event, _EVENT_KEYS, "event")
     comp_id = str(event.get("comp_id") or "").strip()
     if not comp_id or not valid_comp_name(comp_id):
         err(f"event.comp_id {comp_id!r} must be a valid competition name ([a-z0-9._-])")
@@ -118,6 +157,7 @@ def validate_profile(p):
         err(f"event.difficulty must be an int 1-10 (got {difficulty!r})")
 
     domain = p.get("domain") or {}
+    _check_unknown_keys(err, domain, _DOMAIN_KEYS, "domain")
     if domain.get("name_template"):
         if _has_control_chars(domain["name_template"]):
             err(f"domain.name_template {domain['name_template']!r} contains a control "
@@ -129,6 +169,7 @@ def validate_profile(p):
             err(str(e).strip())
 
     creds = p.get("credentials") or {}
+    _check_unknown_keys(err, creds, _CREDENTIALS_KEYS, "credentials")
     box_username = creds.get("box_username")
     if not box_username or not valid_unix_username(str(box_username)):
         err(f"credentials.box_username {box_username!r} must match [a-z_][a-z0-9_-]*")
@@ -141,6 +182,7 @@ def validate_profile(p):
             err(f"credentials.box_password must be a non-empty string "
                 f"(got {box_password!r})")
         else:
+            _check_packet_password(err, box_password, "credentials.box_password")
             # The 8-char floor is a Windows local-account rule (net user / the guest-agent
             # push), so it applies to box_password itself, not just the baseline credlist users.
             win_boxes = [b.get("name") for b in (p.get("boxes") or [])
@@ -156,6 +198,9 @@ def validate_profile(p):
             err(f"credentials.out_of_scope must be a list of usernames "
                 f"(got {type(out_of_scope).__name__})")
         else:
+            if len(out_of_scope) > _MAX_OUT_OF_SCOPE:
+                err(f"credentials.out_of_scope has {len(out_of_scope)} accounts; the limit "
+                    f"is {_MAX_OUT_OF_SCOPE}")
             for user in out_of_scope:
                 _check_username(err, "credentials.out_of_scope", user)
     accounts = creds.get("domain_accounts")
@@ -170,6 +215,7 @@ def validate_profile(p):
                     err(f"{where} must be a mapping with username/password "
                         f"(got {acct!r})")
                     continue
+                _check_unknown_keys(err, acct, _DOMAIN_ACCOUNT_KEYS, where)
                 # domain_ops adds each account at phase 6 after DC promotion, and AD names are
                 # mixed-case, so only presence/type is checked, not the unix regex.
                 if not isinstance(acct.get("username"), str) or not acct["username"].strip():
@@ -178,6 +224,9 @@ def validate_profile(p):
                 if not isinstance(acct.get("password"), str) or not acct["password"]:
                     err(f"{where}.password is required and must be a non-empty string "
                         f"(got {acct.get('password')!r})")
+                else:
+                    # Planted via PowerShell/guest-agent command text, same secret grammar.
+                    _check_packet_password(err, acct["password"], f"{where}.password")
     credlists = creds.get("credlists") or {}
     unknown_lists = set(credlists) - {"linux", "domain"}
     if unknown_lists:
@@ -187,8 +236,10 @@ def validate_profile(p):
         if not isinstance(pairs, dict) or not pairs:
             err(f"credentials.credlists.{name} must be a non-empty user->password mapping")
             continue
-        for user in pairs:
+        for user, password in pairs.items():
             _check_username(err, f"credentials.credlists.{name}", user)
+            _check_packet_password(err, password,
+                                   f"credentials.credlists.{name}[{user!r}]")
     if credlists.get("domain") and not domain.get("name_template"):
         err("credentials.credlists.domain needs domain.name_template (the domain "
             "credlist authenticates against the per-team AD forest)")
@@ -201,6 +252,7 @@ def validate_profile(p):
     fw_boxes = []
     for b in boxes:
         name = b.get("name")
+        _check_unknown_keys(err, b, _BOX_KEYS, f"box {name!r}")
         if not name or not re.fullmatch(r"[a-z0-9][a-z0-9._-]*", str(name)):
             err(f"box name {name!r} must match [a-z0-9][a-z0-9._-]*")
         elif name in names:
@@ -240,9 +292,9 @@ def validate_profile(p):
             err(f"box {name!r}: domain_role must be 'dc', 'member', or absent")
         if role == "dc":
             dc_boxes.append(name)
-        for key in ("cpu", "memory_mb"):
-            if key in b and (not isinstance(b[key], int) or b[key] < 1):
-                err(f"box {name!r}: {key} must be a positive int")
+        for key, low, high in (("cpu", 1, 64), ("memory_mb", 256, 262144)):
+            if key in b and (not isinstance(b[key], int) or not low <= b[key] <= high):
+                err(f"box {name!r}: {key} must be an int {low}-{high} (got {b[key]!r})")
         if "disk_gb" in b and b["disk_gb"] is not None and \
                 (not isinstance(b["disk_gb"], int) or b["disk_gb"] < 1):
             err(f"box {name!r}: disk_gb must be a positive int or null (template's own)")
@@ -254,11 +306,13 @@ def validate_profile(p):
 
     box_names = names
     displays_by_box = {}
+    service_counts = {}
     for s in p.get("services") or []:
         box = s.get("box")
         if box not in box_names:
             err(f"service {s.get('name')!r}: unknown box {box!r}")
             continue
+        service_counts[box] = service_counts.get(box, 0) + 1
         box_entry = next((b for b in boxes if b.get("name") == box), {})
         if box_entry.get("unmanaged"):
             err(f"service {s.get('name')!r}: box {box!r} is unmanaged")
@@ -285,7 +339,7 @@ def validate_profile(p):
                 f"would plant but score nothing. Fix the name, use a score-only pin "
                 f"({SCORE_PIN_PREFIX}<check>), or mark it `scored: false` (plant-only)")
         # Same known-broken list the deploy-time pin gate enforces, so fail at compile time.
-        broken = KNOWN_BROKEN_CONFIGS.get(str(pin))
+        broken = _known_broken_config(pin)
         if broken:
             err(f"service {s.get('name')!r}: pin {pin!r} is a known-broken catalog config: "
                 f"{broken}")
@@ -326,6 +380,10 @@ def validate_profile(p):
                     "Quotient requires unique <box>-<Display> per box")
             displays.append(d)
 
+    for box, count in service_counts.items():
+        if count > _MAX_SERVICES_PER_BOX:
+            err(f"box {box!r}: {count} services; the limit is {_MAX_SERVICES_PER_BOX} per box")
+
     linux_creds = credlists.get("linux") or {}
     for box in boxes:
         if box.get("unmanaged") or _platform_of(box.get("template")) != "windows":
@@ -341,6 +399,8 @@ def validate_profile(p):
                     f"pin on {box['name']!r}: {reason}")
 
     injects = p.get("injects") or []
+    if len(injects) > _MAX_INJECTS:
+        err(f"injects: {len(injects)} declared; the limit is {_MAX_INJECTS}")
     slugs = set()
     for inj in injects:
         slug = str(inj.get("slug") or "").strip()
@@ -380,6 +440,11 @@ def _service_pins(svc):
                 f"one of {sorted(_CHECK_SLICES)} (set `check:` explicitly)")
         entry = {"name": str(pin), "score_only": True, "check": check,
                  "display": display, "port": svc["port"]}
+        # _pin_overrides honors these on score-only pins too; dropping them here emitted a
+        # check for the wrong URL/status/scheme.
+        for key in ("path", "scheme", "status"):
+            if svc.get(key) is not None:
+                entry[key] = svc[key]
         out.append(entry)
         return out
     entry = {"name": pin}

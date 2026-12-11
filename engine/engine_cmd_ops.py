@@ -1,5 +1,6 @@
 """The one SSH-to-engine command runner every engine step goes through."""
 
+import base64
 import subprocess
 import time
 
@@ -15,6 +16,20 @@ def _run_engine_cmd(ctx, cmd, step, check=True, timeout=60, capture=False, input
                               capture_output=capture, text=capture and input is None)
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
         raise RuntimeError(f"engine step {step!r} failed: {e}") from e
+
+
+def push_engine_secret(ctx, path, content, *, step, timeout=30):
+    """Write a secret file on the engine over STDIN: the payload must never enter the ssh argv.
+
+    Any same-uid process can read another process's /proc/<pid>/cmdline, so an event.conf or
+    .env carried in `cmd` is disclosed even base64-encoded. The parent dir is created first so
+    a single round trip still works on a fresh template.
+    """
+    _run_engine_cmd(
+        ctx,
+        f"sudo mkdir -p $(dirname {path}) && "
+        f"base64 -d | sudo tee {path} > /dev/null && sudo chmod 600 {path}",
+        timeout=timeout, step=step, input=base64.b64encode(content.encode()))
 
 
 _BUILD_ATTEMPTS = 8

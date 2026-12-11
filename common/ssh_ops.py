@@ -112,6 +112,30 @@ def forget_engine_host_key(ip, known_hosts=None):
             pass
 
 
+def pin_host_key(host, public_key, known_hosts=None):
+    """Trust a host key read over a trusted channel (the guest agent), before the first SSH.
+
+    Used where the host is a fresh clone whose key legitimately differs from any prior pin:
+    authenticating the first contact through the provider's channel keeps accept-new from
+    being a blind first-trust gamble on the shared management LAN.
+    """
+    parts = (public_key or "").split()
+    if len(parts) < 2 or not parts[0].startswith(("ssh-", "ecdsa-")):
+        raise ValueError(f"not an OpenSSH public key: {public_key!r}")
+    kh = Path(known_hosts or DEFAULT_KNOWN_HOSTS)
+    kh.parent.mkdir(parents=True, exist_ok=True)
+    entry = (f"{host} {parts[0]} {parts[1]}" if ":" not in host
+             else f"[{host}]:22 {parts[0]} {parts[1]}")
+    prefixes = (f"{host} ", f"[{host}]:22 ")
+    lines = [line for line in (kh.read_text().splitlines() if kh.exists() else [])
+             if not line.startswith(prefixes)]
+    lines.append(entry)
+    tmp = kh.with_name(kh.name + ".tmp")
+    tmp.write_text("\n".join(lines) + "\n")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, kh)
+
+
 def _master_sockets(kh, ip):
     # The socket is named by ssh's own %C hash, so the old `cm-<ip>-*` glob could never match it;
     # `ssh -G` prints the expanded ControlPath, letting ssh keep ownership of the hash algorithm.
@@ -130,14 +154,11 @@ def _master_sockets(kh, ip):
 
 
 def ssh_via_gateway(ctx, target_ip, cmd, timeout=60, user="ubuntu"):
-    args = box_ssh_argv(ctx, target_ip, user, cmd)
-    r = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
-    if r.returncode == 255 and "REMOTE HOST IDENTIFICATION HAS CHANGED" in (r.stderr or ""):
-        # A re-cloned engine serves a new host key while the TOFU pin survives, hard-failing
-        # every proxied call; re-pin once and retry.
-        forget_engine_host_key(ctx["scoring_engine_ip"])
-        r = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
-    return r
+    # A changed engine host key is a hard failure: re-pinning it in place would let an on-path
+    # peer become the new trust anchor. Re-creation points call forget_engine_host_key()
+    # explicitly, where the new key is expected and the channel is a fresh clone.
+    return subprocess.run(box_ssh_argv(ctx, target_ip, user, cmd),
+                          capture_output=True, text=True, timeout=timeout)
 
 
 PAM_PREAUTH_SIGNATURE = "by PAM account configuration"

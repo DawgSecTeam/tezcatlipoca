@@ -95,6 +95,16 @@ def engine_recovery(name, comp_dir, teams, boxes, state, assume_yes=False):
             raise SystemExit(f"  ERROR: state has no {p} — cannot re-apply per-deploy "
                              f"engine state. Redeploy the range instead.")
 
+    # The engine template clone wipes the scoring DB. Clear phase 7/8's done-flags and record
+    # the reset BEFORE that destructive step: a failure in any later step must leave a
+    # document that makes the documented --from-phase 8 re-seed run, not one whose stale
+    # `seeded/engine_unpaused/injects_created` flags skip it over an empty DB (F-074).
+    for flag in ("seeded", "engine_unpaused", "injects_created", "injects_fingerprint",
+                 "portal_up"):
+        state.pop(flag, None)
+    state["engine_recovery_in_progress"] = True
+    estate_state.write_flat(comp_dir, state)
+
     with timed(comp_dir, "recovery", "engine_recovery_total"):
         with timed(comp_dir, "recovery", "replace_engine"):
             _replace_engine(comp_dir, state, teams, boxes)
@@ -163,13 +173,9 @@ def engine_recovery(name, comp_dir, teams, boxes, state, assume_yes=False):
             remote_access_ops.push_remote_access_firewall(
                 ctx, ctx["scoring_engine_ip"], local_strs, sat_ids)
 
-    # The DB is empty, so phase 7's done-flags are stale — leaving them made the
-    # --from-phase 8 re-seed skip every step; portal_up too, the new engine has no portal yet.
-    for flag in ("seeded", "engine_unpaused", "injects_created", "injects_fingerprint",
-                 "portal_up"):
-        state.pop(flag, None)
-    # Lands last, after the engine was re-cloned and the DB wiped — a torn write here leaves
-    # a live engine with unreadable resume state and no second chance.
+    # Recovery finished with the flags already reset: drop the marker so a later resume is
+    # not mistaken for an interrupted recovery.
+    state.pop("engine_recovery_in_progress", None)
     estate_state.write_flat(comp_dir, state)
 
     print(f"\n  Engine recovered from template (vmid {state['engine_template_vmid']}).")

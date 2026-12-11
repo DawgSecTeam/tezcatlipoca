@@ -23,6 +23,10 @@ _SPEC = {
     "gcp.ingress_sources": "",
     "gcp.max_engine_nics": 4,
     "gcp.windows_service_account": "",
+    # Comma list of OAuth scopes for that guest SA. The default is the narrowest
+    # useful one; cloud-platform is the maximum and must be an explicit opt-in.
+    "gcp.windows_service_account_scopes":
+        "https://www.googleapis.com/auth/logging.write",
     # template name -> {"image": "<name>", "project": "<image project>"} (stock or custom)
     "gcp.image_map": {},
     "ssh.public_key": "",
@@ -35,6 +39,9 @@ _SPEC = {
     "headscale.ssh_host": "",
     "headscale.ssh_user": "",
     "headscale.ssh_password": "",
+    # The VPS host key ("ssh-ed25519 AAAA...") pinned from an out-of-band read; without it the
+    # control-plane channel is an unauthenticated first contact on the public internet.
+    "headscale.ssh_host_key": "",
     "headscale.infra_user": "cyberrange-infra",
     "headscale.key_ttl": "72h",
     "portal.open": False,
@@ -75,9 +82,13 @@ _SPEC = {
     "knobs.build_operator_iface": "",
     "knobs.build_bootstrap_ip": "",
     "knobs.box_cloud_init_timeout": 600,
+    # A competition supplies the in-path firewall seed; only the supported factory export is
+    # installed unless this explicit operator knob allows a trusted custom one.
+    "knobs.allow_custom_firewall_seed": False,
 }
 
 _TRUE = ("1", "true", "yes", "on")
+_FALSE = ("0", "false", "no", "off")
 
 
 class ConfigError(SystemExit, RuntimeError):
@@ -96,26 +107,48 @@ def ssh_key_path():
     return (REPO_ROOT / raw).resolve()
 
 
-def _coerce(key, default, raw):
+def _refuse(key, expected, raw):
+    raise ConfigError(
+        f"  ERROR: config '{key}' must be {expected}, got {raw!r} — fix it in the profile "
+        f"or {env_name(key)}.")
+
+
+def _coerce(key, default, raw, source):
+    """Strict resolution: the profile carries exact TOML types, TEZ_* env values are text
+    that is parsed but never lossily truncated, and activate() values are typed in-process."""
     if isinstance(default, bool):
-        return str(raw).strip().lower() in _TRUE
+        if isinstance(raw, bool):
+            return raw
+        if source != "file" and isinstance(raw, str):
+            text = raw.strip().lower()
+            if text in _TRUE:
+                return True
+            if text in _FALSE:
+                return False
+        _refuse(key, "a boolean (true/false)", raw)
     if isinstance(default, dict):
         # A table (gcp.image_map) reads from the toml alone; env strings cannot carry it.
-        return dict(raw) if isinstance(raw, dict) else {}
+        if isinstance(raw, dict):
+            return dict(raw)
+        _refuse(key, "a table", raw)
     if isinstance(default, int):
-        return _number(int, key, raw)
+        if isinstance(raw, int) and not isinstance(raw, bool):
+            return raw
+        if source != "file" and isinstance(raw, str) and raw.isdigit():
+            return int(raw)
+        _refuse(key, "a number (an integer, no fractional part)", raw)
     if isinstance(default, float):
-        return _number(float, key, raw)
-    return str(raw)
-
-
-def _number(cast, key, raw):
-# A non-numeric value refuses by name rather than silently taking the default.
-    try:
-        return cast(raw)
-    except (TypeError, ValueError):
-        raise ConfigError(f"  ERROR: config '{key}' must be a number, got {raw!r} — fix it "
-                          f"in the profile or {env_name(key)}.")
+        if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+            return float(raw)
+        if source != "file" and isinstance(raw, str):
+            try:
+                return float(raw)
+            except ValueError:
+                pass
+        _refuse(key, "a number", raw)
+    if not isinstance(raw, str):
+        _refuse(key, "a string", raw)
+    return raw
 
 
 def _dig(document, key):
@@ -178,6 +211,14 @@ def _validate_file_keys(document, path):
 
 
 class Config:
+    """One resolution of the profile + TEZ_* environment, taken when the Config is built.
+
+    `active()` builds it once per process; `configure()`/`reset()` are how a caller opts into
+    re-reading the file (and re-snapshotting the environment). A later os.environ mutation
+    never changes an already-resolved value — the deploy sets marker vars mid-run, and the
+    config must stay the value the run actually started with.
+    """
+
     def __init__(self, path=None):
         raw = path or os.environ.get(CONFIG_ENV) or DEFAULT_PATH
         resolved = Path(raw).expanduser()
@@ -189,7 +230,16 @@ class Config:
         self._resolved = {}
         for key, default in _SPEC.items():
             value = _dig(self._file, key)
-            self._resolved[key] = default if value is None else _coerce(key, default, value)
+            self._resolved[key] = default if value is None else _coerce(key, default, value, "file")
+        # The environment is snapshotted here, once: an override exported after startup (or a
+        # driver mutating os.environ mid-run) must not change a value this Config resolved.
+        self._env = {}
+        for key in _SPEC:
+            value = os.environ.get(env_name(key))
+            if value is not None:
+                # An explicitly empty env var is a value, not an absence: `TEZ_ENGINE_MGMT_IP=""`
+                # means DHCP and must not fall through to the profile's static address.
+                self._env[key] = _coerce(key, _SPEC[key], value, "env")
         self._overrides = {}
         for prefix in ("proxmox", "gcp", "ssh", "engine", "headscale", "portal", "knobs"):
             setattr(self, prefix, _Section(self, prefix))
@@ -197,12 +247,8 @@ class Config:
     def get(self, key):
         if key in self._overrides:
             return self._overrides[key]
-        default = _SPEC[key]
-        raw = os.environ.get(env_name(key))
-        # An explicitly empty env var is a value, not an absence: `TEZ_ENGINE_MGMT_IP=""`
-        # means DHCP and must not fall through to the profile's static address.
-        if raw is not None:
-            return _coerce(key, default, raw)
+        if key in self._env:
+            return self._env[key]
         return self._resolved[key]
 
     def require(self, key):
@@ -215,15 +261,20 @@ class Config:
 
     def is_set(self, key):
         """True when the key is present at all — an explicitly empty value counts (an empty engine mgmt IP means DHCP)."""
-        if key in self._overrides:
-            return True
-        if os.environ.get(env_name(key)) is not None:
-            return True
-        return _dig(self._file, key) is not None
+        return (key in self._overrides or key in self._env
+                or _dig(self._file, key) is not None)
 
     def activate(self, values):
-        previous = {k: self._overrides.get(k) for k in values}
-        self._overrides.update(values)
+        """Scoped override of resolved keys; an unknown key or a wrongly-typed value is refused."""
+        coerced = {}
+        for key, value in values.items():
+            if key not in _SPEC:
+                raise ConfigError(
+                    f"  ERROR: cannot activate unknown config key '{key}' — it is not declared "
+                    f"in estate/config.py's _SPEC.")
+            coerced[key] = _coerce(key, _SPEC[key], value, "override")
+        previous = {k: self._overrides.get(k) for k in coerced}
+        self._overrides.update(coerced)
         return previous
 
     def deactivate(self, previous):

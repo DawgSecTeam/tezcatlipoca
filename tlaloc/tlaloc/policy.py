@@ -251,6 +251,30 @@ class Policy:
         caps = self.red.get("caps") or {}
         return max(0, int(caps.get("max_down", 0)))
 
+    def impact_cap_now(self):
+        """Total landed impacts per team over the event; 0 means NO LIMIT."""
+        caps = self.red.get("caps") or {}
+        return max(0, int(caps.get("impact_cap_per_team", 0) or 0))
+
+    def _team_impact_count(self, team):
+        count = 0
+        for impact in self.world.impacts():
+            holder = impact.get("team") or self.intel.team_of(impact.get("ip"))
+            if holder == team:
+                count += 1
+        return count
+
+    def _note_impact_refused(self, ctx, team, why):
+        """One audit row per (team, reason): the skip must be visible, not silent."""
+        seen = getattr(self, "_refusals_logged", None)
+        if seen is None:
+            seen = self._refusals_logged = set()
+        key = (team, why)
+        if key in seen or ctx is None:
+            return
+        seen.add(key)
+        ctx.log.emit("impact_refused", team=team, reason=why)
+
     def cap_label(self):
         cap = self.max_down_now()
         return "no cap" if cap == 0 else str(cap)
@@ -287,10 +311,19 @@ class Policy:
             return True, "upgrading same service within cycle"
         up, down = self.counts.get(team, (None, None))
         if up is None:
-            return True, f"{team}: no scoreboard data yet — proceed"
+            # The caps are the ROE's availability floor; without live counts they cannot
+            # be enforced, so an impact is refused rather than waved through (fail closed).
+            return False, (f"{team}: no fresh scoreboard counts — refusing an impact the "
+                           f"ROE caps cannot enforce")
         max_down = self.max_down_now()
         if max_down and down >= max_down:
             return False, f"{team} is at max concurrent down ({down}/{max_down})"
+        impact_cap = self.impact_cap_now()
+        if impact_cap:
+            landed = self._team_impact_count(team)
+            if landed >= impact_cap:
+                return False, (f"{team} is at its per-team impact cap "
+                               f"({landed}/{impact_cap})")
         floor = int((self.red.get("caps") or {}).get("min_standing", 1))
         if up <= floor:
             return False, (f"{team} has only {up} standing services (floor {floor}) "
@@ -510,6 +543,8 @@ class Policy:
         if root:
             up, down = counts.get(team, (None, None))
             ok, why = self.can_impact(team)
+            if not ok and "scoreboard" in why:
+                self._note_impact_refused(ctx, team, why)
             modes = self.allowed_impact_modes()
             strongest = self.strongest_impact_mode()
             # Prefer fresh services over re-hits until breadth is covered (even when max_down=0).

@@ -35,6 +35,9 @@ INTERNAL_ENV = {
     # The dashboard exports the run's evidence destination; teardown flushes the test folder
     # there BEFORE any destroy (warn-only — a live range outranks a lost log).
     "TEZ_EVIDENCE_DIR": "tezcatlipoca-dashboard -> scrim/teardown_stage.py evidence flush",
+    # The dashboard sets it for captured runs so the deploy banner keeps its shape but not the
+    # credential values that would land in the served run.log (F-056).
+    "TEZ_REDACT_CONSOLE": "tezcatlipoca-dashboard -> deploy_lib/phases/finish.py banner",
     # Overrides where infra/reservations.py keeps the cross-process slot ledger (tests point it
     # at tmp_path; an operator may want it on shared storage).
     "TEZ_SLOT_LEDGER": "infra/reservations.py ledger location override",
@@ -60,6 +63,9 @@ INTERNAL_ENV = {
     "TEZ_DASHBOARD_HOST": "tezcatlipoca-dashboard -> teardown/orphan_ops.py retire call",
     "TEZ_DASHBOARD_PORT": "tezcatlipoca-dashboard -> teardown/orphan_ops.py retire call",
     "TEZ_DASHBOARD_TOKENS": "tezcatlipoca-dashboard -> teardown/orphan_ops.py retire bearer",
+    # Developer-only checkout hint for the ui-kit drift gate; the script defaults to a sibling
+    # checkout, and no driver reads it.
+    "TEZ_DASHBOARD_ROOT": "scripts/sync-ui-kit.py default ui-kit checkout path",
     # The portal container's ops-sync handoff: portal_ops/ops_sync read them container-side.
     "TEZ_OPS_URL": "tezcatlipoca-dashboard -> portal ops sync",
     "TEZ_OPS_TOKEN": "tezcatlipoca-dashboard -> portal ops sync bearer",

@@ -73,6 +73,19 @@ RED_STATE_DIR = "/var/lib/tlaloc"
 RED_UNIT = "tlaloc.service"
 
 
+def clear_red_staging(args):
+    """Remove the collector-readable staging dir once its files are collected (F-058)."""
+    try:
+        target, common, jump = _red_ssh_ctx(args)
+    except Exception as e:  # best effort: a dead red01 holds nothing worth another failure
+        log(f"red staging: not cleared ({type(e).__name__}: {e})")
+        return
+    for extra in ([], (["-o", jump] if jump else [])):
+        procs.run_tree(["ssh"] + common + extra + ["-o", "ConnectTimeout=10", target,
+                                                  "sudo -n rm -rf /tmp/ba"], timeout=60,
+                       check=False)
+
+
 def red_state_dir(args):
     return RED_STATE_DIR
 
@@ -180,15 +193,18 @@ def _staged_report_names(args):
 
 
 def pull_red_state(args, only_missing=False):
-    """Stage world-readable copies under /tmp/ba first: the collector treats red01 as ONE target and one scp failure marks every later file "skipped"."""
+    """Stage collector-readable copies under /tmp/ba first: the collector treats red01 as ONE target and one scp failure marks every later file "skipped"."""
     target, common, jump = _red_ssh_ctx(args)
     await_red_report(args)
-    stage = ("sudo -n mkdir -p /tmp/ba && sudo -n chmod 755 /tmp/ba; " +
+    # 0600 files in a 0700 dir owned by the collector's ssh user: red's organizer report and
+    # world state must not be readable from every other non-root context on red01 (F-058).
+    stage = ("sudo -n mkdir -p /tmp/ba && sudo -n chmod 700 /tmp/ba; " +
              "".join(f"sudo -n cp {red_state_dir(args)}/{name} /tmp/ba/{name} "
                      f"2>/dev/null; " for name in red_artifact_names(args)) +
              f"for f in {red_state_dir(args)}/report*.md; do "
              "sudo -n cp \"$f\" /tmp/ba/ 2>/dev/null; done; "
-             "sudo -n chmod 644 /tmp/ba/* 2>/dev/null; true")
+             "sudo -n chmod 600 /tmp/ba/* 2>/dev/null; "
+             "sudo -n chown -R $(id -u):$(id -g) /tmp/ba; true")
     for extra in ([], (["-o", jump] if jump else [])):
         procs.run_tree(["ssh"] + common + extra + ["-o", "ConnectTimeout=10", target, stage],
                        timeout=75, check=False)

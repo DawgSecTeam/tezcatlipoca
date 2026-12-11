@@ -21,8 +21,10 @@ start from the competition chooser.
 ## How it works
 
 The portal (FastAPI/uvicorn, `portal/`) is published on `127.0.0.1:8443` on the engine only —
-the dashboard reaches it over SSH forwarding, and operators can forward it through their own SSH session. It reads `/opt/quotient/config/event.conf`
-(read-only bind mount) and `portal.json` (boxes, nodes, console tokens), keeps gate state and the
+the dashboard reaches it over SSH forwarding, and operators can forward it through their own SSH session. It reads `portal-auth.conf`
+(a 0600 read-only bind mount the deploy generates from the event's team + admin accounts — not the
+whole `event.conf`, so a portal-app compromise cannot reach scoring/inject credentials or credlists)
+and `portal.json` (boxes, nodes, console tokens), keeps gate state and the
 audit trail in `state/access.json` / `state/access.log`, and relays
 `WS /console/ws/<one-shot id>` to `wss://<node>:8006/…/vncwebsocket`. Deploy side:
 `portal/portal_ops.py`, hooked at the end of phase 8 (`deploy_lib/phases/seed.py`); verify gate
@@ -30,7 +32,7 @@ audit trail in `state/access.json` / `state/access.log`, and relays
 
 ### Logins never touch Quotient
 
-The portal reads Quotient's `[[team]]` and `[[admin]]` accounts from `event.conf`,
+The portal reads Quotient's `[[team]]` and `[[admin]]` accounts from the generated `portal-auth.conf`,
 re-reading on file modification. Students sign in with their team number and existing
 Quotient team password. The team account identifies logins, console activity, and reset
 requests. The private portal also accepts white-team accounts. The public proxy and the

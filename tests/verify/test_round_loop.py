@@ -222,7 +222,8 @@ class GcpDockerEgressMask(unittest.TestCase):
                      patch.object(bo, "install_range_healthcheck"):
                     bo._install_firewall_and_healthcheck({"platform": platform})
                 commands = {call.kwargs["step"]: call.args[1] for call in run.call_args_list}
-                restore = commands["restore forwarding rules"]
+                restore = base64.b64decode(
+                    commands["restore forwarding rules"].split("'")[1]).decode()
                 install = commands["install range-firewall unit+timer"]
                 script = base64.b64decode(install.split("'")[1]).decode()
                 self.assertEqual(rule in restore, platform == "gcp")

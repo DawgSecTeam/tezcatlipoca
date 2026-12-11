@@ -20,10 +20,13 @@ from engine.template_freeze import frozen_state, save_template_hashes
 import verifier.context as v_context  # noqa: E402
 import subprocess  # noqa: E402
 import verifier.freeze as v_freeze  # noqa: E402
+import verifier.model as v_model  # noqa: E402
 
 
-class _Args:
-    pass
+def _complete_results():
+# A freeze-grade set: the opt-in gates must be PRESENT, not just a passing verify's subset.
+    return [v_model.gate_pass(name)
+            for name in ("services(strict)", "red_identity", "red_teams")]
 
 
 def _comp_dir():
@@ -50,14 +53,14 @@ class FreezeRefusesDirtyTree(unittest.TestCase):
              patch.object(template_freeze, "git_commit_info",
                           return_value={"commit": "c" * 40, "dirty": False}), \
              contextlib.redirect_stdout(stdout):
-            ok = v_freeze.do_freeze(comp, _Args(), {"services": True}, True)
+            ok = v_freeze.do_freeze(comp, _complete_results(), True)
         return ok, stdout.getvalue()
 
     def test_dirty_code_refuses_and_writes_nothing(self):
         tmp, comp = _comp_dir()
         self.addCleanup(tmp.cleanup)
         ok, out = self._freeze(comp, [" M deploy.py", "?? comp/estate-state.json"])
-        self.assertFalse(ok)
+        self.assertNotEqual(ok, v_freeze.FROZEN)
         self.assertNotIn("FROZEN", out)
         self.assertIn("--unfreeze --confirm-unfreeze", out)
         self.assertIsNone(frozen_state(comp))
@@ -69,7 +72,7 @@ class FreezeRefusesDirtyTree(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         ok, out = self._freeze(comp, [" M comp/estate-state.json", "?? nodes.json",
                                       "?? .env.pre-fixture-20260101"])
-        self.assertTrue(ok)
+        self.assertEqual(ok, v_freeze.FROZEN)
         self.assertIn("FROZEN", out)
         self.assertIn("non-code", out)
         self.assertIsNotNone(frozen_state(comp))

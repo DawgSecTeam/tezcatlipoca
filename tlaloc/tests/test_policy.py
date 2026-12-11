@@ -16,6 +16,8 @@ FIXTURE = str(DEFAULT_COMP)
 def policy_for(tmp_path, *cfgs, hours=0.0, comp_dir=FIXTURE, **cfg_over):
     ctx = make_ctx(tmp_path, comp_dir=comp_dir, **cfg_over)
     policy = Policy(ctx.cfg, ctx.world, ctx.intel, sensors=ctx.sensors, rng=ctx.rng)
+    # A live event always has scoreboard counts; the caps are unenforceable without them.
+    policy.update_counts({t["team"]: (5, 0) for t in ctx.intel.teams()})
     ctx.policy = policy
     # put the event clock where the test wants it
     ctx.world.ensure_event_start()
@@ -406,6 +408,9 @@ def test_pressure_only_offers_names_the_scoreboard_scores(tmp_path):
     ctx, policy = policy_for(tmp_path / "state", hours=1.0, comp_dir=str(comp),
                              sensors=FakeSensors({"Blue1": {"web01-http": True,
                                                             "web01-ssh": True}}))
+    # A live scoreboard means the caps are enforceable; the loop polls counts each
+    # cycle, a bare Policy must be seeded the same way.
+    policy.update_counts({"Blue1": (5, 0)})
     ctx.world.add_foothold("192.168.1.10", "ubuntu", "boxpw-1", "root",
                            escalation="sudo")
     ids = [c["id"] for c in policy.candidates(ctx)]
@@ -638,6 +643,7 @@ def _restored_service_ready(tmp_path):
     (comp / "nakon-config.json").write_text(json.dumps(cfg))
     ctx, policy = policy_for(tmp_path / "state", hours=1.0, comp_dir=str(comp),
                              sensors=FakeSensors({"Blue1": {"web01-http": True}}))
+    policy.update_counts({"Blue1": (5, 0)})
     ip = "192.168.1.10"
     ctx.world.add_foothold(ip, "ubuntu", "boxpw-1", "root", escalation="sudo")
     ctx.world.add_impact(ip, "nginx", "stop")

@@ -20,8 +20,10 @@ EnvironmentFile=-/etc/tlaloc/c2.env
 ExecStart=/usr/bin/python3 -m tlaloc --config /etc/tlaloc/config.yaml run
 # A crash must be visible, not silent: the audit log is the ground truth, and the
 # journal holds the reason. on-failure (not always) so a clean event end stays
-# stopped.
+# stopped. Exit 3 is a refused roster (an illegal target in the comp-authored
+# intel): it is restarted forever otherwise, hiding the cause.
 Restart=on-failure
+RestartPreventExitStatus=3
 RestartSec=20
 TimeoutStopSec=30
 # The loop writes only its state dir.

@@ -1,5 +1,6 @@
 """Redeploy mode reset: per-box cheapest-that-works ladder (tz-ready, tz-base + replant, rebuild)."""
 
+import ipaddress
 import json
 import time
 
@@ -53,6 +54,12 @@ def ports_closed_from_engine(ctx, ip, ports, per_port_timeout=3):
     # The engine is Quotient's own vantage: an in-path firewall is traversed exactly as scoring does.
     if not ports:
         return set()
+    try:
+        # The address is interpolated into a remote `bash -c` probe: only a validated IPv4
+        # literal may reach it, so boxes.json cannot smuggle shell text into the engine.
+        ip = str(ipaddress.IPv4Address(str(ip)))
+    except ValueError:
+        return set(ports)
     probe = "; ".join(
         f"timeout {per_port_timeout} bash -c 'echo > /dev/tcp/{ip}/{p}' 2>/dev/null "
         f"&& echo P{p}=OK || echo P{p}=CLOSED"
@@ -261,9 +268,11 @@ def mode_prepared(targets, rctx):
     diffs = fingerprint.check(comp_dir)
     for line in diffs:
         print(f"    {line}")
-    if [d for d in diffs if not d.startswith("note:")]:
-        raise SystemExit("  ERROR: the rollback did not restore the prepared point (fields "
-                         "above). This range is not a clean start — investigate before arming.")
+    failures = [d for d in diffs if not d.startswith("note:")]
+    if failures:
+        raise SystemExit("  ERROR: the rollback did not restore the prepared point: "
+                         + "; ".join(failures[:5])
+                         + " — this range is not a clean start; investigate before arming.")
     print(f"\n  Prepared: {len(vms)} VM(s) reset to the built-but-unarmed state. Re-arm with:")
     print(f"      python3 competition-ops.py start --comp-dir {comp_dir}")
     return targets, {}

@@ -70,12 +70,27 @@ def full_clone_data(newid, name, comp_name, src=None):
     return data
 
 
+def marker_in_description(description, comp_name):
+    """Whole-token match: `comp-range` never matches a prefix-sibling `comp-range-2026`.
+
+    The marker is its own two tokens among the description's whitespace-delimited words
+    (`from-template=…`, hash stamps and prose may follow); any longer comp token is a
+    DIFFERENT competition's marker and never this one's.
+    """
+    marker = clone_marker(comp_name).split()
+    tokens = str(description or "").split()
+    if not marker or len(tokens) < len(marker):
+        return False
+    return any(tokens[i:i + len(marker)] == marker
+               for i in range(len(tokens) - len(marker) + 1))
+
+
 def has_clone_marker(node, vmid, comp_name):
     try:
         cfg = proxmox_api("GET", f"/nodes/{node}/qemu/{vmid}/config")["data"]
     except Exception:
         return False
-    return clone_marker(comp_name) in str(cfg.get("description") or "")
+    return marker_in_description(cfg.get("description"), comp_name)
 
 
 def ownership_identity(comp_dir, recorded):
@@ -219,6 +234,28 @@ def _cluster_guest_holding(node, vmid):
     if not isinstance(cluster, list):
         return None
     return next((g for g in cluster if int(g.get("vmid") or -1) == int(vmid)), False)
+
+
+def ensure_cluster_vmid_unowned(node, vmid):
+    """Refuse when any cluster guest (LXC container or sibling-node VM) claims `vmid`.
+
+    The create path's volume GC deletes vm-<vmid>-disk-N by numeric vmid; at minimum it
+    must prove no guest anywhere in the cluster owns that slot first. An unreadable
+    cluster refuses too: orphan volumes are never collected blind.
+    """
+    holder = _cluster_guest_holding(node, vmid)
+    if holder is None:
+        raise Refusal(
+            saw=f"cluster state for vmid {vmid} could not be read",
+            expected="proof that no cluster guest holds the vmid",
+            remedy="check the cluster by hand; orphan volumes are never collected blind")
+    if holder:
+        raise Refusal(
+            saw=(f"vmid {vmid} is held by {holder.get('type') or 'guest'} "
+                 f"{holder.get('name') or '?'} on {holder.get('node') or '?'}"),
+            expected="a vmid that no guest anywhere in the cluster claims",
+            remedy="choose a distinct vmid block — containers and sibling-node guests "
+                   "are never touched")
 
 
 def destroy_vm_if_exists(node, vmid, expect_tags=None, require_owned=False):

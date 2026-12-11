@@ -99,9 +99,11 @@ class PreparedReset(unittest.TestCase):
             self._reset([])
         rules.assert_not_called()
 
-    def test_a_range_with_no_reference_is_told_about_and_still_reset(self):
-        self._reset(["note: no reference for this range's prepared point — recorded this "
-                     "reset's state as the reference"])
+    def test_a_range_with_no_reference_refuses_the_reset(self):
+        with self.assertRaises(SystemExit) as cm:
+            self._reset(["reference: no prepared-point reference exists for this range, so "
+                         "the rollback cannot be verified"])
+        self.assertIn("cannot be verified", str(cm.exception))
 
     def test_a_partial_selection_is_refused(self):
         rctx = _rctx(self.comp, {}, teams={"team1": {}, "team2": {}})
@@ -128,7 +130,9 @@ class StartArmsTheRange(unittest.TestCase):
                 return SimpleNamespace(status_code=200,
                                        raise_for_status=lambda: None)
 
-        with mock.patch.object(lifecycle_ops, "load_state", return_value=state), \
+        # A real (temp) comp dir: the state writer fails closed on an unopenable lock path.
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(lifecycle_ops, "load_state", return_value=state), \
                 mock.patch.object(lifecycle_ops, "login", return_value=Session()), \
                 mock.patch.object(lifecycle_ops, "engine_status",
                                   return_value={"competition_started": False,
@@ -140,7 +144,7 @@ class StartArmsTheRange(unittest.TestCase):
                 mock.patch("red.tlaloc_ops.deploy_implants",
                            side_effect=lambda *a, **k: order.append("implants")
                            or {"red_ip": "10.0.0.242"}):
-            lifecycle_ops.cmd_start(args, Path("/c"))
+            lifecycle_ops.cmd_start(args, Path(tmp))
         return doc
 
     def test_implants_deploy_before_the_clock(self):

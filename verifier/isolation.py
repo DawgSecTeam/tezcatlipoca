@@ -85,7 +85,30 @@ def _has_isolation_rule(stdout, subnet_ips):
 
 
 def _tcp_probe_cmd(host, port):
+    # The host is interpolated into a remote bash -c string; only a validated IPv4 literal may
+    # reach it, because verify reads box addresses from nakon-config.json without re-validating.
+    try:
+        host = str(ipaddress.IPv4Address(str(host)))
+    except ValueError:
+        raise CheckError(f"refusing a non-IPv4 probe host {str(host)!r}") from None
     return f"timeout 3 bash -c 'echo > /dev/tcp/{host}/{port}' 2>/dev/null; echo RC=$?"
+
+
+def _mgmt_probe_host():
+    from urllib.parse import urlparse
+    from estate import config
+    return urlparse(config.active().proxmox.endpoint or "").hostname or ""
+
+
+def _team_to_mgmt(ctx, from_ip, mgmt_host):
+    """The estate API must be unreachable from a team box. True blocked / False reachable / None unknown."""
+    try:
+        proc = context.ssh_via_gateway(ctx, from_ip, _tcp_probe_cmd(mgmt_host, 8006))
+    except (CheckError, subprocess.TimeoutExpired):
+        return None
+    if proc.returncode != 0:
+        return None
+    return "RC=0" not in proc.stdout
 
 
 def _target_live_from_engine(ctx, to_ip):
@@ -139,6 +162,25 @@ def check_isolation(ctx, teams, boxes):
         if cur is None or (is_linux_box(box) and not is_linux_box(box_by_ip.get(cur, {}))):
             team_ips[parts[2]] = box["ip"]
         box_by_ip[box["ip"]] = box
+    if not team_ips:
+        print("  (couldn't identify any team box from nakon-config.json — skipping the "
+              "management-isolation and cross-team probes)")
+        return gate_pass("isolation", "rule present (no probeable team box)")
+    probe_ip = next(iter(team_ips.values()))
+    mgmt_host = _mgmt_probe_host()
+    if not mgmt_host:
+        print("  WARN  management-isolation probe skipped: no proxmox.endpoint configured")
+    else:
+        reachable = _team_to_mgmt(ctx, probe_ip, mgmt_host)
+        if reachable is False:
+            print(f"  FAIL  {probe_ip} CAN reach the estate API at {mgmt_host}:8006 — team "
+                  "traffic is being forwarded to the management LAN.")
+            return gate_fail("isolation", f"{probe_ip} can reach {mgmt_host}:8006")
+        if reachable is True:
+            print(f"  PASS  {probe_ip} cannot reach the estate API at {mgmt_host}:8006")
+        else:
+            print("  WARN  management-isolation probe couldn't run (probe channel failed)")
+
     if len(team_ips) < 2:
         print("  (couldn't identify 2 distinct teams' boxes from nakon-config.json — skipping "
           "the cross-team connection test)")

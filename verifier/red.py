@@ -1,12 +1,22 @@
 """Red-team vantage gates (--red-identity, --red-teams all): routed source address and per-team reachability."""
 
+import ipaddress
 import subprocess
 import time
 
 from verifier import context
 from verifier.boxes import boxes_by_team, is_linux_box
 from verifier.context import red_ssh_argv
+from verifier.isolation import _tcp_probe_cmd
 from verifier.model import CheckError, gate_fail, gate_pass, gate_skip
+
+
+def _ipv4(value):
+    """The probe host, or None unless `value` is a plain IPv4 literal."""
+    try:
+        return str(ipaddress.IPv4Address(str(value or "")))
+    except ValueError:
+        return None
 
 
 def default_red_seg_ip(comp_dir=None):
@@ -74,7 +84,21 @@ def check_red_identity(ctx, boxes, red_ip, seg_ip, red_user="sysadmin"):
     if seg_ip in observed:
         print(f"  PASS  {seg_ip} visible on {box_ip} as an established :22 peer — "
               "red's source address survives end-to-end")
-        return gate_pass("red_identity", f"{seg_ip} visible end-to-end")
+        # The other direction: the engine's FORWARD island rules, not only red's own
+        # 30 s chain, must keep a team box off red01 (blue->red isolation).
+        verdict, detail = _blue_to_red_blocked(ctx, box_ip, red_ip, seg_ip)
+        if verdict is True:
+            print(f"  PASS  {detail}")
+            return gate_pass("red_identity",
+                             f"{seg_ip} visible end-to-end; {detail}")
+        if verdict is False:
+            print(f"  FAIL  — blue->red isolation: {detail} — the red segment is "
+                  "reachable from a team box; the engine's FORWARD island DROP rule "
+                  "is missing, misordered or shadowed.")
+            return gate_fail("red_identity", detail)
+        print(f"  SKIP  — blue->red isolation could not be proven: {detail}; an "
+              "untested drop is NOT a verified pass.")
+        return gate_skip("red_identity", detail)
     print(f"  FAIL  — {seg_ip} never appeared among {box_ip}'s established :22 "
           f"peers while red01 held a connection open. Observed peers:\n"
           f"{observed.strip() or '    (none)'}\n"
@@ -82,6 +106,44 @@ def check_red_identity(ctx, boxes, red_ip, seg_ip, red_user="sysadmin"):
           "is not preserving its source — the routed FORWARD rules are missing or "
           "shadowed.")
     return gate_fail("red_identity", f"{seg_ip} never visible on {box_ip}")
+
+
+def _blocked_from_box(ctx, from_ip, to_ip):
+    """True blocked / False reachable / None unproven — a team box's TCP :22 to red."""
+    try:
+        proc = context.ssh_via_gateway(ctx, from_ip, _tcp_probe_cmd(to_ip, 22))
+    except (CheckError, subprocess.TimeoutExpired):
+        return None
+    if proc.returncode != 0:
+        return None
+    return "RC=0" not in proc.stdout
+
+
+def _blue_to_red_blocked(ctx, from_ip, red_ip, seg_ip):
+    """(True blocked / False reachable / None unproven, detail).
+
+    A team box must not reach red01 on either address: its management NIC or the red
+    segment. The engine's own 30 s FORWARD rules must carry the drop — red01's
+    red-segment timer is not the only thing keeping blue off red.
+    """
+    for label, ip in (("management", _ipv4(red_ip)), ("red-segment", _ipv4(seg_ip))):
+        if ip is None:
+            return None, f"the {label} address is not an IPv4 literal"
+        verdict = _blocked_from_box(ctx, from_ip, ip)
+        if verdict is None:
+            return None, f"the probe to red01's {label} address {ip}:22 could not run"
+        if verdict is False:
+            return False, f"{from_ip} CAN reach red01's {label} address {ip}:22"
+    # "Blocked" must not hide a broken egress on the from-box: prove it still has one.
+    try:
+        proc = context.ssh_via_gateway(ctx, from_ip, _tcp_probe_cmd("1.1.1.1", 443))
+    except (CheckError, subprocess.TimeoutExpired):
+        return None, "the egress control probe could not run"
+    if proc.returncode != 0 or "RC=0" not in proc.stdout:
+        return None, (f"{from_ip} cannot reach the internet either — a blocked red "
+                      "is unproven")
+    return True, (f"{from_ip} cannot reach red01's management ({red_ip}) or "
+                  f"red-segment ({seg_ip}) address")
 
 
 def _engine_node_linux_boxes(ctx, boxes):
@@ -107,11 +169,12 @@ def _engine_node_linux_boxes(ctx, boxes):
     except Exception:                                        # noqa: BLE001 - single node/no state
         engine_teams = None
     if not engine_teams:
-        return [b["ip"] for b in boxes if b.get("ip") and is_linux_box(b)]
+        return [ip for b in boxes
+                if is_linux_box(b) and (ip := _ipv4(b.get("ip")))]
     by_ip = {t["ip"]: t["team_key"] for t in targets.values()}
-    return [b["ip"] for b in boxes
-            if b.get("ip") and is_linux_box(b)
-            and by_ip.get(b["ip"]) in engine_teams]
+    return [ip for b in boxes
+            if is_linux_box(b) and (ip := _ipv4(b.get("ip")))
+            and by_ip.get(ip) in engine_teams]
 
 
 def check_red_teams(ctx, boxes, red_ip, red_user="sysadmin", timeout=12):
@@ -132,7 +195,9 @@ def check_red_teams(ctx, boxes, red_ip, red_user="sysadmin", timeout=12):
         candidates = sorted(by_team[ident], key=lambda b: str(b.get("name") or ""))
         hit = None
         for box in candidates:
-            ip = box["ip"]
+            ip = _ipv4(box.get("ip"))
+            if ip is None:
+                continue
             try:
                 proc = subprocess.run(
                     red_ssh_argv(ctx, red_user, red_ip,

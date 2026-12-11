@@ -113,6 +113,12 @@ def valid_unix_username(name):
     return bool(name) and _USERNAME_RE.fullmatch(name) is not None
 
 
+def ps_quote(value):
+# PowerShell single-quoted literal: doubling the quote is the only escape, so $() and
+# backticks stay inert. Never interpolate a value into a double-quoted PS string.
+    return "'" + str(value).replace("'", "''") + "'"
+
+
 # cloud-init adopts a colliding legacy system account instead of creating it, landing the
 # sudoers rule and SSH key on a nologin shadow so every ssh <name>@box fails.
 LEGACY_ACCOUNT_NAMES = frozenset({

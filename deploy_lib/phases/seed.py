@@ -1,8 +1,9 @@
 """Phase 8: seed teams, unpause the engine, create injects (each once), then the opt-in portal."""
 
-from config.injects_config import injects_fingerprint, resolve_inject_times
+from config.injects_config import injects_fingerprint
 from engine.engine_event_ops import ensure_event_conf_current
 from portal.portal_ops import deploy_portal
+from quotient.lifecycle_ops import resolve_inject_times_at, utc_now_rfc3339
 from quotient.setup import (create_injects, engine_paused, seed_teams,
                             start_competition_clock, unpause_engine)
 from common.ssh_ops import wait_for_http
@@ -31,6 +32,9 @@ def phase8_seed(ctx):
                 extra_credlists=({"domain": ctx.domain_creds} if ctx.domain_creds else None))
         if fresh is False:
             ctx.state["event_conf_repushed"] = True
+            # A rewritten event.conf invalidates the seeded flag: the next step must actually
+            # seed, or the range keeps scoring the DB's old team set (F-081).
+            ctx.state.pop("seeded", None)
             ctx.save_state()
             with timed(ctx.comp_dir, 8, "wait_quotient_after_repush"):
                 if wait_for_http(f"http://{ctx.scoring_ip}/api/login", timeout=180) is False:
@@ -70,6 +74,11 @@ def phase8_seed(ctx):
         print(f"      python3 competition-ops.py start --comp-dir {ctx.comp_dir}")
     else:
         if not ctx.state.get("engine_unpaused"):
+            if not ctx.state.get("t0"):
+                # T0 is the inject anchor; save it before the clock POST so a crash between
+                # the clock and the unpause cannot lose it and drift every inject window.
+                ctx.state["t0"] = utc_now_rfc3339()
+                ctx.save_state()
             paused = engine_paused(ctx.scoring_ip, quotient_ctx)
             if paused is False:
                 print("  Engine reports itself unpaused — ensuring clock started and recording.")
@@ -80,13 +89,19 @@ def phase8_seed(ctx):
             ctx.state["engine_unpaused"] = True
             ctx.save_state()
         else:
+            if not ctx.state.get("t0"):
+                # A resume of a range whose clock is already running and whose T0 predates
+                # the field: the first anchor recorded is the best a re-run can reuse.
+                ctx.state["t0"] = utc_now_rfc3339()
+                ctx.save_state()
             print("  Engine already unpaused (resume) — skipping.")
 
         want_injects = injects_fingerprint(ctx.injects) if ctx.injects else None
         if ctx.injects and (not ctx.state.get("injects_created")
                             or ctx.state.get("injects_fingerprint") != want_injects):
-            print(f"  Creating {len(ctx.injects)} inject(s)...")
-            resolve_inject_times(ctx.injects)
+            print(f"  Creating {len(ctx.injects)} inject(s) anchored at T0="
+                  f"{ctx.state.get('t0') or 'now'}...")
+            resolve_inject_times_at(ctx.injects, ctx.state.get("t0"))
             with timed(ctx.comp_dir, 8, "create_injects", f"x{len(ctx.injects)}"):
                 _created, failed_titles = create_injects(ctx.scoring_ip, ctx.admin_password, ctx.injects)
             if failed_titles:

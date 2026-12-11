@@ -9,8 +9,8 @@ from multinode.nodes_config import (JUMP_MGMT_IP_BASE, JUMP_VMID_OFFSET, NodeRec
 
 
 def read_placement(comp_dir):
-# A document from placement schema version 1 upgrades on read and is written back, so a companion op (teardown above all)
-#     can still find the red01 that range deployed; an unknown version is refused.
+# A document from placement schema version 1 upgrades in memory only: read is not a write, and
+#     a teardown must not rewrite the document it opens. An unknown version is refused.
     from estate import state
     placement = state.EstateState.load(comp_dir).data.get("placement")
     if not placement:
@@ -19,9 +19,7 @@ def read_placement(comp_dir):
     if version == PLACEMENT_VERSION:
         return placement
     if version == 1:
-        upgraded = _upgrade_legacy(comp_dir, placement)
-        write_placement(comp_dir, upgraded)
-        return upgraded
+        return _upgrade_legacy(comp_dir, placement)
     raise SystemExit(f"  ERROR: the placement record was written by schema v"
                      f"{version}; this code understands "
                      f"v{PLACEMENT_VERSION}. Tear the competition down and redeploy.")
@@ -51,9 +49,11 @@ def _upgrade_legacy(comp_dir, placement):
 
 def write_placement(comp_dir, placement):
     from estate import state
-    document = state.EstateState.load(comp_dir)
-    document.data["placement"] = placement
-    document.save()
+    # Through the one serialized writer: a load→save here raced every other document writer
+    # between its read and its lock (F-008 family).
+    def _set(document):
+        document.data["placement"] = placement
+    state.update(comp_dir, _set)
     return state.state_path(comp_dir)
 
 

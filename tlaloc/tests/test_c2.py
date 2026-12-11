@@ -390,12 +390,12 @@ def test_task_channel_records_the_undo_for_a_tasked_command(tmp_path):
     ctx.c2 = FakeMythic({"web01-1": {"seen_at": ctx.now(), "agent": "poseidon"}})
     from tlaloc.effects import execute
     result = execute("task_channel", {"ip": "192.168.1.10",
-                                      "command": "mv /etc/nginx/nginx.conf /tmp/x"}, ctx)
+                                      "command": "mv /var/www/html/index.html /tmp/x"}, ctx)
     assert result.ok
     table = ctx.world.restore_table()
     assert len(table) == 1, "the restore table must not lose a C2-tasked mutation"
     assert table[0]["effect"] == "task_channel"
-    assert any("mv /etc/nginx/nginx.conf /tmp/x" in str(step)
+    assert any("mv /var/www/html/index.html /tmp/x" in str(step)
                for step in table[0]["recipe"])
 
 

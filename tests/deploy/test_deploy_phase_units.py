@@ -287,7 +287,7 @@ class Phase7Seed(unittest.TestCase):
                 dpatch("engine_paused", return_value=True), \
                 dpatch("unpause_engine",
                              side_effect=lambda *a: order.append("unpause")), \
-                dpatch("resolve_inject_times",
+                dpatch("resolve_inject_times_at",
                              side_effect=lambda *a: order.append("resolve")), \
                 dpatch("create_injects",
                              side_effect=lambda *a: order.append("injects")
@@ -308,6 +308,18 @@ class Phase7Seed(unittest.TestCase):
 
 
 
+    def test_a_rewritten_event_conf_forces_a_reseed(self):
+        # F-081: a drift rewrite invalidates `seeded`; the same phase must then seed, not
+        # skip over the DB's old team set.
+        with tempfile.TemporaryDirectory() as d:
+            ctx = _ctx(Path(d), state={"seeded": True},
+                       boxes=[{"name": "web01"}], box_creds={"u": "p"})
+            with dpatch("ensure_event_conf_current", return_value=False):
+                order = self._run(ctx)
+        self.assertIn("seed", order)
+        self.assertLess(order.index("seed"), order.index("unpause"))
+
+
     def test_hold_start_seeds_without_starting_and_defers_injects(self):
     # --hold-start: teams are seeded (identifiers posted, clock NOT started) and the engine stays
     #         paused. Inject windows anchor at creation time, so creating them here opens them
@@ -319,7 +331,7 @@ class Phase7Seed(unittest.TestCase):
                     dpatch("seed_teams", return_value=None) as p_seed, \
                     dpatch("engine_paused", return_value=True), \
                     dpatch("unpause_engine") as p_unpause, \
-                    dpatch("resolve_inject_times") as p_resolve, \
+                    dpatch("resolve_inject_times_at") as p_resolve, \
                     dpatch("create_injects") as p_create, \
                     contextlib.redirect_stdout(io.StringIO()) as out:
                 dl_seed.phase8_seed(ctx)
@@ -340,7 +352,7 @@ class Phase7Seed(unittest.TestCase):
                        injects=[{"title": "i1"}])
             with dpatch("wait_for_http"), \
                     dpatch("engine_paused", return_value=False), \
-                    dpatch("resolve_inject_times"), \
+                    dpatch("resolve_inject_times_at"), \
                     dpatch("create_injects",
                                  return_value=([], ["Bad inject"])), \
                     contextlib.redirect_stdout(io.StringIO()) as out:
@@ -359,7 +371,7 @@ class Phase7Seed(unittest.TestCase):
             ctx.state["injects_fingerprint"] = stale
             with dpatch("wait_for_http"), \
                     dpatch("engine_paused", return_value=False), \
-                    dpatch("resolve_inject_times"), \
+                    dpatch("resolve_inject_times_at"), \
                     dpatch("create_injects",
                                  return_value=([], [])) as p_create, \
                     contextlib.redirect_stdout(io.StringIO()):
@@ -394,8 +406,32 @@ class Phase7Seed(unittest.TestCase):
                     dpatch("engine_paused", return_value=False), \
                     dpatch("create_injects", return_value=([], [])), \
                     contextlib.redirect_stdout(io.StringIO()):
-                dl_seed.phase8_seed(ctx)      # real resolve_inject_times runs
+                dl_seed.phase8_seed(ctx)      # real resolve_inject_times_at runs
         self.assertEqual(ctx.state["injects_fingerprint"], expected)
+
+    def test_t0_is_recorded_before_the_clock_and_injects_anchor_at_it(self):
+        captured = {}
+
+        def fake_create(host, password, injects):
+            captured["injects"] = injects
+            return 1, []
+
+        with tempfile.TemporaryDirectory() as d:
+            ctx = _ctx(Path(d), state={"seeded": True},
+                       injects=[{"title": "i1", "open_offset_min": 5,
+                                 "due_offset_min": 60, "close_offset_min": 90}])
+            with dpatch("wait_for_http"), \
+                    dpatch("seed_teams", return_value=None), \
+                    dpatch("engine_paused", return_value=True), \
+                    dpatch("unpause_engine") as p_unpause, \
+                    dpatch("utc_now_rfc3339", return_value="2030-01-01T00:00:00Z"), \
+                    dpatch("create_injects", side_effect=fake_create), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                dl_seed.phase8_seed(ctx)
+        self.assertEqual(ctx.state["t0"], "2030-01-01T00:00:00Z")
+        p_unpause.assert_called_once()
+        self.assertEqual(captured["injects"][0]["open_time"], "2030-01-01T00:05:00Z")
+        self.assertEqual(captured["injects"][0]["due_time"], "2030-01-01T01:00:00Z")
 
 
 

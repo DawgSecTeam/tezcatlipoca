@@ -69,26 +69,35 @@ class PlacementIdentityReachesTheContext(unittest.TestCase):
                  "TEZ_PROXMOX_API_TOKEN": "realm-token",
                  "TEZ_PROXMOX_NODE": "realmhost",
                  "TEZ_PROXMOX_DATASTORE": "hdd"}
+        from estate import config as estate_config
+        restores = []
 
         def fake_activate(_placement):
-            os.environ.update({"TEZ_PROXMOX_ENDPOINT": "https://field.invalid:8006",
-                               "TEZ_PROXMOX_API_TOKEN": "field-token",
-                               "TEZ_PROXMOX_NODE": "pve1",
-                               "TEZ_PROXMOX_DATASTORE": "hdrives-zfs"})
+            # activate_placement's real path is apply_node_env's in-process config override
+            # (an os.environ write would leak into every later read); model that here.
+            restores.append(estate_config.active().activate({
+                "proxmox.endpoint": "https://field.invalid:8006",
+                "proxmox.api_token": "field-token",
+                "proxmox.node": "pve1",
+                "proxmox.datastore": "hdrives-zfs"}))
 
-        with patch.dict(os.environ, stale), \
-                patch.object(trunner, "read_placement", return_value=PLACEMENT), \
-                patch.object(trunner, "activate_placement", side_effect=fake_activate), \
-                patch.object(trunner, "frozen_state", return_value={}), \
-                patch.object(trunner, "refuse_frozen_full_teardown", lambda *a, **k: None), \
-                patch.object(trunner, "load_ownership", return_value=({}, ownership)), \
-                patch.object(trunner, "TeardownContext",
-                             side_effect=lambda **kw: captured.update(kw) or SimpleNamespace(**kw)), \
-                patch.object(trunner, "TeardownEngine", return_value=engine):
-            trunner.run_terminal_teardown(Path("/nonexistent"),
-                                          {"team1": {"identifier": "101"},
-                                           "team2": {"identifier": "102"}},
-                                          [{"name": "web01"}], "demo", env=dict(stale))
+        try:
+            with patch.dict(os.environ, stale), \
+                    patch.object(trunner, "read_placement", return_value=PLACEMENT), \
+                    patch.object(trunner, "activate_placement", side_effect=fake_activate), \
+                    patch.object(trunner, "frozen_state", return_value={}), \
+                    patch.object(trunner, "refuse_frozen_full_teardown", lambda *a, **k: None), \
+                    patch.object(trunner, "load_ownership", return_value=({}, ownership)), \
+                    patch.object(trunner, "TeardownContext",
+                                 side_effect=lambda **kw: captured.update(kw) or SimpleNamespace(**kw)), \
+                    patch.object(trunner, "TeardownEngine", return_value=engine):
+                trunner.run_terminal_teardown(Path("/nonexistent"),
+                                              {"team1": {"identifier": "101"},
+                                               "team2": {"identifier": "102"}},
+                                              [{"name": "web01"}], "demo", env=dict(stale))
+        finally:
+            for restore in restores:
+                estate_config.active().deactivate(restore)
 
         self.assertEqual(captured["env"]["TEZ_PROXMOX_ENDPOINT"], "https://field.invalid:8006")
         self.assertEqual(captured["env"]["TEZ_PROXMOX_API_TOKEN"], "field-token")

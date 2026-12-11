@@ -4,6 +4,7 @@ import base64
 import subprocess
 from pathlib import Path
 
+from common.constants import RED_SEGMENT_SUBNET
 from common.ssh_ops import engine_ssh_opts
 
 
@@ -24,14 +25,23 @@ def gcp_docker_egress_pair(platform):
 
 
 def healthcheck_script(platform="proxmox"):
+    # The STATUS file is the machine-readable marker: the log is append-only and teardown pulls
+    # both into the run artifacts, so a watchdog that only ever talked to a log nobody read is
+    # visible after the event (F-039).
     script = (
         "#!/bin/bash\n"
         "LOG=/var/log/range-healthcheck.log\n"
+        "STATUS=/var/log/range-healthcheck.status\n"
+        "FAILS=0\n"
         "ts() { date '+%Y-%m-%d %H:%M:%S'; }\n"
+        "fail() {\n"
+        "  echo \"$(ts) FAIL $1\" >> \"$LOG\"\n"
+        "  FAILS=$((FAILS + 1))\n"
+        "}\n"
         "\n"
         "# 1. Quotient container(s) running\n"
         "if ! docker ps --filter 'name=quotient' --filter 'status=running' -q | grep -q .; then\n"
-        "  echo \"$(ts) FAIL quotient-containers: no running container matching name=quotient\" >> \"$LOG\"\n"
+        "  fail \"quotient-containers: no running container matching name=quotient\"\n"
         "fi\n"
         "\n"
         "# 2. Quotient's API is responding at all. Deliberately NOT curl -f: /api/login is a\n"
@@ -39,7 +49,7 @@ def healthcheck_script(platform="proxmox"):
         "# is up. Only '000' (curl's code for no connection at all) counts as down.\n"
         "code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://localhost/api/login 2>/dev/null)\n"
         "if [ -z \"$code\" ] || [ \"$code\" = '000' ]; then\n"
-        "  echo \"$(ts) FAIL quotient-api: http://localhost/api/login did not respond (curl code: ${code:-none})\" >> \"$LOG\"\n"
+        "  fail \"quotient-api: http://localhost/api/login did not respond (curl code: ${code:-none})\"\n"
         "fi\n"
         "\n"
         "# 2b. Scoring round loop: restart a stale, already-started loop after an engine reboot.\n"
@@ -50,13 +60,34 @@ def healthcheck_script(platform="proxmox"):
         "\n"
         "# 3. Team-to-team isolation rule present (see bootstrap_scoring_engine()/range-firewall.sh)\n"
         "if ! iptables -C FORWARD -s 192.168.0.0/16 -d 192.168.0.0/16 -j DROP 2>/dev/null; then\n"
-        "  echo \"$(ts) FAIL isolation-rule: team-to-team DROP rule missing from FORWARD -- "
-        "teams may be able to reach each other right now\" >> \"$LOG\"\n"
+        "  fail \"isolation-rule: team-to-team DROP rule missing from FORWARD -- "
+        "teams may be able to reach each other right now\"\n"
+        "fi\n"
+        "\n"
+        "# 3b. Team-to-management/tailnet forwarding + spoofed sources must be dropped (the\n"
+        "# same re-assert script installs these; a rule lost to a docker restart reopens them).\n"
+        "for check in \\\n"
+        "  '-s 192.168.0.0/16 -d 10.0.0.0/8 -j DROP' \\\n"
+        "  '-s 192.168.0.0/16 -d 100.64.0.0/10 -j DROP' \\\n"
+        "  '-m rpfilter --strict --invert -j DROP'; do\n"
+        "  if ! iptables -C FORWARD $check 2>/dev/null; then\n"
+        "    fail \"isolation-rule: FORWARD $check missing -- team traffic may reach the management LAN\"\n"
+        "  fi\n"
+        "done\n"
+        "if ! iptables -C INPUT -j RANGE-IN 2>/dev/null; then\n"
+        "  fail \"ingress-chain: RANGE-IN is not hooked into INPUT -- the engine's service surface is unscoped\"\n"
+        "fi\n"
+        "\n"
+        "# 3c. Blue -> red segment drop is installed by the ENGINE's re-assert timer, not only\n"
+        "# by red01's red-segment timer: if red's own rules die, a team box must still not\n"
+        "# reach red01's sshd/C2 on the red segment.\n"
+        "if ! iptables -C FORWARD -s 192.168.0.0/16 -d " + RED_SEGMENT_SUBNET + " -j DROP 2>/dev/null; then\n"
+        "  fail \"isolation-rule: team->red-segment DROP missing from FORWARD -- a team box may reach red01 right now\"\n"
         "fi\n"
         "\n"
         "# 4. Team-subnet NAT rule present (nakon/team boxes need this for internet access)\n"
         "if ! iptables -t nat -C POSTROUTING -s 192.168.0.0/16 ! -d 192.168.0.0/16 -j MASQUERADE 2>/dev/null; then\n"
-        "  echo \"$(ts) FAIL nat-rule: team-subnet MASQUERADE missing from POSTROUTING\" >> \"$LOG\"\n"
+        "  fail \"nat-rule: team-subnet MASQUERADE missing from POSTROUTING\"\n"
         "fi\n"
     )
     if platform == "gcp":
@@ -66,10 +97,17 @@ def healthcheck_script(platform="proxmox"):
             "# drops container sources; see gcp_docker_egress_pair)\n"
             "if ! iptables -t nat -C POSTROUTING -s 172.16.0.0/12 -d 192.168.0.0/16 "
             "-j MASQUERADE 2>/dev/null; then\n"
-            "  echo \"$(ts) FAIL nat-rule: docker-egress MASQUERADE missing from POSTROUTING\" "
-            ">> \"$LOG\"\n"
+            "  fail \"nat-rule: docker-egress MASQUERADE missing from POSTROUTING\"\n"
             "fi\n"
         )
+    script += (
+        "\n"
+        "if [ \"$FAILS\" -eq 0 ]; then\n"
+        "  echo \"OK $(ts)\" > \"$STATUS\"\n"
+        "else\n"
+        "  echo \"FAIL $FAILS $(ts)\" > \"$STATUS\"\n"
+        "fi\n"
+    )
     return script
 
 
@@ -200,13 +238,17 @@ def install_range_healthcheck(ctx):
                 f"echo '{healthcheck_service_b64}' | base64 -d | sudo tee /etc/systemd/system/range-healthcheck.service > /dev/null && "
                 f"echo '{healthcheck_timer_b64}' | base64 -d | sudo tee /etc/systemd/system/range-healthcheck.timer > /dev/null && "
                 "sudo touch /var/log/range-healthcheck.log && "
+                # Before the timer's first run the status says PENDING, so a watchdog that
+                # never executed is distinguishable from one that never failed.
+                "sudo sh -c 'echo \"PENDING $(date +%Y-%m-%dT%H:%M:%S)\" > "
+                "/var/log/range-healthcheck.status' && "
                 "sudo systemctl daemon-reload && sudo systemctl enable --now range-healthcheck.timer"
             ),
         ],
         check=True, timeout=30,
     )
-    print("  range-healthcheck.timer enabled (checks every 60s, logs failures only; "
-          "round-loop heal installed)")
+    print("  range-healthcheck.timer enabled (checks every 60s, logs failures plus a status "
+          "marker; round-loop heal installed)")
 
 
 def ensure_nat_forwarding(ctx):

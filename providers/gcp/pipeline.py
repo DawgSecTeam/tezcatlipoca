@@ -77,6 +77,17 @@ def reclaim_interrupted(ctx):
 
 
 
+def _engine_ports(comp_dir):
+    """Team-facing engine ports: the scoreboard plus every C2 gateway port the engine DNATs."""
+    from red import c3rberus_ops, gaia_ops, sliver_ops
+    ports = {"80", str(gaia_ops.c2_plan(comp_dir)["callback_port"])}
+    if sliver_ops.sliver_enabled(comp_dir):
+        ports |= {str(spec["gateway"]) for spec in sliver_ops.transport_ports().values()}
+    if c3rberus_ops.selected(comp_dir):
+        ports |= {str(spec["gateway"]) for spec in c3rberus_ops.extend_transport_map({}).values()}
+    return ports
+
+
 def engine_template(ctx):
     from common.targets import has_in_path_firewall, slot_team_identifiers
     from common.utils import compfile_value, stages_red
@@ -90,7 +101,8 @@ def engine_template(ctx):
     prefix = _prefix(ctx)
     network_ops.ensure_network(ctx.document(), comp_name=ctx.comp_name, run_id=ctx.run_id,
                                team_identifiers=slot_team_identifiers(ctx),
-                               in_path=has_in_path_firewall(ctx), red=stages_red(ctx.comp_dir))
+                               in_path=has_in_path_firewall(ctx), red=stages_red(ctx.comp_dir),
+                               engine_ports=_engine_ports(ctx.comp_dir))
     name = naming.image_name(prefix, "engine")
     base = image_ops.resolve_base(creds, "engine-base")
     quotient_ref = compfile_value(ctx.comp_dir / "Compfile", "quotient_ref")

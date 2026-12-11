@@ -7,6 +7,8 @@ the image itself carries as a LABEL (`tezcatlipoca-m4 hash=`), node-side truth
 like the PVE template description.
 """
 
+import yaml
+
 from providers.gcp import compute
 from providers.gcp.client import gapi
 
@@ -52,18 +54,21 @@ def resolve_base(creds, template_name):
 def cloud_config_user(username, password, public_key):
     """The PVE ciuser/cipassword/sshkeys equivalent (cloud-init on the GCE datasource)."""
     key = (public_key or "").strip()
-    return (
-        "#cloud-config\n"
-        "users:\n"
-        f"  - name: {username}\n"
-        f"    plain_text_passwd: {password}\n"
-        "    lock_passwd: false\n"
-        "    sudo: ALL=(ALL) NOPASSWD:ALL\n"
-        "    shell: /bin/bash\n"
-        "    ssh_authorized_keys:\n"
-        f"      - {key}\n"
-        "ssh_pwauth: true\n"
-    )
+    # Serialize a document, never interpolate: the password reaches GCE metadata as data, so
+    # a newline or YAML metacharacter must stay inside its scalar instead of composing keys
+    # cloud-init would execute (e.g. a top-level runcmd).
+    config = {
+        "users": [{
+            "name": username,
+            "plain_text_passwd": password,
+            "lock_passwd": False,
+            "sudo": "ALL=(ALL) NOPASSWD:ALL",
+            "shell": "/bin/bash",
+            "ssh_authorized_keys": [key],
+        }],
+        "ssh_pwauth": True,
+    }
+    return "#cloud-config\n" + yaml.safe_dump(config, sort_keys=False, default_flow_style=False)
 
 
 def image_hash(info):

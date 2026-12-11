@@ -29,7 +29,7 @@ MGMT_PORTS = ("22", "80")  # driver SSH + the scoreboard's listener
 
 
 def ensure_network(document, *, comp_name, run_id, team_identifiers,
-                   in_path=False, red=False, record=print):
+                   in_path=False, red=False, engine_ports=("80",), record=print):
     """Idempotent create of the whole stack; records each piece in the document."""
     creds = compute.session()
     prefix = naming.prefix(comp_name, run_id)
@@ -87,9 +87,12 @@ def ensure_network(document, *, comp_name, run_id, team_identifiers,
                      source=f"192.168.{identifier}.0/24",
                      target=naming.team_tag(identifier),
                      record=record, existing_rules=existing_rules)
+        # GCE targetTags are instance-wide, so a broad allow here would open every port on
+        # the engine's MANAGEMENT NIC, not just the team-facing scoreboard. Ports only:
+        # the scoreboard plus the C2 gateway ports the engine DNATs for this run.
         _ensure_rule(creds, prefix, f"t{identifier}-to-engine", net_link,
                      source=f"192.168.{identifier}.0/24",
-                     target=ENGINE_TAG,
+                     target=ENGINE_TAG, ports=engine_ports,
                      record=record, existing_rules=existing_rules)
     if red:
         # red's attacks keep their source end-to-end: this admits 10.200.0.10-sized
@@ -146,11 +149,15 @@ def _ensure_router_nat(creds, prefix, record):
     return router
 
 
-def _ensure_rule(creds, prefix, role, net_link, *, source, target, record=print,
+def _ensure_rule(creds, prefix, role, net_link, *, source, target, ports=None, record=print,
                  existing_rules=None):
+    if ports:
+        allowed = [{"IPProtocol": "tcp", "ports": sorted({str(p) for p in ports})}]
+    else:
+        allowed = [{"IPProtocol": proto} for proto in ("tcp", "udp", "icmp")]
     body = {"name": naming.firewall_name(prefix, role), "network": net_link,
             "direction": "INGRESS",
-            "allowed": [{"IPProtocol": proto} for proto in ("tcp", "udp", "icmp")],
+            "allowed": allowed,
             "sourceRanges": [source], "targetTags": [target],
             "description": f"tezcatlipoca intra-range — {role}"}
     return _converge_rule(creds, body, record, existing_rules=existing_rules)
@@ -205,7 +212,19 @@ def _ops_sources():
             "  ERROR: gcp.ingress_sources is not set — the driver could not reach the range. "
             "It is a comma list of the OPERATOR egress addresses allowed onto the engine's "
             "SSH and scoreboard (set TEZ_GCP_INGRESS_SOURCES or the profile's [gcp]).")
-    return sources
+    import ipaddress
+    checked = []
+    for source in sources:
+        try:
+            network = ipaddress.ip_network(source, strict=False)
+        except ValueError:
+            raise SystemExit(f"  ERROR: gcp.ingress_sources entry {source!r} is not a CIDR.")
+        if network.prefixlen == 0:
+            raise SystemExit(
+                f"  ERROR: gcp.ingress_sources entry {source!r} allows the whole internet onto "
+                "the engine's SSH + cleartext scoreboard — list the operator egress CIDRs.")
+        checked.append(str(network))
+    return checked
 
 
 def _ensure_ops_rule(creds, prefix, role, net_link, sources, ports, target, record=print,

@@ -33,6 +33,8 @@ def live_ctx(tmp_path, ssh=None, c2=None, *, tier=0.25, breach="off", **cfg_over
     ctx.world.meta["event_start"] = ctx.now() - tier * duration * 60
     ctx.world.save()
     policy = Policy(ctx.cfg, ctx.world, ctx.intel, sensors=ctx.sensors, rng=ctx.rng)
+    # A live event always has scoreboard counts; the caps are unenforceable without them.
+    policy.update_counts({t["team"]: (5, 0) for t in ctx.intel.teams()})
     ctx.policy = policy
     decider = Decider(ctx.cfg, ctx.world, ctx.log, clef=StubClef(), policy=policy)
     ctx.decider = decider

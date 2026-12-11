@@ -32,6 +32,14 @@ what a destroy matches, so this may be a stale record rather than a mismatch —
 either way, and the difference is "tears the range down" versus "reports clean while the VMs keep
 running". Read the workspace's `estate-state.json` before assuming the destroy covers it.
 
+### Packet nested-key typos are still accepted
+
+The packet compiler now rejects unknown keys at the profile, `event`, `domain`, `credentials` and
+`boxes` levels, but the nested `services[]`, `injects[]`, `schedule[]`, `scoring.weights` and
+`packet.source/omissions` maps keep their existing open schemas (catalog-defined var names and
+username keys are genuinely open). A typo such as `services[].dispay` is therefore still silently
+ignored. Raise those schemas deliberately when the catalog var surface is known.
+
 ### Student portal staging
 
 The named Cloudflare hostname and a two-node Proxmox range still need a staging

@@ -1,0 +1,76 @@
+"""F-056 (engine side): the live banner must redact credentials when captured.
+
+The dashboard persists a run's stdout to run.log and serves it, so a banner that prints every
+team/box/admin password discloses the range. `TEZ_REDACT_CONSOLE` (set by the dashboard for
+captured runs) keeps the operator-facing banner but not the values; unset keeps the old output.
+"""
+
+import contextlib
+import io
+import os
+import sys
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+_REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(_REPO))
+
+from deploy_lib.phases import finish  # noqa: E402
+
+SECRETS = {
+    "admin": "ADMIN-PW-SECRET",
+    "scoring": "SCORING-PW-SECRET",
+    "inject": "INJECT-PW-SECRET",
+    "team": "TEAM-PW-SECRET",
+    "box": "BOX-PW-SECRET",
+    "cred": "CRED-PW-SECRET",
+}
+
+
+def _ctx():
+    return SimpleNamespace(
+        name="Demo Comp", comp_name="demo", scenario="red-vs-blue",
+        scoring_ip="10.0.0.2", state={},
+        admin_password=SECRETS["admin"], scoring_password=SECRETS["scoring"],
+        inject_password=SECRETS["inject"], injects=[{"title": "t"}],
+        teams={"team1": {"password": SECRETS["team"], "identifier": "101"}},
+        box_username="ubuntu", box_password=SECRETS["box"],
+        box_creds={"linux-admin": SECRETS["cred"]},
+        ssh_key="/k", scoring_user="sysadmin", comp_dir="/comp")
+
+
+def _summary(**env):
+    out = io.StringIO()
+    with mock.patch.dict(os.environ, env, clear=False), contextlib.redirect_stdout(out):
+        finish.print_live_summary(_ctx())
+    return out.getvalue()
+
+
+class RedactedBanner(unittest.TestCase):
+    def test_no_credential_value_reaches_captured_stdout(self):
+        text = _summary(TEZ_REDACT_CONSOLE="1")
+        for name, value in SECRETS.items():
+            self.assertNotIn(value, text, f"{name} password printed under redaction")
+        # The banner is still operator-usable: labels and the saved 0600 file are named.
+        self.assertIn("is live", text)
+        self.assertIn("credentials.txt, mode 0600", text)
+        self.assertIn("Admin login:   admin / <redacted>", text)
+        self.assertIn("Team logins:", text)
+        self.assertIn("team1 / <redacted>", text)
+        self.assertIn("Box credlist:  linux-admin/<redacted>", text)
+
+    def test_unset_env_keeps_the_operator_banner(self):
+        text = _summary()
+        for value in SECRETS.values():
+            self.assertIn(value, text)
+
+    def test_empty_value_does_not_enable_redaction(self):
+        # Same convention as the rest of the TEZ_* surface: an empty value is "not set".
+        text = _summary(TEZ_REDACT_CONSOLE="")
+        self.assertIn(SECRETS["admin"], text)
+
+
+if __name__ == "__main__":
+    unittest.main()

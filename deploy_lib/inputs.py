@@ -2,6 +2,7 @@
 
 import sys
 
+from config.comp_validation import validate_comp_dir
 from config.config_ops import load_boxes, load_packet_passwords
 from config.injects_config import load_injects
 from common.constants import SCORING_ENGINE_VMID
@@ -61,6 +62,9 @@ def load_competition_spec(ctx, comp_dir):
     if not ctx.boxes:
         print("  ERROR: No boxes.json found. Create a new competition or add boxes.json.")
         sys.exit(1)
+    # Competition-authored inputs are validated as one boundary before any phase touches the
+    # estate (a value here becomes shell text, a guest IP, or a marker path downstream).
+    validate_comp_dir(comp_dir, ctx.boxes)
 
 
 def load_prior_deploy_state(ctx, comp_dir, from_phase):

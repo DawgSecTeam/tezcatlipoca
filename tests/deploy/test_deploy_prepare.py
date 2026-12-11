@@ -22,7 +22,7 @@ from estate import state as estate_state
 from deploy_lib import estate_inputs as dl_estate_inputs  # noqa: E402
 from deploy_lib.context import DeployContext  # noqa: E402
 from common.constants import (DEFAULT_ENGINE_MGMT_GW, DEFAULT_ENGINE_MGMT_IP,  # noqa: E402
-                       SCORING_ENGINE_VMID)
+                       PIPELINE_VERSION, SCORING_ENGINE_VMID)
 
 
 def _ctx(**overrides):
@@ -116,6 +116,34 @@ class PriorStateGuards(unittest.TestCase):
                 _load_and_gate(ctx, comp_dir, 2, False)
         self.assertIn("pipeline v2", str(raised.exception))
         self.assertIn("different things", str(raised.exception))
+
+    def test_a_fresh_deploy_refuses_a_foreign_pipeline_state(self):
+        # from_phase<=1 used to skip the version check and adopt the document's run id and
+        # structured sections, so a stale workspace silently inherited another pipeline's range.
+        with tempfile.TemporaryDirectory() as d:
+            comp_dir = self._comp_dir(d, {"pipeline_version": 999, "last_phase": 4})
+            ctx = _prior(comp_dir)
+            with self.assertRaises(SystemExit) as raised:
+                _load_and_gate(ctx, comp_dir, 1, False)
+        self.assertIn("pipeline v999", str(raised.exception))
+        self.assertIn(str(estate_state.state_path(comp_dir)), str(raised.exception))
+
+    def test_a_fresh_deploy_over_the_current_pipeline_state_is_allowed(self):
+        with tempfile.TemporaryDirectory() as d:
+            comp_dir = self._comp_dir(d, {"pipeline_version": PIPELINE_VERSION,
+                                          "run_id": "run-abc12345", "last_phase": 8})
+            _load_and_gate(_prior(comp_dir), comp_dir, 1, False)
+
+    def test_a_fresh_retry_of_an_uncheckpointed_document_is_allowed(self):
+        # This pipeline stamps the version with its first checkpoint, so a run that died in
+        # prepare leaves an unversioned doc: retrying it fresh must not be called foreign.
+        with tempfile.TemporaryDirectory() as d:
+            comp_dir = self._comp_dir(d, {"last_phase": 0})
+            _load_and_gate(_prior(comp_dir), comp_dir, 1, False)
+
+    def test_a_fresh_deploy_with_no_state_is_allowed(self):
+        with tempfile.TemporaryDirectory() as d:
+            _load_and_gate(_prior(Path(d)), Path(d), 1, False)
 
 
 

@@ -127,11 +127,19 @@ class TeardownEngine:
                             f"unverifiable, which is not clean")
 
         import providers
-        if providers.platform_from_state(self.ctx.comp_dir) == providers.GCP:
+        platform = providers.platform_from_state(self.ctx.comp_dir)
+        if platform == providers.GCP:
             # Verify cleanliness against GCP label listings; PVE inventory does not cover GCP resources.
             from providers.gcp import pipeline as gcp_pipeline
             problems += gcp_pipeline.standing_owned(
                 self.ctx.ownership.comp, self.ctx.ownership.run_id, full=self.ctx.full)
+        else:
+            # The deploy's recorded node(s) are the verified scope. A teardown scoped anywhere
+            # else must not read as clean with the range intact (F-063).
+            from teardown.machinery import recorded_nodes
+            for node in sorted(recorded_nodes(self.ctx.comp_dir) - set(inv.nodes())):
+                problems.append(f"the deploy recorded resources on {node}, which this "
+                                f"teardown did not verify — not clean")
 
         owned = inv.owned(self.ctx.ownership)
         role_tags = {"tezcatlipoca-golden", "engine-template"}
@@ -156,6 +164,34 @@ class TeardownEngine:
             else:
                 notes.append(f"competition-tagged, carries no run tag: "
                              f"{v.get('name')} (vmid {v['vmid']}) on {node}")
+
+        # 4. the clone window: a tagless VM carrying this competition's exact clone marker is an
+        # interrupted clone the tag sweep can never claim — it is NOT clean (F-059).
+        for node, v, error in inv.marker_only(self.ctx.ownership):
+            if error:
+                problems.append(f"could not read untagged vmid {v['vmid']} on {node} "
+                                f"({error}) to rule out a clone marker — cleanliness "
+                                f"unverifiable, which is not clean")
+            else:
+                problems.append(f"interrupted clone of this competition still standing on "
+                                f"{node}: {v.get('name')} (vmid {v['vmid']}) carries the "
+                                f"clone marker with no run tags — reclaim it by redeploying "
+                                f"this competition or by hand on the node")
+
+        # 5. bridges carry no tags; only the run's comment proves ownership, and nothing else
+        # would ever report one left by the bridge-create crash window (F-082).
+        from infra.ownership import bridge_owned_by
+        for node in inv.nodes():
+            bridges = inv.bridges(node)
+            if bridges is None:
+                problems.append(f"could not list bridges on {node} — cleanliness "
+                                f"unverifiable, which is not clean")
+                continue
+            for iface, comment in bridges.items():
+                if bridge_owned_by(comment, self.ctx.ownership.comp,
+                                   self.ctx.ownership.run_id):
+                    problems.append(f"our bridge still standing on {node}: {iface} "
+                                    f"({comment})")
 
         if not self.ctx.keep_red:
             done_vmid = (self._journal_done(plan).get("red01") or {}).get("vmid")

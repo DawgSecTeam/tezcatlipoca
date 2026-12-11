@@ -7,6 +7,15 @@ from pathlib import Path
 from estate import state as estate_state
 from .constants import DIRNAME, MANIFEST_NAME, RUN_ID_RE
 
+import re
+
+_KEY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+
+
+def valid_test_key(key):
+    """A test-folder key is one path component (no separators, no `..`, no absolute path)."""
+    return bool(key) and ".." not in str(key) and _KEY_RE.fullmatch(str(key)) is not None
+
 
 def artifacts_root(comp_dir):
     # Gitignored deliberately: harvested reports quote flags and credentials. Never

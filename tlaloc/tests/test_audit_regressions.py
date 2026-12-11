@@ -85,3 +85,77 @@ def test_gate_blocks_critical_path_destructive_commands_and_carriage_returns():
         with pytest.raises(GuardrailError):
             gate.ensure_command(bad)
     gate.ensure_command("systemctl stop nginx")
+
+
+def test_a_cap_decision_fails_closed_without_a_fresh_scoreboard(tmp_path):
+    """F-043: no counts means the ROE floors are unenforceable — refuse the impact."""
+    ctx, pol = _policy(tmp_path, elapsed_min=20.0)
+    pol.update_counts({})           # the scoreboard never answered
+    ok, why = pol.can_impact("Blue1")
+    assert ok is False and "scoreboard" in why
+
+
+def test_the_per_team_impact_cap_counts_landed_impacts(tmp_path):
+    """F-043: §4.2's `impact_cap_per_team` is enforced as a per-team landed-impact cap."""
+    ctx, pol = _policy(tmp_path, elapsed_min=20.0)
+    pol.red["caps"]["impact_cap_per_team"] = 2
+    box = ctx.intel.boxes()[0]
+    team = box["team"]
+    pol.update_counts({team: (6, 0)})
+    assert pol.can_impact(team)[0] is True
+    ctx.world.add_impact(box["ip"], "nginx", "stop", team=team)
+    assert pol.can_impact(team)[0] is True
+    ctx.world.add_impact(box["ip"], "mysql", "stop", team=team)
+    ok, why = pol.can_impact(team)
+    assert ok is False and "impact cap" in why
+
+
+def test_stale_scoreboard_counts_are_refused_not_silently_used(tmp_path):
+    """F-043: past STALE_AFTER_SEC the cap picture is unknown, so no counts are returned."""
+    from tests.helpers import base_cfg, make_intel
+    from tlaloc.sensors import STALE_AFTER_SEC, Sensors
+    now = [1000.0]
+    sensors = Sensors(base_cfg(), make_intel(DEFAULT_COMP), now=lambda: now[0])
+    sensors.last_map = {"Blue1": {"web01-http": True, "web01-ssh": True}}
+    sensors.last_poll_at = 1000.0
+    assert sensors.counts() == {"Blue1": (2, 0)}
+    now[0] += STALE_AFTER_SEC + 1
+    assert sensors.counts() == {}
+
+
+def test_a_roster_entry_outside_the_gate_is_a_visible_abort(tmp_path):
+    """F-043: a comp-authored box ip the gate can never allow must abort once, not
+    raise out of the first effect into a systemd restart loop."""
+    import json as _json
+    from tests.helpers import base_cfg
+    from tlaloc.errors import RosterError
+    from tlaloc.run import build_context
+    comp = tmp_path / "comp"
+    comp.mkdir()
+    (comp / "teams.json").write_text(_json.dumps({"Blue1": {"identifier": 1}}))
+    (comp / "boxes.json").write_text(_json.dumps([
+        {"name": "web01", "last_octet": 10},
+        {"name": "bad", "ip": "192.168.1.1"}]))       # a team gateway address
+    cfg = base_cfg()
+    cfg["run"]["state_dir"] = str(tmp_path / "state")
+    with pytest.raises(RosterError) as excinfo:
+        build_context(cfg, comp_dir=str(comp))
+    assert "bad" in str(excinfo.value) and "192.168.1.1" in str(excinfo.value)
+
+
+def test_the_cli_maps_a_roster_abort_to_a_non_restarting_exit(monkeypatch):
+    """Exit 3 pairs with the unit's RestartPreventExitStatus=3: visible, not a loop."""
+    from tlaloc import cli
+    from tlaloc.errors import RosterError
+
+    def boom(*_args, **_kwargs):
+        raise RosterError("intel roster carries target 192.168.1.1")
+
+    monkeypatch.setattr(cli.run_mod, "run_event", boom)
+    assert cli.main(["run"]) == 3
+
+
+def test_the_unit_does_not_restart_a_roster_abort():
+    from pathlib import Path
+    unit = Path(__file__).resolve().parents[1] / "systemd" / "tlaloc.service"
+    assert "RestartPreventExitStatus=3" in unit.read_text()

@@ -38,7 +38,11 @@ def down_windows(snaps):
 
 
 def restores(down):
-    """Every scoreboard-confirmed restore instant (the end of a down window)."""
+    """Every down→up instant the scoreboard recorded — observed, NOT attributable to blue.
+
+    The engine's samples carry no actor: a systemd auto-restart (or the fire test's own
+    restore recipe) credits exactly like a blue fix, so these are self-reported evidence.
+    """
     if not down:
         return []
     return sorted(up for d in down.values() for (_, up, _) in d.get("windows") or [])

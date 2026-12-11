@@ -14,21 +14,57 @@ RETIRE_PATH = "/api/ranges/retire"
 
 
 def refuse_when_state_exists(comp, run_tag):
-# orphan mode is for a run whose comp dir is gone; a dir that still holds the run id is the sanctioned path
-    from common.comp_paths import comps_root
+# orphan mode is for a run whose comp dir is gone; a dir that still holds the run id — in ANY
+# comps root this checkout can see, not only the invoking one — is the sanctioned path
+    from common.comp_paths import visible_comps_roots
     from estate import state as estate_state
-    root = comps_root()
-    if not root.is_dir():
+    for root in visible_comps_roots():
+        for candidate in sorted(root.iterdir()):
+            if not candidate.is_dir():
+                continue
+            if (estate_state.read_flat(candidate) or {}).get("run_id") == run_tag:
+                raise Refusal(
+                    saw=f"{candidate} (comps root {root}) holds state for {run_tag}",
+                    expected="a run whose comp dir no longer exists",
+                    remedy=f"teardown the range from its own state: "
+                           f"destroy-competition.py --comp-dir {candidate} --yes")
+
+
+def refuse_frozen_reclaim(comp, run_tag, *, allow_templates=False, end_of_competition=False):
+# A FROZEN record survives only in a state document: find one anywhere visible and refuse an
+# orphan reclaim of it — the templates it protects are the verified artifacts the event runs on.
+    if end_of_competition:
         return
-    for candidate in sorted(root.iterdir()):
-        if not candidate.is_dir():
-            continue
-        if (estate_state.read_flat(candidate) or {}).get("run_id") == run_tag:
+    from common.comp_paths import visible_comps_roots
+    from engine.template_freeze import frozen_state
+    from estate import state as estate_state
+    for root in visible_comps_roots():
+        for candidate in sorted(root.iterdir()):
+            if not candidate.is_dir():
+                continue
+            flat = estate_state.read_flat(candidate) or {}
+            if not flat:
+                continue
+            frozen = frozen_state(candidate)
+            if not frozen:
+                continue
+            name = flat.get("comp_name") or candidate.name
+            same_run = flat.get("run_id") == run_tag
+            # a frozen record is competition-wide, never run-scoped: it has no run id itself,
+            # so destroying this competition's templates on behalf of any run would cross it
+            if not (same_run or (allow_templates and name == comp)):
+                continue
             raise Refusal(
-                saw=f"{candidate} holds state for {run_tag}",
-                expected="a run whose comp dir no longer exists",
-                remedy=f"teardown the range from its own state: "
-                       f"destroy-competition.py --comp-dir {candidate} --yes")
+                saw=f"{candidate} (comps root {root}) holds a FROZEN record "
+                    f"(frozen_at {frozen.get('frozen_at')}) for competition '{comp}' "
+                    f"and run {run_tag}",
+                expected="--end-of-competition intent before an orphan reclaim of a "
+                         "frozen competition",
+                remedy="re-run with --end-of-competition if the event is genuinely over",
+                detail=f"'{comp}' is FROZEN: {candidate} (under comps root {root}) records "
+                       f"frozen_at {frozen.get('frozen_at')}. An orphan reclaim of this run "
+                       f"would destroy estate the freeze exists to protect. Re-run with "
+                       f"--end-of-competition if the event is genuinely over.")
 
 
 def dashboard_handoff():
@@ -79,8 +115,11 @@ def retire_range(run_tag, *, log=print):
     return view
 
 
-def reclaim(comp, run_tag, *, node, nodes=None, allow_templates=False, log=print):
+def reclaim(comp, run_tag, *, node, nodes=None, allow_templates=False,
+            end_of_competition=False, log=print):
 # Destroys VMs carrying {tezcatlipoca, comp-<comp>, <run_tag>}; `remaining` non-empty means the reclaim did not finish.
+    refuse_frozen_reclaim(comp, run_tag, allow_templates=allow_templates,
+                          end_of_competition=end_of_competition)
     ownership = Ownership(comp, run_tag)
     nodes = list(dict.fromkeys([node, *(nodes or [])]))
     vms = []
@@ -142,8 +181,10 @@ def reclaim(comp, run_tag, *, node, nodes=None, allow_templates=False, log=print
             "nodes": nodes}
 
 
-def reclaim_gcp(comp, run_tag, *, allow_templates=False, log=print):
+def reclaim_gcp(comp, run_tag, *, allow_templates=False, end_of_competition=False, log=print):
     """Reclaim an orphaned GCP run by label/prefix proof (`tz-comp`, `tz-run`)."""
+    refuse_frozen_reclaim(comp, run_tag, allow_templates=allow_templates,
+                          end_of_competition=end_of_competition)
     from common.constants import GOLDEN_TAG
     from providers.gcp import compute, image_ops, instance_ops, naming, network_ops, pipeline
     if not naming.run_hex(run_tag):

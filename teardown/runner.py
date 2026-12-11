@@ -6,7 +6,7 @@ from pathlib import Path
 from multinode.placement_record import (activate_placement, engine_record, read_placement,
                                         record_of)
 from teardown import (Inventory, TeardownContext, TeardownEngine, load_ownership,
-                      refuse_frozen_full_teardown)
+                      recorded_nodes, refuse_frozen_full_teardown)
 from teardown.engine import save_teardown_journal
 from teardown.modes import build_terminal_plan
 from engine.template_freeze import frozen_state
@@ -44,8 +44,21 @@ def run_terminal_teardown(comp_dir, teams, boxes, name, *, env=None, full=True,
     # artifacts the event runs on, and a state without its run id names no ownership.
     refuse_frozen_full_teardown(competition, frozen, full, end_of_competition)
     deployed_state, ownership = load_ownership(comp_dir)
+    # The deploy's RECORDED node(s) scope every node-scoped call and the verified-clean check.
+    # The profile's current node may name a different cluster node on the same endpoint (the
+    # documented cross-node profile-copy trap); scoping by it left the range "skipped" and
+    # exited 0 clean with everything still standing (F-063).
+    if not is_gcp:
+        recorded = recorded_nodes(comp_dir)
+        if placement:
+            recorded |= set(placement_nodes)
+        nodes = sorted(recorded) or placement_nodes
+        default_node = deployed_state.get("node") or default_node
+    else:
+        nodes, default_node = placement_nodes, default_node
     log(f"  Ownership: run id '{ownership.run_id}' — only VMs carrying this deploy's "
         f"FULL tag set ({sorted(ownership.tags)}) will be touched.")
+    log(f"  Node scope : {', '.join(nodes) or '(none recorded)'}")
 
     if confirm and not confirm(competition):
         return None
@@ -60,8 +73,8 @@ def run_terminal_teardown(comp_dir, teams, boxes, name, *, env=None, full=True,
     ctx = TeardownContext(
         comp_dir=comp_dir, env=env, teams=teams, boxes=boxes,
         deployed_state=deployed_state, ownership=ownership, placement=placement,
-        nodes=placement_nodes, default_node=default_node,
-        inventory=Inventory(placement_nodes),
+        nodes=nodes, default_node=default_node,
+        inventory=Inventory(nodes),
         full=full, keep_red=keep_red, artifacts_timeout=artifacts_timeout)
     plan = build_terminal_plan()
     engine = TeardownEngine(ctx, log=log)

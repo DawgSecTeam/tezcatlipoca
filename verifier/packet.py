@@ -1,7 +1,9 @@
 """--packet fidelity gates: published credentials match credentials.txt; out-of-scope accounts exist."""
 
+import shlex
 import subprocess
 
+from common.utils import valid_unix_username
 from verifier import context
 from verifier.boxes import boxes_by_team, is_linux_box
 from verifier.loaders import read_credentials_lines
@@ -51,6 +53,13 @@ def check_packet_accounts(ctx, profile, boxes):
     users = list((profile.get("credentials") or {}).get("out_of_scope") or [])
     if not users:
         return gate_pass("packet_accounts", "packet declares no out-of-scope accounts")
+    # The packet compiler validates this charset; verify loads the profile with load_profile
+    # only, so re-check it before a username becomes `id -u <user>` command text.
+    invalid = [u for u in users if not isinstance(u, str) or not valid_unix_username(u)]
+    if invalid:
+        print(f"  FAIL  packet out_of_scope username(s) {invalid!r} are not unix "
+              f"usernames — refusing to compose them into a box probe")
+        return gate_fail("packet_accounts", "invalid out-of-scope username(s)")
     targets = []
     for identifier, team_boxes in sorted(boxes_by_team(boxes).items(), key=lambda kv: int(kv[0])):
         first = next((b for b in team_boxes if is_linux_box(b)), None)
@@ -60,7 +69,8 @@ def check_packet_accounts(ctx, profile, boxes):
         print("  SKIP  — no Linux box to probe for out-of-scope accounts")
         return gate_skip("packet_accounts", "no Linux box to probe")
     probe = "; ".join(
-        f"id -u {u} >/dev/null 2>&1 && echo {u}=1 || echo {u}=0" for u in users)
+        f"id -u {shlex.quote(u)} >/dev/null 2>&1 "
+        f"&& echo {shlex.quote(u)}=1 || echo {shlex.quote(u)}=0" for u in users)
     failed, unprobed = {}, []
     for target in targets:
         label = target.get("name", target["ip"])

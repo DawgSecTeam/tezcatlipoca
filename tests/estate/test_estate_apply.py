@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 from estate import apply as estate_apply  # noqa: E402
 from estate.state import EstateState  # noqa: E402
 from infra import client, lifecycle, ownership as ownership_ops  # noqa: E402
-from infra.ownership import Ownership  # noqa: E402
+from infra.ownership import Ownership, Refusal  # noqa: E402
 
 NODE = "pve"
 
@@ -20,10 +20,12 @@ NODE = "pve"
 class FakePVE:
     """A Proxmox API stand-in: VM list, network list, VM configs, and call capture."""
 
-    def __init__(self, vms=None, networks=None, configs=None):
+    def __init__(self, vms=None, networks=None, configs=None, cluster_guests=None):
         self.vms = vms or []
         self.networks = networks or []
         self.configs = configs or {}
+        # Everything /cluster/resources sees: LXC containers and sibling-node guests too.
+        self.cluster_guests = cluster_guests or []
         self.calls = []
 
     def __call__(self, method, path, **kwargs):
@@ -41,6 +43,8 @@ class FakePVE:
             iface = path.rsplit("/", 1)[1]
             next(n for n in self.networks if n["iface"] == iface).update(data or {})
             return {"data": None}
+        if path == "/cluster/resources":
+            return {"data": [dict(g) for g in self.cluster_guests]}
         if path.endswith("/storage"):
             return {"data": []}
         if re.search(r"/qemu$", path):
@@ -226,6 +230,25 @@ class TeamBox(Base):
         self.assertEqual(config["net0"], "virtio,bridge=vmbrW120")
         self.assertEqual(config["net1"], "virtio,bridge=vmbr120")
 
+
+    def test_a_container_holding_the_vmid_refuses_before_the_gc(self):
+        # F-060 residual: LXC containers and sibling-node guests share the vmid
+        # namespace and the storage pools; their volumes are never collected.
+        self.fake.cluster_guests.append({"vmid": 1401, "node": "other",
+                                         "type": "lxc", "name": "someone-elses-ct"})
+        with self.assertRaises(Refusal) as caught:
+            self._create()
+        self.assertIn("held by", str(caught.exception))
+        self.assertEqual([c for c in self.fake.calls if c[0] == "DELETE"], [])
+        self.assertEqual([c for c in self.fake.calls if c[1].endswith("/clone")], [])
+
+    def test_an_unreadable_cluster_refuses_to_gc_blind(self):
+        with mock.patch.object(ownership_ops, "_cluster_guest_holding",
+                               return_value=None):
+            with self.assertRaises(Refusal) as caught:
+                self._create()
+        self.assertIn("could not be read", str(caught.exception))
+        self.assertEqual([c for c in self.fake.calls if c[0] == "DELETE"], [])
 
     def test_windows_box_gets_no_cloud_init(self):
         self._create(target(box_name="dc01", template="base-windows-server"))

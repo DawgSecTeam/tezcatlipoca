@@ -48,7 +48,7 @@ class StartupRefusal(unittest.TestCase):
             comp.mkdir()
             (comp / "Compfile").write_text("name probe\nscenario s\ndifficulty 1\n")
             (comp / "boxes.json").write_text(
-                '[{"name": "web01", "template": "t", "cpu": 1, "memory_mb": 1024}]')
+                '[{"name": "web01", "template": "t", "cpu": 1, "last_octet": 2, "memory_mb": 1024}]')
             out = _run("create-competition.py", "--comp-dir", str(comp), "--plan-only",
                        cwd=tmp)
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)

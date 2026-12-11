@@ -6,6 +6,7 @@ prove the control flow, the pushed-config contract and the fail-loud policy.
 
 import json
 import os
+import shlex
 import sys
 import tempfile
 import unittest
@@ -24,6 +25,10 @@ class Completed:
 
 
 def compfile(tmp, body="red.assume_breach light\n", red_yaml=None):
+    # The plant refuses omitted caps (an uncapped red must be explicit), so the
+    # helper states them like every real competition now must.
+    if "red.caps." not in body:
+        body += "red.caps.max_down 4\nred.caps.impact_cap_per_team 8\n"
     d = Path(tmp) / "comp"
     d.mkdir(parents=True, exist_ok=True)
     (d / "Compfile").write_text("name demo\n" + body)
@@ -782,3 +787,80 @@ class DestroyRedDefaults(unittest.TestCase):
                 tlaloc_plant.destroy_tlaloc_red(Path(tmp) / "comp", ownership=None)
             self.assertNotIsInstance(caught.exception, NameError)
             self.assertIn("not recorded", str(caught.exception))
+
+
+class CommandQuotingTests(unittest.TestCase):
+    """Compfile values become remote shell text: quote them where the command is built.
+
+    The deploy-boundary validator refuses the worst values, but c2-prep and the red_yaml stage
+    also run on the verify/redeploy paths, so they defend themselves.
+    """
+
+    def test_the_transports_list_stays_one_remote_word(self):
+        cmd = to.comp_prep_remote_command("mtls; id")
+        self.assertNotIn("--transports mtls; id", cmd)
+        parts = shlex.split(cmd)
+        self.assertEqual(parts[parts.index("--transports") + 1], "mtls; id")
+
+    def test_the_default_transports_command_is_unchanged(self):
+        self.assertIn("--transports all", to.comp_prep_remote_command())
+
+    def test_a_hostile_red_yaml_name_is_quoted_in_the_staged_tee(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            comp = root / "comp"
+            comp.mkdir()
+            (comp / "Compfile").write_text("name demo\nred_yaml ../x.yaml; id\n")
+            # stage_red01 only pushes a red_yaml it can read from the comp dir.
+            (root / "x.yaml; id").write_text("assume_breach: full\n")
+            seen = []
+
+            def fake_runner(argv, **kw):
+                seen.append(argv[-1])
+                return Completed(0, b"", b"")
+
+            with mock.patch.object(to.subprocess, "run", return_value=Completed(0, b"")):
+                out = to.stage_red01("/k", "10.0.0.241", comp, runner=fake_runner)
+        self.assertTrue(out["ok"])
+        tee = next(cmd for cmd in seen if "x.yaml; id" in cmd)
+        parts = shlex.split(tee)
+        self.assertEqual(parts[parts.index("tee") + 1],
+                         "/var/lib/tlaloc/intel/../x.yaml; id")
+        self.assertNotIn("id", parts)
+
+
+
+class CapValidationTests(unittest.TestCase):
+    """F-043: an omitted cap must not silently ship an uncapped red."""
+
+    def test_both_caps_must_be_stated_explicitly(self):
+        cases = (({}, {"red.caps.max_down", "red.caps.impact_cap_per_team"}),
+                 ({"max_down": 4}, {"red.caps.impact_cap_per_team"}),
+                 ({"impact_cap_per_team": 8}, {"red.caps.max_down"}))
+        for caps, expected in cases:
+            problems = to.validate_red_block({"assume_breach": "light", "caps": caps})
+            self.assertTrue(expected <= {p["field"] for p in problems},
+                            (caps, problems))
+
+    def test_an_explicit_zero_is_an_opt_in_to_unlimited(self):
+        block = {"assume_breach": "light",
+                 "caps": {"max_down": 0, "impact_cap_per_team": 0}}
+        self.assertEqual(to.validate_red_block(block), [])
+
+    def test_a_non_integer_cap_is_refused(self):
+        problems = to.validate_red_block(
+            {"assume_breach": "light",
+             "caps": {"max_down": "4", "impact_cap_per_team": 8}})
+        self.assertIn("red.caps.max_down", {p["field"] for p in problems})
+
+    def test_assume_breach_off_needs_no_caps(self):
+        self.assertEqual(to.validate_red_block({"assume_breach": "off"}), [])
+
+    def test_the_plant_refuses_a_comp_that_omits_a_cap(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            comp = compfile(tmp)
+            (comp / "Compfile").write_text("name demo\nred.assume_breach light\n")
+            with self.assertRaises(RuntimeError) as caught:
+                to.plant_assume_breach(FakeCtx(comp), ssh_key="/k",
+                                       runner=lambda argv, **kw: Completed(0, "[]"))
+        self.assertIn("red.caps.max_down", str(caught.exception))

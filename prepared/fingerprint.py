@@ -121,11 +121,11 @@ def check(comp_dir):
     path = Path(comp_dir) / REFERENCE
     s = spec(comp_dir)
     if not path.exists():
-        # A range prepared before this existed has no reference to lose: record what this
-        # reset produced, so the NEXT one has something to be measured against.
-        _write(comp_dir, capture(s))
-        return ["note: no reference for this range's prepared point — recorded this reset's "
-                "state as the reference; a deploy records it at the snapshot itself"]
+        # No reference means the restore cannot be attested at all. Re-baselining here made a
+        # prepared reset print "restored" with zero evidence; refuse and say what to do instead.
+        return ["reference: no prepared-point reference exists for this range, so the rollback "
+                "cannot be verified — re-run the deploy that takes the prepared snapshot "
+                "(it records the reference) or rebuild this range"]
     ref = json.loads(path.read_text())
     _settle(s, ref)
     now = capture(s)

@@ -8,11 +8,13 @@ the full design; the load-bearing rules are:
     every mint resolves the box from the SESSION's team (a team session can never name another
     team), and relay ids are single-use and bound to the minting session.
   - The gate: team consoles stay closed (423) until an admin opens access; admins bypass it.
-  - Never log into Quotient — portal/auth.py reads event.conf, so no session is touched.
+  - Never log into Quotient — portal/auth.py reads the portal's minimal account file, so no
+    session is touched and Quotient's event.conf (scoring/inject passwords, box checks) is
+    never mounted into the portal container.
 
 Environment (set by portal_ops in /opt/tez-portal/.env and compose.yaml):
   PORTAL_CONFIG      portal.json (boxes, nodes, console tokens)       default /config/portal.json
-  PORTAL_EVENT_CONF  Quotient's event.conf, mounted read-only         default /config/event.conf
+  PORTAL_EVENT_CONF  the portal's team/admin account file             default /config/portal-auth.conf
   PORTAL_STATE_DIR   access.json (gate) + access.log                  default /state
   PORTAL_SECRET_KEY  session-cookie signing key (required)
   PORTAL_OPEN        1 = gate starts open when no access.json exists yet
@@ -563,7 +565,7 @@ if os.environ.get("PORTAL_SECRET_KEY"):  # container entrypoint: `uvicorn app:ap
         raise SystemExit("PORTAL_SECRET_KEY is required")
     app = create_app(
         os.environ.get("PORTAL_CONFIG", "/config/portal.json"),
-        os.environ.get("PORTAL_EVENT_CONF", "/config/event.conf"),
+        os.environ.get("PORTAL_EVENT_CONF", "/config/portal-auth.conf"),
         os.environ.get("PORTAL_STATE_DIR", "/state"),
         secret,
         default_open=os.environ.get("PORTAL_OPEN") == "1",

@@ -42,7 +42,8 @@ def verify_red_reaches_teams(args, comp, creds):
     cmd = compworld.verify_cmd(comp, creds, "--red-ip", args.red_ip,
                                "--red-identity", "--red-teams", "all",
                                "--strict-services")
-    r = procs.run(cmd, cwd=core.REPO, timeout=900, check=False, tail=25)
+    r = procs.run(cmd, cwd=core.REPO, env=compworld.verify_env(creds), timeout=900,
+                  check=False, tail=25)
     fire_test.write_verify_log(args, "pre-T0 (authoritative)", r)
     summary = {}
     for line in (r.stdout or "").splitlines():

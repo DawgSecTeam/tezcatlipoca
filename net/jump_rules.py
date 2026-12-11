@@ -36,7 +36,15 @@ def jump_rules(team_identifiers, engine_mgmt_ip, mgmt_cidr="10.0.0.0/24",
              ":INPUT ACCEPT",
              ":FORWARD DROP",
              ":OUTPUT ACCEPT",
-             "-A FORWARD -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT"]
+             "-A FORWARD -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+             # Source-spoofing guard: a team box must not be able to source the red segment (or
+             # any network that is not routed via the interface it arrived on). The kernel's
+             # loose rp_filter=2 accepts that; this strict reverse-path check drops it.
+             "-A FORWARD -m rpfilter --strict --invert -j DROP"]
+    # Team-to-management-LAN forwarding is dropped by default (the estate's mgmt L2 holds
+    # co-tenant services); only the explicit routes above may cross.
+    for t in teams:
+        lines.append(f"-A FORWARD -s 192.168.{t}.0/24 -d {mgmt_prefix}/24 -j DROP")
     for zone in (f"{mgmt_prefix}/24", red):
         if not zone:
             continue

@@ -11,7 +11,8 @@ from common.windows_ops import is_windows_template
 from infra.client import apply_network, node_bridges, proxmox_api, wait_for_proxmox_task
 from infra.lifecycle import start_vm
 from infra.ownership import (MARKER, OWNED, Refusal, bridge_comment, bridge_owned_by,
-                             clone_marker, destroy_vm_if_exists, gc_orphan_volumes,
+                             clone_marker, destroy_vm_if_exists,
+                             ensure_cluster_vmid_unowned, gc_orphan_volumes,
                              ownership_verdict)
 
 ENGINE_CORES = 4
@@ -206,6 +207,10 @@ def create_team_box(state, ownership, target, *, source_vmid, box_username, box_
                     ssh_public_key):
     box, node, vmid, name = target["box"], target["node"], target["vmid"], target["vm_name"]
     if not _adopt(node, vmid, ownership, name):
+        # The GC deletes disk volumes by numeric vmid: prove no guest anywhere in the
+        # cluster holds this slot before touching them (a container or sibling-node VM
+        # shares the vmid namespace and the storage pools).
+        ensure_cluster_vmid_unowned(node, vmid)
         # Clean orphaned volumes from interrupted clones so ZFS does not fail with "dataset already exists".
         gc_orphan_volumes(node, vmid)
         _clone(node, source_vmid, vmid, name, ownership)

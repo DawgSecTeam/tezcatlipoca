@@ -222,7 +222,7 @@ class RedAddressWriteBack(unittest.TestCase):
 
 class PlacementRecordTest(unittest.TestCase):
 
-    def test_a_v1_document_resolves_red01_the_old_way_and_writes_it_back(self):
+    def test_a_v1_document_is_migrated_in_memory_without_a_write(self):
         placement = {"version": 1, "comp": "c", "engine_vmid": 2000, "engine_node": "n1",
                      "nodes": {"n1": _rec("n1").to_json()},
                      "slots": {"n1": 0}, "team_nodes": {"team1": "n1"},
@@ -233,14 +233,17 @@ class PlacementRecordTest(unittest.TestCase):
             comp = Path(td)
             (comp / "Compfile").write_text("name c\nred01_vmid 2222\n")
             placement_record.write_placement(comp, placement)
+            path = estate_state.state_path(comp)
+            before = path.read_text()
             back = placement_record.read_placement(comp)
             document = estate_state.EstateState.load(comp)
+            self.assertEqual(path.read_text(), before)   # read is not a write
         self.assertEqual(back["version"], 2)
         self.assertEqual(back["red01"]["vmid"], 2222)          # Compfile wins, as the legacy derivation did
         self.assertEqual(back["golden_vmids"], {"n1": list(range(2150, 2160))})
         self.assertEqual(back["engine_template_vmid"], 2140)
         stored = document.data["placement"]
-        self.assertEqual((stored["version"], stored["red01"]["vmid"]), (2, 2222))
+        self.assertEqual((stored["version"], stored.get("red01")), (1, None))
 
     def test_a_v1_document_without_an_override_derives_the_golden_stride(self):
         placement = {"version": 1, "comp": "c", "engine_vmid": 2000, "engine_node": "n1",
@@ -366,6 +369,9 @@ class JumpRulesTest(unittest.TestCase):
 :FORWARD DROP
 :OUTPUT ACCEPT
 -A FORWARD -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+-A FORWARD -m rpfilter --strict --invert -j DROP
+-A FORWARD -s 192.168.103.0/24 -d 10.0.0.0/24 -j DROP
+-A FORWARD -s 192.168.104.0/24 -d 10.0.0.0/24 -j DROP
 -A FORWARD -s 10.0.0.0/24 -d 192.168.103.0/24 -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
 -A FORWARD -s 10.0.0.0/24 -d 192.168.104.0/24 -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
 -A FORWARD -s 10.0.0.250/32 -d 192.168.103.0/24 -j ACCEPT

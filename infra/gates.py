@@ -1,5 +1,6 @@
 """Every refusal the deploy makes before it builds or destroys anything."""
 
+import contextlib
 import fcntl
 import json
 import subprocess
@@ -32,6 +33,16 @@ def acquire_deploy_lock(comp_dir):
     _DEPLOY_LOCKS[str(comp_dir)] = lock_fh
 
 
+def release_deploy_lock(comp_dir):
+    """Drop this process's deploy flock on `comp_dir` (a run that never began must not hold it)."""
+    lock_fh = _DEPLOY_LOCKS.pop(str(comp_dir), None)
+    if lock_fh is None:
+        return
+    with contextlib.suppress(OSError):
+        fcntl.flock(lock_fh, fcntl.LOCK_UN)
+    lock_fh.close()
+
+
 def check_resume_gates(comp_dir, state_path, previous_state, from_phase, force=False):
     """Resume refusals, in order: missing state, foreign pipeline version, phases that
     never completed, a checkpoint whose machines are gone. `force` relaxes the last two."""
@@ -42,18 +53,31 @@ def check_resume_gates(comp_dir, state_path, previous_state, from_phase, force=F
             f"skipping the destructive phases would leave the deployed range and its credentials "
             f"out of sync. Re-run without --from-phase for a clean redeploy."
         )
+    if state_path.exists():
+        _check_pipeline_version(state_path, previous_state, from_phase)
     if from_phase <= 1:
         return
-    _pv = previous_state.get("pipeline_version")
-    if _pv != PIPELINE_VERSION:
-        raise SystemExit(
-            f"  ERROR: {state_path} was written by pipeline v{_pv}, this code is "
-            f"v{PIPELINE_VERSION} — its --from-phase numbers mean different things. Run a "
-            f"fresh deploy (no --from-phase), or finish the run on the code that wrote "
-            f"the state.")
     guard_resume_from_phase(from_phase, previous_state.get("last_phase"), state_path,
                             force=force)
     guard_resume_existence(from_phase, comp_dir, previous_state, force=force)
+
+
+def _check_pipeline_version(state_path, previous_state, from_phase):
+    """A state document from another pipeline is never adopted — it is also what a fresh
+    deploy would inherit the run id and the structured sections from."""
+    _pv = previous_state.get("pipeline_version")
+    if (from_phase <= 1 and not _pv and previous_state.get("last_phase") in (None, 0)):
+        # Same pipeline, but written before its first checkpoint (the version is stamped with
+        # the first completed phase): a fresh retry of a run that died in prepare is not foreign.
+        return
+    if _pv == PIPELINE_VERSION:
+        return
+    raise SystemExit(
+        f"  ERROR: {state_path} was written by pipeline v{_pv if _pv is not None else 'unknown'}"
+        f", this code is v{PIPELINE_VERSION} — its phase numbers and the structured sections "
+        f"(placement, resources, teardown) would mean different things. A deploy adopts that "
+        f"document's run id and sections, so finish or destroy the range on the code that wrote "
+        f"it, or move the document aside for a fresh one.")
 
 
 def check_stale_estate_state(comp_dir, comp_name, previous_state, engine_vmid, from_phase):

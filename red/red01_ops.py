@@ -226,6 +226,66 @@ def _netplan(iface, ip, gw, red_iface, mgmt_mac="", red_mac=""):
             f"      routes:\n        - to: {ROUTE_NOTE}\n          via: {RED_SEGMENT_GW}\n")
 
 
+RED01_INGRESS_PATHS = ("/usr/local/sbin/range-red01-ingress.sh",
+                       "/etc/systemd/system/range-red01-ingress.service",
+                       "/etc/systemd/system/range-red01-ingress.timer")
+RED01_INGRESS_UNIT = """[Unit]
+Description=tezcatlipoca red01 ingress firewall (re-asserted every 30s)
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/range-red01-ingress.sh
+"""
+RED01_INGRESS_TIMER = """[Unit]
+Description=re-assert red01's ingress policy
+
+[Timer]
+OnBootSec=30
+OnUnitActiveSec=30
+
+[Install]
+WantedBy=timers.target
+"""
+
+
+def red01_ingress_script(mgmt_ip, red_subnet=None):
+    """Input policy for red01: operator SSH from the management LAN, the red segment, nothing else.
+
+    The engine-DNAT'd C2 callbacks arrive from the red segment; team boxes and co-tenants on
+    the flat management L2 must not reach the agent or C2 services directly. A dedicated chain
+    keeps Docker's own INPUT rules intact.
+    """
+    from common.constants import RED_SEGMENT_SUBNET
+    red = str(red_subnet or RED_SEGMENT_SUBNET)
+    mgmt_prefix = mgmt_ip.rsplit(".", 1)[0] + ".0/24"
+    return f"""#!/bin/bash
+set -u
+iptables -N RANGE-RED01-IN 2>/dev/null || true
+iptables -F RANGE-RED01-IN
+iptables -C INPUT -j RANGE-RED01-IN 2>/dev/null || iptables -I INPUT 1 -j RANGE-RED01-IN
+iptables -A RANGE-RED01-IN -i lo -j ACCEPT
+iptables -A RANGE-RED01-IN -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+iptables -A RANGE-RED01-IN -p icmp -j ACCEPT
+# operator SSH stays on the management LAN (key-only auth); Docker-published services are
+# reached through the red segment below, not from the management L2.
+iptables -A RANGE-RED01-IN -s {mgmt_prefix} -p tcp --dport 22 -j ACCEPT
+iptables -A RANGE-RED01-IN -s {red} -j ACCEPT
+iptables -A RANGE-RED01-IN -j DROP
+"""
+
+
+def install_red01_ingress(node, vmid, ip):
+    script = red01_ingress_script(ip)
+    _write(node, vmid, RED01_INGRESS_PATHS[0], script, "755")
+    _write(node, vmid, RED01_INGRESS_PATHS[1], RED01_INGRESS_UNIT, "644")
+    _write(node, vmid, RED01_INGRESS_PATHS[2], RED01_INGRESS_TIMER, "644")
+    _exec(node, vmid,
+          "systemctl daemon-reload && "
+          "systemctl enable --now range-red01-ingress.timer && "
+          f"{RED01_INGRESS_PATHS[0]}", 180)
+
+
 def _mac_from_net(value):
     for part in str(value).split(","):
         if part.startswith("virtio=") or part.count(":") == 5:
@@ -354,6 +414,8 @@ def deploy(comp_dir, *, engine_vmid, ssh_key, ownership, placement=None, node=No
           f"ip -4 -brief addr show | grep -qF '{ip}' && exit 0; sleep 2; done; exit 1",
           120)
 
+    install_red01_ingress(node, vmid, ip)
+
     # cloud-init's package_upgrade can leave ssh.socket stopped; restart via guest agent if needed.
     if not _wait_ssh(ssh_key, ip, timeout=90):
         _exec(node, vmid, "systemctl start ssh.socket 2>/dev/null || true; "
@@ -460,7 +522,10 @@ def firewall_script(*, team_identifiers, callback_port=None, callback_host="",
     for spec in specs:
         for dst in dnat_destinations(team_identifiers, callback_host, platform):
             for proto in ("tcp", "udp"):
-                lines.append(f"iptables -A {FORWARD_CHAIN} -p {proto} -d {red_ip} "
+                # The exception is the DNAT'd team callback ONLY: without a source scope
+                # any peer that can route to the red segment hit the C2 ports directly.
+                lines.append(f"iptables -A {FORWARD_CHAIN} -p {proto} "
+                             f"-s 192.168.0.0/16 -d {red_ip} "
                              f"--dport {spec['server']} -j ACCEPT")
     # The DROP goes last inside our chain: every ACCEPT above must match first.
     lines.append(f"iptables -A {FORWARD_CHAIN} -d {red_subnet} -j DROP")

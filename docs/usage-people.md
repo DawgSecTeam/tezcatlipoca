@@ -28,6 +28,12 @@ The engine clone's cores/memory/disk are forced from `ENGINE_CORES`/`ENGINE_MEMO
 4. **Convert and tag**: `qm template <vmid>; qm set <vmid> --tags template`. The deploy finds box templates by exact name among tagged VMs (`infra/resources.py`), and the box picker lists only tagged ones.
 5. **Verify** with a scratch full clone. Engine: key SSH works and `sudo -n true` passes. Box: `cloud-init status` is `done` **and** `ip -br addr` shows the `ipconfig0` address. Destroy the clone.
 6. **Wire in**: engine → `template_vm_id` under `[proxmox]` in `tezcatlipoca.toml` (global). Box → nothing; the picker queries tagged templates.
+7. **Pin the API TLS**. `[proxmox]` must set `tls_fingerprint` (the pveproxy certificate sha256) or
+   `ca_bundle`: the estate API refuses an unpinned `https://` connection, because the API token is
+   near-root and every box password crosses that channel. The same pin authenticates the console
+   WebSocket. Read it with
+   `openssl s_client -connect HOST:8006 </dev/null 2>/dev/null | openssl x509 -fingerprint -sha256 -noout`.
+   Remote access additionally requires `[headscale] ssh_host_key` (the VPS host key, read out of band).
 
 ### Non-Ubuntu Linux
 
@@ -79,14 +85,17 @@ with the default block (start value in `collect_teams()`, `config/config_ops.py`
 
 The Google Cloud platform adds a `[gcp]` section (same precedence rules; env names
 `TEZ_GCP_ZONE`, `TEZ_GCP_CREDENTIALS_PATH`, `TEZ_GCP_INGRESS_SOURCES`, `TEZ_GCP_MAX_ENGINE_NICS`,
-`TEZ_GCP_WINDOWS_SERVICE_ACCOUNT`):
+`TEZ_GCP_WINDOWS_SERVICE_ACCOUNT`, `TEZ_GCP_WINDOWS_SA_SCOPES`):
 `zone` (one zone per range — everything the run creates lives inside it), `credentials_path`
 (the service-account key, relative paths against the checkout root; the run queue materializes
 its per-run copy and points this at it), `ingress_sources` (the operator egress CIDRs allowed
 onto the engine's SSH + scoreboard — the engine's public IP is the run's management address, so
-the preflight refuses without it), `max_engine_nics` (an optional lower ceiling for the four-vNIC
+the preflight refuses without it; a `0.0.0.0/0`/`::/0` entry is refused), `max_engine_nics` (an optional lower ceiling for the four-vNIC
 engine), `windows_service_account` (optional dedicated guest identity for Windows images that
-require one, with only the IAM permissions the guest needs), and
+require one; the project-default compute SA is refused and the attach scopes must be declared —
+no project role is needed, at most `roles/logging.logWriter`),
+`windows_service_account_scopes` (comma list, least-privilege default
+`https://www.googleapis.com/auth/logging.write`), and
 `[gcp.image_map]`: every `boxes.json` template name plus the engine and red01 bases →
 `{ project, image }`, where a family resolves to its newest non-deprecated build. GCP stock
 image families (which exist today): `ubuntu-2404-lts-amd64`, `debian-13`, `windows-2025`,

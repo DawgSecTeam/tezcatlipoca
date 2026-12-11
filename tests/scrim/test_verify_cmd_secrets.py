@@ -1,11 +1,11 @@
-"""The verify command must survive a password that looks like an option.
+"""The verify command must not put the Quotient admin password on a child argv.
 
-The Quotient admin password is token_urlsafe(): it can start with "-". Passed as a separate
-argv element, argparse reads "--admin-password -u!c..." as an option plus a missing value and
-the authoritative pre-T0 gate dies with exit 2 — a deterministic failure that only shows up
-when the dice land that way (live: cde-2026, run-7e7b7d81, 2026-11-24).
+--admin-password=… was readable from /proc/<pid>/cmdline for the life of the pre-T0 verify
+(F-077); the password now rides the child's environment, which only that child gets.
+A password that looks like an option is fine in the environment (no argparse to confuse).
 """
 
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -26,14 +26,16 @@ class VerifyCmdTests(unittest.TestCase):
         with patch.object(compworld, "_verify_flags", return_value=[]):
             return compworld.verify_cmd("/tmp/comp", creds, "--red-identity")
 
-    def test_a_hyphen_leading_password_rides_in_the_equals_form(self):
+    def test_hyphen_leading_password_is_never_on_the_argv(self):
         cmd = self._cmd("-u!c*i8btz-Bcn")
-        self.assertIn("--admin-password=-u!c*i8btz-Bcn", cmd)
-        # the bare flag must never appear with the value as its own element
+        self.assertNotIn("--admin-password=-u!c*i8btz-Bcn", cmd)
         self.assertNotIn("--admin-password", cmd)
+        self.assertNotIn("-u!c*i8btz-Bcn", " ".join(cmd))
 
-    def test_an_ordinary_password_uses_the_same_form(self):
-        self.assertIn("--admin-password=Abc123", self._cmd("Abc123"))
+    def test_ordinary_password_is_never_on_the_argv(self):
+        cmd = self._cmd("Abc123")
+        self.assertNotIn("--admin-password", " ".join(cmd))
+        self.assertNotIn("Abc123", " ".join(cmd))
 
     def test_verify_uses_the_configured_local_python(self):
         with patch.dict("os.environ", {"TEZ_PYTHON": "/opt/verify/bin/python"}):
@@ -44,3 +46,27 @@ class VerifyCmdTests(unittest.TestCase):
         with patch.dict("os.environ", {"TEZ_PYTHON": ""}), \
                 patch.object(sys, "executable", "/usr/bin/python3"):
             self.assertEqual(self._cmd("Abc123")[0], "/usr/bin/python3")
+
+
+class PasswordEnvironment(unittest.TestCase):
+    def test_the_password_rides_the_child_environment(self):
+        env = compworld.verify_env(CREDS)
+        self.assertEqual(env[compworld.ADMIN_PW_ENV], "-u!c*i8btz-Bcn")
+        # the child still needs the parent's PATH/HOME and the other endpoint env it reads
+        for key in ("PATH",):
+            if key in os.environ:
+                self.assertEqual(env[key], os.environ[key])
+
+    def test_no_password_means_inherited_environment(self):
+        self.assertIsNone(compworld.verify_env({"ENGINE_IP": "10.0.0.1"}))
+
+
+class VerifierReadsTheEnvironment(unittest.TestCase):
+    def test_the_verifier_prefers_the_environment_over_the_state_document(self):
+        import tempfile
+        from verifier import creds as vcreds
+        with tempfile.TemporaryDirectory() as td, \
+                patch.dict(os.environ, {"TEZ_VERIFY_ADMIN_PASSWORD": "-env-pw"}):
+            self.assertEqual(vcreds.load_admin_password(Path(td), None), "-env-pw")
+            # an explicit --admin-password still wins (manual runs)
+            self.assertEqual(vcreds.load_admin_password(Path(td), "cli-pw"), "cli-pw")

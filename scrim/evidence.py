@@ -51,39 +51,47 @@ def stage_capture(args, creds):
     ev = Path(args.run_dir) / "evidence"
     ev.mkdir(parents=True, exist_ok=True)
     admin_jar = str(ev / ".jar-admin")
-    teams = scoreboard_monitor._cred_team_names(args, creds)
     # Dump to evidence before teardown destroys the scoring DB; the report reads this file.
     final = {"captured_at": core.now_iso(),
              "teams": [], "injects": [], "services": {}, "capture_incomplete": []}
-    for path, key in (("/api/teams", "teams"), ("/api/injects", "injects")):
-        r = quotient_api.qget(creds, "admin", admin_jar, path)
-        try:
-            final[key] = json.loads(r.stdout)
-        except Exception:
-            final["capture_incomplete"].append(key)
-            log(f"WARNING: final {key} capture failed: {(r.stdout or '')[:120]}")
-    for team in teams:
-        # Mark team capture incomplete rather than crashing if /api/teams is unreadable.
-        try:
-            tid = quotient_api._team_tid(creds, "admin", admin_jar, team)
-        except Exception as exc:                             # noqa: BLE001
-            final["capture_incomplete"].append(team)
-            final["services"][team] = None
-            log(f"WARNING: {team} capture skipped — /api/teams is unreadable "
-                f"({type(exc).__name__}: {exc})")
-            continue
-        path = f"/api/services/{tid}"
-        r = quotient_api.qget(creds, "admin", admin_jar, path)
-        if quotient_api.json_error(r.stdout):
-            r = quotient_api.qget(creds, team, quotient_api.jar_path(args.run_dir, team), path)
-        core.write_evidence(ev / f"final-services-{team}.json", r.stdout or "")
-        try:
-            final["services"][team] = quotient_api.services_to_rows(json.loads(r.stdout))
-        except Exception:
-            final["services"][team] = None
-            final["capture_incomplete"].append(team)
-            log(f"WARNING: {team} services capture failed: {(r.stdout or '')[:120]}")
-    core.write_evidence(ev / FINAL_SCOREBOARD, json.dumps(final, indent=1))
+    try:
+        teams = scoreboard_monitor._cred_team_names(args, creds)
+        for path, key in (("/api/teams", "teams"), ("/api/injects", "injects")):
+            r = quotient_api.qget(creds, "admin", admin_jar, path)
+            try:
+                final[key] = json.loads(r.stdout)
+            except Exception:
+                final["capture_incomplete"].append(key)
+                log(f"WARNING: final {key} capture failed: {(r.stdout or '')[:120]}")
+        for team in teams:
+            # Mark team capture incomplete rather than crashing if /api/teams is unreadable.
+            try:
+                tid = quotient_api._team_tid(creds, "admin", admin_jar, team)
+            except Exception as exc:                         # noqa: BLE001
+                final["capture_incomplete"].append(team)
+                final["services"][team] = None
+                log(f"WARNING: {team} capture skipped — /api/teams is unreadable "
+                    f"({type(exc).__name__}: {exc})")
+                continue
+            path = f"/api/services/{tid}"
+            r = quotient_api.qget(creds, "admin", admin_jar, path)
+            if quotient_api.json_error(r.stdout):
+                r = quotient_api.qget(creds, team, quotient_api.jar_path(args.run_dir, team), path)
+            core.write_evidence(ev / f"final-services-{team}.json", r.stdout or "")
+            try:
+                final["services"][team] = quotient_api.services_to_rows(json.loads(r.stdout))
+            except Exception:
+                final["services"][team] = None
+                final["capture_incomplete"].append(team)
+                log(f"WARNING: {team} services capture failed: {(r.stdout or '')[:120]}")
+    except Exception:
+        # A capture that dies before writing the dump must still leave one: the report keys
+        # INCOMPLETE off this file, and a missing file read as "nothing to judge".
+        final["capture_incomplete"].append("capture_stage")
+        raise
+    finally:
+        if not (ev / FINAL_SCOREBOARD).exists():
+            core.write_evidence(ev / FINAL_SCOREBOARD, json.dumps(final, indent=1))
     log("final scoreboard dumped to evidence")
 
     # rc and body both checked: a 500 mid-round returned rc 0, so logging pause success

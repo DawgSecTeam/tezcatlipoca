@@ -2,16 +2,21 @@
 
 import contextlib
 import io
+import json
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 _REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(_REPO))
 import deploy  # noqa: E402
 from _deploy_patch import dpatch  # noqa: E402
+from deploy_lib import runner as dl_runner  # noqa: E402
 from infra import gates as dl_gates  # noqa: E402
+from infra import reservations  # noqa: E402
 
 
 SKIP_BANNERS = [
@@ -134,7 +139,7 @@ class Sequencer(unittest.TestCase):
 
 
 class CancelledPrepare(unittest.TestCase):
-    def test_declining_the_prompt_runs_no_phase_and_keeps_the_lock(self):
+    def test_declining_the_prompt_runs_no_phase_and_releases_the_lock(self):
         calls = []
         with tempfile.TemporaryDirectory() as d:
             comp_dir = Path(d)
@@ -144,8 +149,33 @@ class CancelledPrepare(unittest.TestCase):
                 result = deploy.deploy(comp_dir, assume_yes=False)
             self.assertIsNone(result)
             self.assertEqual(calls, [])
-            # The deploy lock is a process-lifetime flock; it stays held here.
-            self.assertIn(str(comp_dir), dl_gates._DEPLOY_LOCKS)
+            # A run that never reached phase 1 built nothing: it must not park the deploy lock
+            # (and the slot ledger) against a co-located range for the rest of the process.
+            self.assertNotIn(str(comp_dir), dl_gates._DEPLOY_LOCKS)
+
+    def test_a_pre_phase_abort_releases_the_attempt_and_reraises(self):
+        with tempfile.TemporaryDirectory() as d:
+            comp_dir = Path(d)
+            with dpatch("prepare", side_effect=SystemExit("preflight refused")), \
+                    mock.patch.object(dl_runner, "release_engine_lock"), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                with self.assertRaises(SystemExit):
+                    deploy.deploy(comp_dir)
+            self.assertNotIn(str(comp_dir), dl_gates._DEPLOY_LOCKS)
+
+    def test_declining_releases_the_real_slot_reservations(self):
+        # The decline happens after run_range_gates claimed the host slots (F-020): the next
+        # co-located deploy must not be refused by a range that was never deployed.
+        with tempfile.TemporaryDirectory() as d:
+            comp_dir = Path(d)
+            ledger = comp_dir / "slot-ledger.json"
+            with mock.patch.dict(os.environ, {"TEZ_SLOT_LEDGER": str(ledger)}), \
+                    dpatch("prepare", return_value=None), \
+                    mock.patch.object(dl_runner, "release_engine_lock"), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                reservations.claim(comp_dir, ["9100", "vmbr101"], run_id="run-abc")
+                deploy.deploy(comp_dir, assume_yes=False)
+            self.assertEqual(json.loads(ledger.read_text()), {})
 
 
 if __name__ == "__main__":

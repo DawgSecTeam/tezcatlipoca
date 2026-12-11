@@ -69,6 +69,8 @@ class Reclaim(unittest.TestCase):
         ])
         self.calls = []
         self._patches = [
+            # no frozen record can live in the suite's ambient comps farm
+            mock.patch("common.comp_paths.visible_comps_roots", return_value=[]),
             mock.patch.object(orphan_ops, "proxmox_api", self.fake),
             mock.patch.object(orphan_ops, "destroy_vm_if_exists", self._destroy),
             mock.patch.object(orphan_ops, "node_bridges",
@@ -146,7 +148,8 @@ class Reclaim(unittest.TestCase):
     def test_it_refuses_when_a_comp_dir_still_owns_the_run(self):
         with tempfile.TemporaryDirectory() as d:
             _comp_dir(d, "comp", "run-aaaa1111")
-            with mock.patch("common.comp_paths.comps_root", return_value=Path(d)):
+            with mock.patch("common.comp_paths.visible_comps_roots",
+                            return_value=[Path(d)]):
                 with self.assertRaises(Refusal) as ctx:
                     orphan_ops.refuse_when_state_exists("comp", "run-aaaa1111")
         self.assertIn("destroy-competition.py --comp-dir", str(ctx.exception))
@@ -215,6 +218,7 @@ class Cli(unittest.TestCase):
         out = []
         with mock.patch("estate.config.require_proxmox_identity"), \
                 mock.patch("teardown.orphan_ops.refuse_when_state_exists"), \
+                mock.patch("teardown.orphan_ops.refuse_frozen_reclaim"), \
                 mock.patch("teardown.orphan_ops.reclaim", return_value=result), \
                 mock.patch("builtins.print", side_effect=lambda *a, **k: out.append(" ".join(map(str, a)))):
             rc = self.mod.orphan_reclaim(args)

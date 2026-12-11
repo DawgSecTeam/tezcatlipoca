@@ -43,7 +43,7 @@ def build_satellite_jumps(ctx, apply_ctx):
     if stages_red(ctx.comp_dir) and sliver_ops.sliver_enabled(ctx.comp_dir):
         callback_ports.update(sliver_ops.transport_ports())
     if c3rberus_ops.selected(ctx.comp_dir):
-        callback_ports = c3rberus_ops.listener_ports(callback_ports)
+        callback_ports = c3rberus_ops.extend_transport_map(callback_ports)
     with timed(ctx.comp_dir, 2, "jump_vms", f"x{len(ctx.placement['satellites'])}"):
         build_jump_vms(ctx.placement, ctx.engine_vmid, engine_build_ctx(ctx), ctx.comp_name,
                        ctx.engine_mgmt_ip,

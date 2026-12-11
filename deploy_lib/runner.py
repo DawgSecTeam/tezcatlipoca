@@ -3,8 +3,18 @@
 from deploy_lib import phases
 from deploy_lib.failure import record_degradations
 from deploy_lib.pause import pause_at_boundary
-from infra.gates import acquire_deploy_lock
+from infra import reservations
+from infra.gates import acquire_deploy_lock, release_deploy_lock
 from deploy_lib.prepare import prepare
+from nakonops.nakon_lock_ops import release_engine_lock
+
+
+def _abandon_attempt(comp_dir):
+    # A run that never reached phase 1 built nothing: its locks and slot claims would block a
+    # co-located range (the ledger TTL is 6h) for a deploy that does not exist.
+    release_engine_lock()
+    reservations.release(comp_dir)
+    release_deploy_lock(comp_dir)
 
 
 def deploy(comp_dir, num_teams=None, assume_yes=False, from_phase=1, scoring_vmid=None,
@@ -15,22 +25,27 @@ def deploy(comp_dir, num_teams=None, assume_yes=False, from_phase=1, scoring_vmi
     # competitions on one node keep their own engine. hold_start likewise lives in the
     # state file (the argument only mints it), so a resume of a held deploy stays held.
     acquire_deploy_lock(comp_dir)
-    ctx = prepare(comp_dir, num_teams=num_teams, assume_yes=assume_yes, from_phase=from_phase,
-                  scoring_vmid=scoring_vmid, team_node=team_node, engine_node=engine_node,
-                  force_from_phase=force_from_phase, nodes_path=nodes_path,
-                  team_identifiers=team_identifiers, engine_mgmt_ip=engine_mgmt_ip,
-                  platform=platform, auto_block=auto_block)
-    if ctx is None:
-        return
+    try:
+        ctx = prepare(comp_dir, num_teams=num_teams, assume_yes=assume_yes,
+                      from_phase=from_phase, scoring_vmid=scoring_vmid, team_node=team_node,
+                      engine_node=engine_node, force_from_phase=force_from_phase,
+                      nodes_path=nodes_path, team_identifiers=team_identifiers,
+                      engine_mgmt_ip=engine_mgmt_ip, platform=platform, auto_block=auto_block)
+        if ctx is None:
+            _abandon_attempt(comp_dir)
+            return
 
-    if replant_goldens:
-        from engine.template_freeze import clear_golden_plant_checkpoints
-        clear_golden_plant_checkpoints(comp_dir)
-        print("  --replant-goldens: golden plant checkpoints cleared")
+        if replant_goldens:
+            from engine.template_freeze import clear_golden_plant_checkpoints
+            clear_golden_plant_checkpoints(comp_dir)
+            print("  --replant-goldens: golden plant checkpoints cleared")
 
-    if hold_start and not ctx.state.get("hold_start"):
-        ctx.state["hold_start"] = True
-        ctx.save_state()
+        if hold_start and not ctx.state.get("hold_start"):
+            ctx.state["hold_start"] = True
+            ctx.save_state()
+    except BaseException:
+        _abandon_attempt(comp_dir)
+        raise
 
     run_pipeline(ctx)
 

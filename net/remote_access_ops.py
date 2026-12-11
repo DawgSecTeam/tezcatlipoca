@@ -4,6 +4,7 @@ import base64
 import fcntl
 import ipaddress
 import json
+import os
 import re
 import subprocess
 import time
@@ -299,16 +300,40 @@ _HS_SSH_ATTEMPTS = 3
 _HS_SSH_RETRY_DELAY = 10
 
 
+def _headscale_known_hosts(host):
+    """Pin the control-plane host key from the profile; a missing pin is a refusal."""
+    key = (config.active().headscale.ssh_host_key or "").strip()
+    if not key:
+        if os.environ.get("TEZ_TEST_OFFLINE"):
+            return None
+        raise SystemExit(
+            "  ERROR: remote access is enabled but headscale.ssh_host_key is not set. Read "
+            "the VPS host key out of band (ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub on "
+            "the host) and put `ssh-ed25519 AAAA...` in the profile; the channel carries the "
+            "headscale control-plane credentials.")
+    kh = Path.home() / ".tezcatlipoca" / "headscale_known_hosts"
+    kh.parent.mkdir(parents=True, exist_ok=True)
+    parts = key.split()
+    entry = f"{host} {parts[0]} {parts[1]}" if len(parts) >= 2 else key
+    write_text_atomic(kh, entry + "\n", mode=0o600)
+    return kh
+
+
 def _hs_ssh(cmd, password, input_text="", timeout=90, check=True, capture=True):
     # `cmd` runs under `sudo -S` with the password on stdin (sysadmin has passworded sudo).
     env = _headscale_env()
-    argv = ["sshpass", "-p", password, "ssh",
-            "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=15",
+    known_hosts = _headscale_known_hosts(env["TEZ_HEADSCALE_SSH_HOST"])
+    strict = (["-o", "StrictHostKeyChecking=yes", "-o", f"UserKnownHostsFile={known_hosts}",
+               "-o", "GlobalKnownHostsFile=/dev/null"] if known_hosts
+              else ["-o", "StrictHostKeyChecking=accept-new"])
+    # sshpass -p puts the password in argv (world-readable /proc/<pid>/cmdline); -e reads SSHPASS.
+    argv = ["sshpass", "-e", "ssh", *strict, "-o", "ConnectTimeout=15",
             f"{env['TEZ_HEADSCALE_SSH_USER']}@{env['TEZ_HEADSCALE_SSH_HOST']}", cmd]
     # Retry SSH transport failures (255) on WAN flaps; fail immediately on auth/command errors.
+    sshpass_env = {**os.environ, "SSHPASS": password}
     for attempt in range(1, _HS_SSH_ATTEMPTS + 1):
         r = subprocess.run(argv, input=input_text, text=capture, capture_output=capture,
-                           timeout=timeout, check=False)
+                           timeout=timeout, check=False, env=sshpass_env)
         if r.returncode == 0 or r.returncode != 255 or attempt == _HS_SSH_ATTEMPTS:
             break
         time.sleep(_HS_SSH_RETRY_DELAY)

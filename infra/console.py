@@ -41,6 +41,24 @@ def vncproxy_mint(endpoint, token, pve_node, vmid, fingerprint=None, timeout=30)
     return {"port": int(data["port"]), "ticket": str(data["ticket"])}
 
 
+def _wss_sslopt(ca_bundle):
+    import ssl
+    if ca_bundle:
+        return {"cert_reqs": ssl.CERT_REQUIRED, "ca_certs": ca_bundle, "check_hostname": True}
+    return {"cert_reqs": ssl.CERT_NONE, "check_hostname": False}
+
+
+def _verify_peer_fingerprint(ws, fingerprint):
+    import hashlib
+    der = ws.sock.getpeercert(binary_form=True) if getattr(ws, "sock", None) else None
+    if not der:
+        raise OSError("console TLS peer presented no certificate")
+    digest = hashlib.sha256(der).hexdigest()
+    if digest != fingerprint.replace(":", "").replace(" ", "").lower():
+        raise OSError("console TLS peer certificate fingerprint does not match "
+                      "proxmox.tls_fingerprint (the API pin is not valid for this WSS path)")
+
+
 def vnc_screenshot(endpoint, token, pve_node, vmid, out_path, fingerprint=None):
     """PNG of a VM's VGA console via vncwebsocket (raw RFB 3.3), reads buffered across frames."""
     import ssl
@@ -51,13 +69,25 @@ def vnc_screenshot(endpoint, token, pve_node, vmid, out_path, fingerprint=None):
     from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
     from PIL import Image
 
+    fp = (fingerprint or config.active().proxmox.tls_fingerprint or "").strip()
+    ca = (config.active().proxmox.ca_bundle or "").strip()
+    if not (fp or ca):
+        raise config.ConfigError(
+            "refusing an unauthenticated console TLS connection: set "
+            "proxmox.tls_fingerprint or proxmox.ca_bundle in the profile.")
     d = vncproxy_mint(endpoint, token, pve_node, vmid, fingerprint=fingerprint)
     host = endpoint.split("//")[1].split(":")[0]
     ws = websocket.create_connection(
         f"wss://{host}:8006/api2/json/nodes/{pve_node}/qemu/{int(vmid)}/vncwebsocket"
         f"?port={d['port']}&vncticket={quote(d['ticket'], safe='')}",
         header={"Authorization": f"PVEAPIToken={token}"},
-        sslopt={"cert_reqs": ssl.CERT_NONE}, timeout=60)
+        sslopt=_wss_sslopt(ca), timeout=60)
+    try:
+        if fp:
+            _verify_peer_fingerprint(ws, fp)
+    except Exception:
+        ws.close()
+        raise
     pending = bytearray()
 
     def rx(n):

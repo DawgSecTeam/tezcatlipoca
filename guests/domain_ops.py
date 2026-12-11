@@ -2,6 +2,7 @@
 
 import contextlib
 import json
+import shlex
 import time
 from pathlib import Path
 
@@ -19,7 +20,7 @@ from common.windows_ops import (
 )
 from common.ssh_ops import ssh_via_gateway
 from common.timing import timed
-from common.utils import PRINT_LOCK, compfile_value, run_concurrent
+from common.utils import PRINT_LOCK, compfile_value, ps_quote, run_concurrent
 from estate import config
 
 
@@ -32,6 +33,20 @@ def team_domain(comp_dir, identifier):
     prefix = compfile_value(Path(comp_dir) / "Compfile", "domain_prefix", "team")
     suffix = compfile_value(Path(comp_dir) / "Compfile", "domain_suffix", ".local")
     return f"{prefix}{identifier}{suffix}"
+
+
+def _realm_probe_cmd(domain):
+# The whole grep pattern is quoted as one word: a quote, space or ';' in the domain must stay
+# inside the regex, not become shell command text (Compfile values are competition-authored).
+    pattern = shlex.quote(f"domain-name: *{domain}")
+    return f"realm list 2>/dev/null | grep -qi {pattern} && echo JOINED || echo NOT"
+
+
+def _disable_complexity_script(domain):
+# PowerShell single-quoted literal (ps_quote doubles the quote): a double-quoted form would
+# expand $() / backticks out of a competition-authored domain.
+    return (f"Set-ADDefaultDomainPasswordPolicy -Identity {ps_quote(domain)} "
+            "-ComplexityEnabled $false")
 
 
 def _dc_promoted(node, dc_vmid, domain, marker_present, *, engine_ctx=None, box_ip=None,
@@ -75,9 +90,7 @@ def _probe_joined(node, member_box, member_vmid, domain, *, member_ip=None, engi
     if (engine_ctx or {}).get("platform") != "gcp":
         try:
             rc, out, _ = guest_agent_exec_root(
-                node, member_vmid,
-                f"realm list 2>/dev/null | grep -qi 'domain-name: *{domain}' "
-                f"&& echo JOINED || echo NOT", timeout=60)
+                node, member_vmid, _realm_probe_cmd(domain), timeout=60)
             if "JOINED" in (out or ""):
                 return True
         except Exception as e:
@@ -87,9 +100,8 @@ def _probe_joined(node, member_box, member_vmid, domain, *, member_ip=None, engi
     if member_ip and engine_ctx:
         try:
             r = ssh_via_gateway(
-                engine_ctx, member_ip,
-                f"realm list 2>/dev/null | grep -qi 'domain-name: *{domain}' "
-                f"&& echo JOINED || echo NOT", timeout=60, user=box_user or "ubuntu")
+                engine_ctx, member_ip, _realm_probe_cmd(domain), timeout=60,
+                user=box_user or "ubuntu")
             return "JOINED" in (r.stdout or "")
         except Exception as e:
             print(f"      (membership probe failed over SSH too: {e})")
@@ -276,8 +288,7 @@ def deploy_domain_configs(teams, boxes, comp_dir, nakon_config_path, key, scorin
                         with PRINT_LOCK:
                             print(f"  [{team_key}] packet passwords break AD complexity — "
                                   f"disabling ComplexityEnabled on {domain}")
-                        script = (f"Set-ADDefaultDomainPasswordPolicy -Identity {domain} "
-                                  "-ComplexityEnabled $false")
+                        script = _disable_complexity_script(domain)
                         if gcp:
                             ssh_windows(engine_ctx, dc_ip, script, user=box_user, timeout=120)
                         else:

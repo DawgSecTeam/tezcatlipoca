@@ -43,6 +43,9 @@ def existing_keys(comp_dir):
 
 
 def resolve_test(comp_dir, key):
+    from .paths import valid_test_key
+    if not valid_test_key(key):
+        return None, f"invalid test-folder key {key!r} (one path component, no '..')"
     path = ao.test_dir(comp_dir, key)
     if path.is_dir():
         return path, None

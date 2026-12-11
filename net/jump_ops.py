@@ -1,5 +1,6 @@
 """Per-satellite jump/router VM: build, configure, verify."""
 
+import base64
 import secrets
 import shlex
 import subprocess
@@ -11,8 +12,9 @@ from net.jump_rules import (APT_CACHER_PORT, JUMP_TAGS_EXTRA, jump_rules, jump_s
 from infra.guest_exec import wait_for_guest_agent
 from infra.client import cluster_vms_for, proxmox_api, wait_for_proxmox_task
 from infra.lifecycle import start_vm, vm_status
-from infra.ownership import clone_marker, destroy_vm_if_exists, gc_orphan_volumes
-from common.ssh_ops import DEFAULT_KNOWN_HOSTS, forget_engine_host_key
+from infra.ownership import (clone_marker, destroy_vm_if_exists, gc_orphan_volumes,
+                             marker_in_description)
+from common.ssh_ops import DEFAULT_KNOWN_HOSTS, pin_host_key
 from common.utils import PRINT_LOCK, run_concurrent
 from multinode.placement_record import resolved_mgmt_bridge
 from estate import config
@@ -78,6 +80,15 @@ def wait_jump_ready(node, vmid, ip, user, key_path, expected_key, timeout=900):
         time.sleep(10)
     else:
         return False
+    # The fresh clone's host key is new at this IP; read it over the guest-agent channel and pin
+    # it before the first SSH, so accept-new is not a blind first-trust gamble on the shared LAN.
+    try:
+        rc, host_key, _ = guest_agent_exec_root(
+            node, vmid, "cat /etc/ssh/ssh_host_ed25519_key.pub", timeout=30, shell="sh")
+        if rc == 0 and (host_key or "").strip().startswith("ssh-"):
+            pin_host_key(ip, host_key.strip())
+    except Exception:
+        pass
     ssh_deadline = time.time() + 120
     while time.time() < ssh_deadline:
         try:
@@ -88,6 +99,74 @@ def wait_jump_ready(node, vmid, ip, user, key_path, expected_key, timeout=900):
             pass
         time.sleep(5)
     return False
+
+
+JUMP_REASSERT = "/usr/local/sbin/range-jump-firewall.sh"
+JUMP_PERIODIC = "/etc/periodic/1min/range-jump-firewall"
+
+
+def jump_reassert_script(rules):
+    """Root-run re-assert: the rules are baked in, so a lost rules.v4 cannot un-firewall.
+
+    Installed on every jump: a reboot or a flaky apt used to leave kernel FORWARD ACCEPT
+    with nothing to heal it until a verify-time probe happened to notice (F-080).
+    """
+    return ("#!/bin/sh\n"
+            "set -u\n"
+            "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n"
+            "export PATH\n"
+            f"printf '%s' {shlex.quote(rules)} | iptables-restore || exit 1\n"
+            "printf 'net.ipv4.ip_forward=1\\nnet.ipv4.conf.all.rp_filter=2\\n"
+            "net.ipv4.conf.default.rp_filter=2\\n' > /etc/sysctl.d/99-jump.conf\n"
+            "sysctl -p /etc/sysctl.d/99-jump.conf > /dev/null\n")
+
+
+def jump_reassert_units():
+    """Debian: systemd oneshot + 30 s timer, the engine's range-firewall pattern."""
+    service = ("[Unit]\n"
+               "Description=Re-assert satellite-jump forwarding/NAT (a reboot or apt drop it)\n"
+               "\n"
+               "[Service]\n"
+               "Type=oneshot\n"
+               f"ExecStart={JUMP_REASSERT}\n")
+    timer = ("[Unit]\n"
+             "Description=Periodically re-assert satellite-jump forwarding/NAT\n"
+             "\n"
+             "[Timer]\n"
+             "OnBootSec=30\n"
+             "OnUnitActiveSec=30\n"
+             "\n"
+             "[Install]\n"
+             "WantedBy=timers.target\n")
+    return service, timer
+
+
+def _write_remote_file(path, content, mode="755"):
+    b64 = base64.b64encode(content.encode()).decode()
+    return f"printf '%s' '{b64}' | base64 -d | sudo tee {path} > /dev/null && sudo chmod {mode} {path}"
+
+
+def _install_jump_reassert(rules):
+    """Write the re-assert script plus its scheduler on this jump (Debian or Alpine)."""
+    script = jump_reassert_script(rules)
+    service, timer = jump_reassert_units()
+    return [
+        _write_remote_file(JUMP_REASSERT, script, mode="755"),
+        _write_remote_file("/etc/systemd/system/range-jump-firewall.service", service, mode="644"),
+        _write_remote_file("/etc/systemd/system/range-jump-firewall.timer", timer, mode="644"),
+        "sudo systemctl daemon-reload",
+        "sudo systemctl enable --now range-jump-firewall.timer",
+    ]
+
+
+def _install_jump_periodic(rules):
+    """Alpine: busybox crond's 1-minute periodic script (no systemd on the jump)."""
+    return [
+        "sudo mkdir -p /etc/periodic/1min",
+        _write_remote_file(JUMP_PERIODIC, jump_reassert_script(rules), mode="755"),
+        "sudo rc-update show default | grep -qw crond || sudo rc-update add crond default",
+        "sudo rc-service crond status >/dev/null 2>&1 || sudo rc-service crond start",
+    ]
 
 
 def configure_jump(ip, user, key_path, team_identifiers, engine_mgmt_ip,
@@ -107,8 +186,9 @@ def configure_jump(ip, user, key_path, team_identifiers, engine_mgmt_ip,
             f"printf '%s' {quoted} | sudo tee /etc/iptables/rules.v4 > /dev/null",
             "sudo iptables-restore < /etc/iptables/rules.v4",
             "sudo rc-service iptables save",
-            "sudo rc-update add iptables default || true",
+            "sudo rc-update show default | grep -qw iptables || sudo rc-update add iptables default",
             jump_sysctl_script(),
+            *_install_jump_periodic(rules),
         ]
     else:
         # Debian: SSH non-login PATH lacks /usr/sbin; static-ip cloud-init may leave no resolver.
@@ -123,10 +203,11 @@ def configure_jump(ip, user, key_path, team_identifiers, engine_mgmt_ip,
             f"printf '%s' {quoted} | sudo tee /etc/iptables/rules.v4 > /dev/null",
             path + "sudo iptables-restore < /etc/iptables/rules.v4",
             path + "sudo DEBIAN_FRONTEND=noninteractive sudo apt-get install -y -qq "
-            "iptables-persistent >/dev/null 2>&1 || true",
-            path + "sudo systemctl enable --now netfilter-persistent >/dev/null 2>&1 || true; "
-            "sudo iptables-restore < /etc/iptables/rules.v4",
+            "iptables-persistent",
+            path + "sudo systemctl enable --now netfilter-persistent",
+            path + "sudo iptables-restore < /etc/iptables/rules.v4",
             path + jump_sysctl_script(),
+            *[path + cmd for cmd in _install_jump_reassert(rules)],
         ]
     for cmd in cmds:
         r = _jump_ssh(ip, user, key_path, cmd, timeout=180)
@@ -178,7 +259,7 @@ def _build_one(rec, sat, vmid, team_ids, ctx, comp_name, engine_mgmt_ip, engine_
     reuse = False
     try:
         cfg0 = proxmox_api("GET", f"/nodes/{node}/qemu/{vmid}/config")["data"]
-        reuse = (clone_marker(comp_name) in str(cfg0.get("description") or "")
+        reuse = (marker_in_description(cfg0.get("description"), comp_name)
                  and vm_status(node, vmid) == "running")
     except Exception:
         reuse = False
@@ -240,8 +321,6 @@ def _build_one(rec, sat, vmid, team_ids, ctx, comp_name, engine_mgmt_ip, engine_
         if not wait_for_guest_agent(node, vmid, timeout=180):
             _log("    WARNING: jump agent not answering (cloud-init may still be running)")
     user = ctx.get("vm_username", "sysadmin")
-    # Clones regenerate host keys; the prior jump's pin at this IP makes accept-new refuse.
-    forget_engine_host_key(sat["jump_mgmt_ip"])
     if not wait_jump_ready(node, vmid, sat["jump_mgmt_ip"], user, ctx["ssh_key_path"],
                            config.active().ssh.public_key):
         raise RuntimeError(f"jump {vm_name} on '{node}' never came up on SSH at "

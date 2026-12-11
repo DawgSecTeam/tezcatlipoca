@@ -61,11 +61,11 @@ def credlist_literal(box_creds):
 
 
 def assert_model_served(base_url, model):
-    """Refuse a model id the endpoint does not advertise.
+    """Refuse unless the endpoint advertises `model`.
 
     A backend name sent to the gateway (`k2-horizon-7b` vs the group `k2`) staged fine and
     then every blue cycle died rc=1 `Invalid model name` — an empty room discovered after T0.
-    A transient read failure only warns: the cycles will surface it.
+    Fail closed: an unreadable or empty model list is not proof the model is served.
     """
     import json
     import urllib.request
@@ -78,16 +78,26 @@ def assert_model_served(base_url, model):
         with urllib.request.urlopen(request, timeout=15) as response:
             ids = {m.get("id") for m in (json.load(response).get("data") or [])}
     except (OSError, ValueError) as exc:
-        log(f"WARNING: could not read {base_url}/models ({exc}) — model id unchecked")
-        return
-    if ids and model not in ids:
+        raise SystemExit(
+            f"  ERROR: cannot read {base_url}/models ({exc}) — refusing to stage a model "
+            f"this preflight cannot verify. Fix the endpoint/key, then re-run.")
+    if not ids:
+        raise SystemExit(
+            f"  ERROR: {base_url}/models advertised no models — refusing to stage "
+            f"{model!r} against a backend that proves nothing. Fix the endpoint or pass "
+            f"its own model id.")
+    if model not in ids:
         raise SystemExit(
             f"blue model {model!r} is not served by {base_url} (served: {', '.join(sorted(ids))}) "
             "— pass the endpoint's own model id (a gateway groups models under its own names)")
 
 
 def preflight_blue_models(args):
-    """Refuse a model id the endpoint does not serve, before any blue workdir exists."""
+    """Refuse any (endpoint, model) pair the endpoints do not serve, before blue workdirs exist.
+
+    The red model rides the same gateway and is probed too: it was only checked for
+    reachability after staging, so a bad red model id surfaced mid-event.
+    """
     seen = set()
     for n in range(1, args.teams + 1):
         base_url, blue_model = endpoints.blue_ep(args, n)
@@ -95,6 +105,9 @@ def preflight_blue_models(args):
         if pair not in seen:
             assert_model_served(base_url, blue_model)
             seen.add(pair)
+    red_pair = (getattr(args, "llm_base_url", None), getattr(args, "red_model", None))
+    if all(red_pair) and red_pair not in seen:
+        assert_model_served(*red_pair)
 
 
 # The blue kit real CDE defenders carry: configured via knobs.blue_kit_repo / TEZ_BLUE_KIT_REPO.

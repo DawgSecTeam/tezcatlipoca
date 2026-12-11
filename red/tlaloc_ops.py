@@ -4,6 +4,7 @@ import io
 import json
 import os
 import secrets
+import shlex
 import subprocess
 import tarfile
 from pathlib import Path
@@ -49,7 +50,7 @@ def comp_prep_remote_command(transports="all"):
     """Runs ON red01, where the operator profile and the target intel live."""
     return (f"sudo -n rm -rf /root/.sliver/slivers && cd {INSTALL_DIR} && "
             f"sudo -n python3 -m tlaloc --config {CONFIG_PATH} "
-            f"--comp {INTEL_DIR} c2-prep --transports {transports}")
+            f"--comp {INTEL_DIR} c2-prep --transports {shlex.quote(str(transports))}")
 
 
 def listeners_command():
@@ -233,7 +234,10 @@ def stage_red01(ssh_key, red_ip, comp_dir, *, runner=None, timeout=600, c2=False
         source = comp_dir / name
         if not source.exists():
             continue
-        remote_put = f"sudo -n tee {INTEL_DIR}/{name} >/dev/null"
+        # tee creates the file with its default 0644: these carry every team/box password and
+        # the engine admin password, and any non-root context on red01 could read them.
+        remote_put = (f"sudo -n tee {INTEL_DIR}/{name} >/dev/null && "
+                      f"sudo -n chmod 600 {INTEL_DIR}/{name}")
         proc = runner(ssh_argv(ssh_key, red_ip, remote_put),
                       input=source.read_bytes(), text=False, timeout=timeout)
         if proc.returncode != 0:
@@ -244,8 +248,9 @@ def stage_red01(ssh_key, red_ip, comp_dir, *, runner=None, timeout=600, c2=False
         source = comp_dir / red_yaml
         if not source.is_file():
             raise RuntimeError(f"Compfile red_yaml {red_yaml!r} is missing from {comp_dir}")
+        staged = shlex.quote(f"{INTEL_DIR}/{red_yaml}")
         proc = runner(ssh_argv(ssh_key, red_ip,
-                               f"sudo -n tee {INTEL_DIR}/{red_yaml} >/dev/null"),
+                               f"sudo -n tee {staged} >/dev/null && sudo -n chmod 600 {staged}"),
                       input=source.read_bytes(), text=False, timeout=timeout)
         if proc.returncode != 0:
             raise RuntimeError(f"pushing {red_yaml} failed: {_tail(proc)}")
@@ -294,12 +299,16 @@ def push_llm_env(ssh_key, red_ip, api_key, *, runner=None, timeout=120):
 def install_unit(ssh_key, red_ip, *, runner=None, timeout=180, enable=True):
     # An enabled-but-stopped unit is not a hold: the next boot starts red on its own. A
     # prepared range carries a snapshot of this disk, so the held state has to be disabled —
-    # and whoever opens the event enables it as it starts (round 2 of a kept range: the reset
-    # reboot ran the day-0 seed before the arm did).
-    state = "enable" if enable else "disable"
-    remote = (f"sudo -n tee /etc/systemd/system/{UNIT} < {INSTALL_DIR}/systemd/"
-              f"{UNIT_SRC.name} >/dev/null && sudo -n systemctl daemon-reload && "
-              f"sudo -n systemctl {state} {UNIT}")
+    # and stopped: disabling alone leaves a loop that was already running armed.
+    if enable:
+        remote = (f"sudo -n tee /etc/systemd/system/{UNIT} < {INSTALL_DIR}/systemd/"
+                  f"{UNIT_SRC.name} >/dev/null && sudo -n systemctl daemon-reload && "
+                  f"sudo -n systemctl enable {UNIT}")
+    else:
+        remote = (f"if sudo -n tee /etc/systemd/system/{UNIT} < {INSTALL_DIR}/systemd/"
+                  f"{UNIT_SRC.name} >/dev/null && sudo -n systemctl daemon-reload && "
+                  f"sudo -n systemctl disable {UNIT} && sudo -n systemctl stop {UNIT}; then "
+                  f"! sudo -n systemctl is-active --quiet {UNIT}; else exit 1; fi")
     proc = _ssh_run(ssh_key, red_ip, remote, runner=runner, timeout=timeout)
     if getattr(proc, "returncode", 1) != 0:
         raise RuntimeError(f"installing {UNIT} failed: {_tail(proc)}")
@@ -313,17 +322,27 @@ def seed_via_red01(ssh_key, red_ip, *, runner=None, timeout=5400):
     return {"ok": True}
 
 
+def unit_active(ssh_key, red_ip, *, runner=None, timeout=30):
+    """Whether the loop is live right now — the state document's flag is not evidence."""
+    proc = _ssh_run(ssh_key, red_ip, f"sudo -n systemctl is-active --quiet {UNIT}",
+                    runner=runner, timeout=timeout)
+    return getattr(proc, "returncode", 1) == 0
+
+
 def hold_unit(ssh_key, red_ip, *, runner=None, timeout=180):
-    """Stop red01's loop AND take it out of the boot sequence.
+    """Stop red01's loop, take it out of the boot sequence, and prove the live unit is down.
 
     A reset's contract is an unarmed range, and it cannot entrust that to whatever enablement
     the restore point happens to carry: an enabled unit answers the reset's own reboot by arming
     the range with no event to belong to.
     """
-    remote = f"sudo -n systemctl stop {UNIT}; sudo -n systemctl disable {UNIT}"
+    remote = (f"sudo -n systemctl stop {UNIT}; sudo -n systemctl disable {UNIT} || exit 1; "
+              f"st=$(sudo -n systemctl is-active {UNIT}); "
+              f'[ "$st" = inactive ] || [ "$st" = failed ]')
     proc = _ssh_run(ssh_key, red_ip, remote, runner=runner, timeout=timeout)
     if getattr(proc, "returncode", 1) != 0:
-        raise RuntimeError(f"holding {UNIT} on {red_ip} failed: {_tail(proc)}")
+        raise RuntimeError(f"holding {UNIT} on {red_ip} failed (still active or not stopped): "
+                           f"{_tail(proc)}")
     return {"ok": True}
 
 

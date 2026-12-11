@@ -37,8 +37,10 @@ def ctx_for(tmp_path, ssh, clock=0.6, windows=False, dry_run=False, c2=None):
     ctx.world.meta["event_start"] = (ctx.now()
                                      - clock * ctx.cfg["red"]["duration_min"] * 60)
     ctx.world.save()
-    ctx.policy = Policy(ctx.cfg, ctx.world, ctx.intel, sensors=ctx.sensors,
-                        rng=ctx.rng)
+    policy = Policy(ctx.cfg, ctx.world, ctx.intel, sensors=ctx.sensors,
+                    rng=ctx.rng)
+    policy.update_counts({t["team"]: (5, 0) for t in ctx.intel.teams()})
+    ctx.policy = policy
     return ctx
 
 

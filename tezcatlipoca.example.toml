@@ -11,8 +11,12 @@ datastore = "CHANGEME"
 template_vm_id = 0
 # api_token is read from $TEZ_PROXMOX_API_TOKEN.
 mgmt_bridge = "vmbr0"
-# Pin the pveproxy certificate instead of accepting a self-signed one (set one):
-# tls_fingerprint = "AA:BB:CC:DD:..."
+# REQUIRED: one of these authenticates the estate API (the token is near-root and every box
+# password crosses this channel). The deploy refuses to run without a pin or CA bundle.
+# Read the certificate's sha256 with:
+#   openssl s_client -connect HOST:8006 </dev/null 2>/dev/null | openssl x509 -fingerprint -sha256 -noout
+tls_fingerprint = "AA:BB:CC:DD:..."
+# Or pin the cluster's CA instead:
 # ca_bundle = "/etc/pve/pve-root-ca.pem"
 
 [ssh]
@@ -61,6 +65,9 @@ username = "sysadmin"
 # ssh_host = "203.0.113.10"
 # ssh_user = "sysadmin"
 # ssh_password = ""
+# REQUIRED with password SSH: the VPS host key ("ssh-ed25519 AAAA..."), read out of band.
+# Without it the control-plane channel would be an unauthenticated first contact.
+# ssh_host_key = "ssh-ed25519 AAAA..."
 # infra_user = "cyberrange-infra"
 # key_ttl = "72h"
 

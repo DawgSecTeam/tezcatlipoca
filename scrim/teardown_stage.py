@@ -142,6 +142,7 @@ def stage_teardown(args, creds=None):
         # unreachable red01 is recorded as `unreachable` in collection.json.
         collected = test_folder.collect_run_artifacts(args)
         test_folder.write_interaction_report(args)
+        red_link.clear_red_staging(args)
     # OUT BEFORE THE WRECKING BALL: the comp workspace holding the test folder is the very
     # thing destroy deletes next, so flush while the range is still up and the tree complete.
     flush_evidence(args)

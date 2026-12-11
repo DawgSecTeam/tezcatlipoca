@@ -130,6 +130,37 @@ class DropUnplantableBare(unittest.TestCase):
 
 
 
+class DenylistNormalization(unittest.TestCase):
+    # The list is authored in its own casing; a pin typed in another case (or padded)
+    # must still match instead of slipping through to a live deploy.
+    def test_validate_profile_matches_case_and_whitespace_variants(self):
+        for pin in ("Mssql", "mssql", " MSSQL "):
+            with self.subTest(pin=pin):
+                errors = validate_profile({
+                    "event": {"comp_id": "pkt-broken", "name": "Broken Pin",
+                              "scenario": "scenario line", "difficulty": 1},
+                    "boxes": [{"name": "win01", "template": "base-windows-server",
+                               "last_octet": 2, "fidelity": "exact"}],
+                    "services": [{"box": "win01", "name": "SQL", "port": 1433,
+                                  "pin": pin, "display": "sql", "fidelity": "exact"}],
+                })
+                self.assertTrue(any("known-broken" in e and pin in e for e in errors),
+                                errors)
+
+    def test_nakon_gate_matches_case_variant(self):
+        with self.assertRaises(SystemExit):
+            nakon_pin_ops._validate_known_broken_pins(
+                [{"name": "mailenable-CLEARTEXT-mail-win", "vars": {}}],
+                "pins for 'web01'")
+
+    def test_bare_pin_drop_matches_case_variant(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            kept = nakon_pin_ops._drop_unplantable_bare(
+                ["MSSQL", "apache"], "fresh selection for 'win01'")
+        self.assertEqual(kept, ["apache"])
+
+
 class PacketCompilerGate(unittest.TestCase):
     def test_packet_pinning_a_broken_config_fails_validate(self):
         profile = {

@@ -154,7 +154,14 @@ def destroy_estate(state, *, full=True, nodes=None, keep_red=False, log=print):
     refused, skipped, killed, kept = [], [], [], []
     # Snapshot BEFORE the tiers forget their entries: the unrecorded-bridge sweep below reads
     # `state.resources()`, which is empty by then (and the node list is needed either way).
-    recorded_nodes = sorted({r["node"] for r in state.resources() if r.get("node")})
+    # The deploy's recorded node and every placement node are part of that scope: a bridge
+    # created just before a crash on a satellite has no row to name its node (F-082).
+    recorded_nodes = {r["node"] for r in state.resources() if r.get("node")}
+    if identity.get("node"):
+        recorded_nodes.add(identity["node"])
+    for rec in ((state.data.get("placement") or {}).get("nodes") or {}).values():
+        if isinstance(rec, dict) and rec.get("node"):
+            recorded_nodes.add(rec["node"])
     for tier in TIERS:
         for kind in tier:
             if keep_red and kind in _KEEP_RED_KINDS:
@@ -179,9 +186,10 @@ def destroy_estate(state, *, full=True, nodes=None, keep_red=False, log=print):
             refused += tier_refused
             skipped += tier_skipped
             kept += tier_kept
-    # A bridge created but never recorded (the state write failed) is still ours if its comment proves it.
-    sweep_nodes = nodes if nodes is not None else recorded_nodes
-    for node in sweep_nodes if run_id else []:
+    # A bridge created but never recorded (the state write failed) is still ours if its comment
+    # proves it — on EVERY node the deploy recorded, not only the ambient one.
+    sweep_nodes = sorted(recorded_nodes | set(nodes or ()))
+    for node in (sweep_nodes if run_id else []):
         for iface, comment in node_bridges(node).items():
             if not iface.startswith("vmbr") or not bridge_owned_by(
                     comment, comp_name, run_id):

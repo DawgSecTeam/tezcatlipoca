@@ -1,4 +1,5 @@
 from pathlib import Path
+import os
 
 from scrim import core
 
@@ -110,9 +111,22 @@ def comp_arg(comp):
         return str(Path(comp))
 
 
+ADMIN_PW_ENV = "TEZ_VERIFY_ADMIN_PASSWORD"
+
+
 def verify_cmd(comp, creds, *extra):
-    # Use --opt=value because URL-safe passwords can start with "-".
     return [core.local_python(), "verify-competition.py", comp_arg(comp),
             "--engine-ip", creds["ENGINE_IP"],
-            f"--admin-password={creds['ADMIN_PW']}",
             *extra, *_verify_flags(comp)]
+
+
+def verify_env(creds):
+    """The verify child's environment, carrying the admin password.
+
+    It used to ride the child argv (--admin-password=…) where /proc/<pid>/cmdline exposes it;
+    verify-competition reads TEZ_VERIFY_ADMIN_PASSWORD instead, which only that child gets.
+    """
+    password = creds.get("ADMIN_PW")
+    if not password:
+        return None
+    return {**os.environ, ADMIN_PW_ENV: password}

@@ -39,14 +39,41 @@ def finalize(test_path, *, manifest=None):
 
 # The staging scrim/red_link.pull_red_state does for the harness: /var/lib/tlaloc is 0600 root
 # and the collector scp's as the box user, so an unstaged target records absent — and for a dead
-# harness this collection is the only copy of what red planted.
-_STAGE_CMD = ("sudo -n mkdir -p /tmp/ba && sudo -n chmod 755 /tmp/ba; "
+# harness this collection is the only copy of what red planted. The copies (incl. red's 0600
+# organizer report) are 0600 in a 0700 dir, owned by the collector's ssh user: another non-root
+# context on red01 must not be able to read them (F-058).
+_STAGE_CMD = ("sudo -n mkdir -p /tmp/ba && sudo -n chmod 700 /tmp/ba; "
               "for f in world.json events.jsonl report.md report-secrets.md "
               "restore-table.json; do "
               "sudo -n cp /var/lib/tlaloc/$f /tmp/ba/$f 2>/dev/null; done; "
               "sudo -n cp /var/lib/tlaloc/intel/red/manifest.json /tmp/ba/manifest.json "
               "2>/dev/null; "
-              "sudo -n chmod 644 /tmp/ba/* 2>/dev/null; true")
+              "sudo -n chmod 600 /tmp/ba/* 2>/dev/null; "
+              "sudo -n chown -R $(id -u):$(id -g) /tmp/ba; true")
+
+
+def clear_red_staging(manifest, timeout=30):
+# Best effort: red01 may already be gone. Only root and the collector's ssh user could read
+# the staging, but it must not outlive the collection that consumed it.
+    import shutil
+    import subprocess
+
+    red = ((manifest.get("agents") or {}).get("red") or {})
+    spec = red.get("ssh") or {}
+    host = spec.get("host") or red.get("ip")
+    if not host:
+        return False
+    argv = [shutil.which("ssh") or "ssh",
+            "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
+            "-o", "ConnectTimeout=15", "-i", spec.get("key") or str(REPO / "proxmox")]
+    if spec.get("jump"):
+        argv += ["-o", spec["jump"]]
+    argv += [f"{spec.get('user') or 'sysadmin'}@{host}", "sudo -n rm -rf /tmp/ba"]
+    try:
+        return subprocess.run(argv, capture_output=True, text=True, timeout=timeout,
+                              check=False).returncode == 0
+    except Exception:                                        # noqa: BLE001 - best effort
+        return False
 
 
 def stage_red_artifacts(manifest, timeout=75):
@@ -124,6 +151,9 @@ def collect_for_teardown(comp_dir, *, run_id=None, teams=None, boxes=None, node=
         echo("  Retrying the transfers that failed...")
         collection = collect(path, plan_targets(manifest, comp_dir=comp_dir),
                              transport=transport, timeout=timeout)
+    # Once the collector has its copies, remove the staged originals: they hold red's organizer
+    # report and must not wait for red01's destruction (a kept range would keep them).
+    clear_red_staging(manifest)
     # The verdict and gate table come from scrim-report.py, which reads only the run dir (no
     # network, no API). The harness normally runs it; teardown runs it for a dead harness —
     # otherwise a collected INTERACTION.md nobody parsed leaves REPORT.md verdict-less.

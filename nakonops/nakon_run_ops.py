@@ -65,6 +65,56 @@ def _machines_from_line(line):
     return machines if isinstance(machines, list) else None
 
 
+def _nakon_hashing():
+    """nakon's own canonical hashing (vendor/nakon), imported from the operator checkout."""
+    import sys
+    root = str(Path(__file__).resolve().parents[1] / NAKON_DIR)
+    if root not in sys.path:
+        sys.path.insert(0, root)
+    from nakon.hashing import bundle_id, sha256_file, short
+    return bundle_id, sha256_file, short
+
+
+def _verify_bundle(bundle):
+    """Refuse a bundle whose manifest does not describe its own content (F-057).
+
+    The build records `tarball_sha256` and derives the directory name from `bundle_id`, but
+    deploy trusted the manifest: a cached bundle poisoned on disk, or a cross-process build
+    race (the builder's only lock is an in-process threading.Lock), planted unchanged.
+    """
+    path = Path(bundle)
+    try:
+        manifest = json.loads((path / "manifest.json").read_text())
+    except (OSError, ValueError) as e:
+        raise RuntimeError(f"nakon bundle {path} has no readable manifest.json: {e}") from e
+    try:
+        bundle_id, sha256_file, short = _nakon_hashing()
+    except ImportError as e:
+        raise RuntimeError(
+            f"cannot verify nakon bundle {path}: vendor/nakon is not installed ({e})") from e
+    try:
+        plans = {plan_id: json.loads((path / entry["dir"] / "plan.json").read_text())
+                 for plan_id, entry in manifest["plans"].items()}
+        changed = [entry["tarball"] for entry in manifest["plans"].values()
+                   if not (path / entry["tarball"]).is_file()
+                   or sha256_file(path / entry["tarball"]) != entry["tarball_sha256"]]
+        requests = {key: entry["plan_id"] for key, entry in manifest["requests"].items()}
+    except (KeyError, OSError, ValueError) as e:
+        raise RuntimeError(f"nakon bundle {path} is malformed: {e}") from e
+    if changed:
+        raise RuntimeError(
+            f"nakon bundle {path}: tarball(s) {', '.join(changed)} do not match their "
+            f"recorded sha256 — refusing to deploy a modified/poisoned bundle")
+    if bundle_id(plans, requests) != manifest["bundle_id"]:
+        raise RuntimeError(
+            f"nakon bundle {path}: bundle_id does not recompute from its own plans and "
+            f"request map — refusing to deploy a modified/poisoned bundle")
+    if path.name != short(manifest["bundle_id"], 16):
+        raise RuntimeError(
+            f"nakon bundle {path}: directory name is not short(bundle_id, 16) — refusing "
+            f"a bundle that does not sit at its content address")
+
+
 def run_nakon(key, scoring_user, scoring_ip, bundle, config_path, only=None, timeout=2400,
               strict=True, jobs=1, run_tag=None):
     # jobs > 1 is safe because per-machine plant work in nakon is atomic.
@@ -88,7 +138,13 @@ def run_nakon(key, scoring_user, scoring_ip, bundle, config_path, only=None, tim
     tmp_dir = f"/tmp/nakon-{run_tag}"
     opt_dir = f"/opt/nakon/{run_tag}"
 
-    subprocess.run(ssh_base + [f"rm -rf {tmp_dir} && mkdir -p {tmp_dir}"],
+    # Every real bundle is the directory build_nakon_bundle returns (nakon needs the directory,
+    # not an archive), so only an existing path is verified; a stray non-bundle fails at deploy.
+    if Path(bundle).exists():
+        _verify_bundle(bundle)
+
+    # 0700/0600 below: bundle manifests carry box/admin passwords (F-054).
+    subprocess.run(ssh_base + [f"rm -rf {tmp_dir} && mkdir -p -m 700 {tmp_dir}"],
                    check=True, timeout=60)
 
     subprocess.run(
@@ -102,8 +158,12 @@ def run_nakon(key, scoring_user, scoring_ip, bundle, config_path, only=None, tim
         ],
         check=True, timeout=600,
     )
+    # scp writes the source modes (0644/0755); make the staged config root-only before sudo.
+    subprocess.run(ssh_base + [f"chmod -R go-rwx {tmp_dir} && "
+                               f"find {tmp_dir} -type f -exec chmod 600 {{}} +"],
+                   check=True, timeout=60)
 
-    remote_config = f"{opt_dir}/{Path(config_path).name}"
+    remote_config = shlex.quote(f"{opt_dir}/{Path(config_path).name}")
     only_args = ""
     if only:
         only_args = " --only " + " ".join(shlex.quote(name) for name in only)
@@ -112,7 +172,10 @@ def run_nakon(key, scoring_user, scoring_ip, bundle, config_path, only=None, tim
 
     setup_cmd = (
         f"sudo mkdir -p {opt_dir} && "
-        f"sudo cp -r {tmp_dir}/. {opt_dir}/"
+        f"sudo cp -r {tmp_dir}/. {opt_dir}/ && "
+        # nakon deploy runs as root, so root-only 0700/0600 is enough for the plant.
+        f"sudo find {opt_dir} -type d -exec chmod 700 {{}} + && "
+        f"sudo find {opt_dir} -type f -exec chmod 600 {{}} +"
     )
     deploy_cmd = (
         f"cd {opt_dir} && sudo python3 -m nakon deploy "
@@ -223,20 +286,22 @@ def _preserve_failed_run(ssh_base, opt_dir, failed_steps, runner=None):
     keep = (f"/opt/nakon/failed-{opt_dir.rsplit('/', 1)[-1]}"
             f"-{time.strftime('%Y%m%d-%H%M%S')}")
     moved = run(ssh_base + [f"sudo mv {opt_dir} {keep} && "
-                            f"sudo chmod -R a+rX {keep}; test -d {keep}"])
+                            f"sudo chmod -R go-rwx {keep}; test -d {keep}"])
     if moved.returncode != 0:
         print("  (failed-run logs could not be preserved — staging already gone)")
         return None
-    print(f"  failed-run logs preserved on the engine at {keep}")
+    print(f"  failed-run logs preserved on the engine at {keep} (root-only)")
     machines = []
     for line in failed_steps:
         m = re.search(r"\[([-\w.]+)\].*?(?:FAILED|failed)", line)
         if m and m.group(1) not in machines:
             machines.append(m.group(1))
     for machine in machines[:5]:
-        tail = run(ssh_base + [
-            f"for f in {keep}/*/runs/*/{machine}.log {keep}/runs/*/{machine}.log; do "
-            f'[ -f "$f" ] && echo "--- $f" && tail -n 50 "$f"; done | head -120'])
+        # Root-only since F-054: the logs are read through sudo, never by making them public.
+        read_logs = (f"for f in {keep}/*/runs/*/{machine}.log "
+                     f"{keep}/runs/*/{machine}.log; do "
+                     f'[ -f "$f" ] && echo "--- $f" && tail -n 50 "$f"; done | head -120')
+        tail = run(ssh_base + [f"sudo bash -c {shlex.quote(read_logs)}"])
         text = (tail.stdout or "").strip()
         print(text[:4000] if text else
               f"  (no per-machine log for {machine} under {keep})")

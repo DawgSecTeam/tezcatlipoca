@@ -91,8 +91,17 @@ def _proxmox_session(fp, ca):
 
 def proxmox_request(method, url, fingerprint=None, **kwargs):
     cfg = config.active()
-    fp = fingerprint or cfg.proxmox.tls_fingerprint
-    ca = cfg.proxmox.ca_bundle
+    fp = (fingerprint or cfg.proxmox.tls_fingerprint or "").strip()
+    ca = (cfg.proxmox.ca_bundle or "").strip()
+    # The estate API token (near-root) and every box password ride this channel; an unpinned
+    # TLS connection authenticates nothing, so refuse instead of silently skipping verification.
+    # TEZ_TEST_OFFLINE is the offline suite's explicit marker: tests never reach an estate.
+    if url.lower().startswith("https://") and not (fp or ca) \
+            and not os.environ.get("TEZ_TEST_OFFLINE"):
+        raise config.ConfigError(
+            "refusing an unauthenticated Proxmox TLS connection: set "
+            "proxmox.tls_fingerprint (the PVE certificate sha256) or proxmox.ca_bundle in "
+            "the profile — the estate API token and box passwords travel this channel.")
     session = _proxmox_session(fp, ca)
     kwargs.setdefault("verify", False if fp else (ca or False))
     return session.request(method, url, **kwargs)

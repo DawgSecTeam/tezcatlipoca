@@ -10,6 +10,19 @@ the same SSH paths the neutral phases already use (through the engine).
 from providers.gcp import compute
 from providers.gcp.client import gapi
 
+# The guest SA is only there for the Windows image's own needs: the narrowest useful
+# OAuth scope is the default and cloud-platform is an explicit profile opt-in (F-088).
+DEFAULT_GUEST_SCOPE = "https://www.googleapis.com/auth/logging.write"
+CLOUD_PLATFORM_SCOPE = "https://www.googleapis.com/auth/cloud-platform"
+
+
+def guest_scopes():
+    """The Windows guest SA's OAuth scopes — the ceiling on what a vulnerable guest can mint."""
+    from estate import config
+    raw = str(config.active().get("gcp.windows_service_account_scopes") or "").strip()
+    return ([s.strip() for s in raw.split(",") if s.strip()]
+            or [DEFAULT_GUEST_SCOPE])
+
 
 def machine_type(cpu, memory_mb):
     """E2 custom carries the boxes.json shapes verbatim (cpu x memory_mb exactly)."""
@@ -72,13 +85,13 @@ def create(creds, name, *, image="", machine, nics, labels, disk_gb=0,
     windows = any(item["key"] == "windows-startup-script-ps1"
                   for item in body["metadata"].get("items", ()))
     sa = config.active().gcp.windows_service_account if windows else ""
-    if sa and sa != compute.default_service_account(creds):
-        body["serviceAccounts"] = [{
-            "email": sa,
-            "scopes": ["https://www.googleapis.com/auth/cloud-platform"],
-        }]
-    elif sa:
-        raise RuntimeError("Configure a dedicated least-privilege Windows guest service account")
+    if sa and sa == compute.default_service_account(creds):
+        raise RuntimeError(
+            "gcp.windows_service_account is the project's default service account: give the "
+            "guest its own identity with no project IAM roles (at most "
+            "roles/logging.logWriter), or unset gcp.windows_service_account")
+    if sa:
+        body["serviceAccounts"] = [{"email": sa, "scopes": guest_scopes()}]
     else:
         body["serviceAccounts"] = []
     if can_ip_forward:

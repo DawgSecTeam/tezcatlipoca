@@ -83,6 +83,19 @@ class DeployLock(unittest.TestCase):
         self.assertIn("already holds the lock", str(raised.exception))
         dl_gates._DEPLOY_LOCKS.clear()
 
+    def test_releasing_the_lock_lets_the_next_attempt_take_it(self):
+        # F-020: a declined deploy must not leave the comp dir flocked.
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            comp = Path(d)
+            first = comp / "a"
+            first.mkdir()
+            dl_gates.acquire_deploy_lock(first)
+            dl_gates.release_deploy_lock(first)
+            self.assertNotIn(str(first), dl_gates._DEPLOY_LOCKS)
+            dl_gates.acquire_deploy_lock(first)  # no refusal
+        dl_gates._DEPLOY_LOCKS.clear()
+
 
 if __name__ == "__main__":
     unittest.main()

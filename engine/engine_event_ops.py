@@ -1,11 +1,11 @@
 """Read and push Quotient's event.conf (engine-authoritative secrets)."""
 
-import base64
+import hashlib
 import json
 import toml
 
 from quotient.setup import build_event_conf
-from engine.engine_cmd_ops import _run_engine_cmd
+from engine.engine_cmd_ops import _run_engine_cmd, push_engine_secret
 
 
 def read_event_conf(ctx):
@@ -87,58 +87,86 @@ def _resolve_platform(comp_dir, ctx):
 
 
 def _write_event_conf(ctx, event_conf_toml):
-    event_conf_b64 = base64.b64encode(event_conf_toml.encode()).decode()
-    _run_engine_cmd(
-        ctx,
-        f"sudo mkdir -p /opt/quotient/config && "
-        f"echo '{event_conf_b64}' | base64 -d | "
-        f"sudo tee /opt/quotient/config/event.conf > /dev/null && "
-        "sudo chmod 600 /opt/quotient/config/event.conf",
-        timeout=30, step="push event.conf")
+    push_engine_secret(ctx, "/opt/quotient/config/event.conf", event_conf_toml,
+                       step="push event.conf")
 
 
-# Compare parsed TOML so resumes after box_services.json edits rewrite event.conf + credlists
-# and restart only the app service (never /opt/quotient/.env). Returns True/False/None.
+# Compare parsed TOML and credlist hashes so resumes after box_services.json edits rewrite
+# event.conf + credlists and restart only the app service (never /opt/quotient/.env).
+# Returns True (current) or False (rewritten). Unreadable inputs refuse: a blind skip let a
+# resumed deploy keep scoring a stale pin set / stale credlist (F-081).
+def _credlist_text(pairs):
+    return "".join(f"{user},{pw}\n" for user, pw in (pairs or {}).items())
+
+
+def _read_engine_file(ctx, path, what):
+    try:
+        return _run_engine_cmd(ctx, f"sudo cat {path}", step=f"read {what}",
+                               capture=True, timeout=30).stdout
+    except Exception as e:                                       # noqa: BLE001
+        raise SystemExit(
+            f"  ERROR: [event.conf] the engine's {what} is unreadable ({e}) — refusing to "
+            f"skip the drift check blind; fix the engine/SSH and re-run.")
+
+
+def _invalidate_seeded(comp_dir):
+    """The rewrite invalidated the team seeding too: a later resume must not skip it."""
+    from estate import state as estate_state
+    if not estate_state.state_path(comp_dir).exists():
+        return
+    def _clear(document):
+        document.section("run").pop("seeded", None)
+    estate_state.update(comp_dir, _clear)
+
+
 def ensure_event_conf_current(comp_dir, teams, boxes, ctx, event_name, admin_password,
                               scoring_password=None, inject_password=None, box_creds=None,
                               extra_credlists=None):
     try:
         box_services = json.loads((comp_dir / "box_services.json").read_text())
     except (OSError, ValueError) as e:
-        print(f"  [event.conf] box_services.json unreadable ({e}) — drift check skipped")
-        return None
+        raise SystemExit(
+            f"  ERROR: [event.conf] box_services.json unreadable ({e}) — refusing to "
+            f"reconcile the engine's pins from an absent pin set.")
     desired_toml = toml.dumps(build_event_conf(
         _quotient_ctx(teams, boxes, event_name, admin_password, scoring_password,
                       inject_password, platform=_resolve_platform(comp_dir, ctx)),
         box_services))
     try:
         import tomllib
-        live = tomllib.loads(_run_engine_cmd(
-            ctx, "sudo cat /opt/quotient/config/event.conf", step="read event.conf",
-            capture=True, timeout=30).stdout)
-        same = (json.dumps(live, sort_keys=True)
-                == json.dumps(tomllib.loads(desired_toml), sort_keys=True))
+        desired = tomllib.loads(desired_toml)
+        live = tomllib.loads(_read_engine_file(
+            ctx, "/opt/quotient/config/event.conf", "event.conf"))
+        conf_drift = json.dumps(live, sort_keys=True) != json.dumps(desired, sort_keys=True)
+    except SystemExit:
+        raise
     except Exception as e:                                       # noqa: BLE001
-        print(f"  [event.conf] engine copy unreadable ({e}) — drift check skipped")
-        return None
-    if same:
+        raise SystemExit(
+            f"  ERROR: [event.conf] the engine's event.conf is not valid TOML ({e}) — "
+            f"refusing to reconcile it blind.")
+    desired_lists = {"linux": box_creds or {}}
+    desired_lists.update(extra_credlists or {})
+    desired_lists = {name: _credlist_text(pairs) for name, pairs in desired_lists.items()
+                     if pairs}
+    stale = []
+    for name, content in desired_lists.items():
+        live_content = _read_engine_file(
+            ctx, f"/opt/quotient/config/credlists/{name}.credlist", f"{name}.credlist")
+        if (hashlib.sha256(content.encode()).hexdigest()
+                != hashlib.sha256(live_content.encode()).hexdigest()):
+            stale.append(name)
+    if not conf_drift and not stale:
         return True
-    print("  [event.conf] DRIFT — engine pins differ from box_services.json; rewriting "
-          "and restarting the scoring app (phase-3 bake predates a resumed fix)")
-    _write_event_conf(ctx, desired_toml)
-    for list_name, pairs in ([("linux", box_creds or {})]
-                             + sorted((extra_credlists or {}).items())):
-        if not pairs:
-            continue
-        content = "".join(f"{user},{pw}\n" for user, pw in pairs.items())
-        content_b64 = base64.b64encode(content.encode()).decode()
-        _run_engine_cmd(
-            ctx,
-            f"sudo mkdir -p /opt/quotient/config/credlists && "
-            f"echo '{content_b64}' | base64 -d | "
-            f"sudo tee /opt/quotient/config/credlists/{list_name}.credlist > /dev/null && "
-            f"sudo chmod 600 /opt/quotient/config/credlists/{list_name}.credlist",
-            timeout=30, step=f"push {list_name}.credlist")
+    print("  [event.conf] DRIFT — engine copy differs from the comp's pins/credlists"
+          + (f" (event.conf)" if conf_drift else "")
+          + (f" (credlists: {', '.join(sorted(stale))})" if stale else "")
+          + "; rewriting and restarting the scoring app (phase-3 bake predates a resumed fix)")
+    if conf_drift:
+        _write_event_conf(ctx, desired_toml)
+    for name in stale:
+        push_engine_secret(ctx, f"/opt/quotient/config/credlists/{name}.credlist",
+                           desired_lists[name], step=f"push {name}.credlist")
+    _invalidate_seeded(comp_dir)
     _run_engine_cmd(ctx, "cd /opt/quotient && sudo docker compose restart server",
                     timeout=300, step="restart quotient server")
     return False
@@ -162,26 +190,13 @@ def push_event_conf(comp_dir, teams, boxes, ctx, event_name, admin_password,
                                   box_services)
     _write_event_conf(ctx, toml.dumps(event_conf))
 
-    credlist = "".join(f"{user},{pw}\n" for user, pw in box_creds.items())
-    credlist_b64 = base64.b64encode(credlist.encode()).decode()
-    _run_engine_cmd(
-        ctx,
-        f"sudo mkdir -p /opt/quotient/config/credlists && "
-        f"echo '{credlist_b64}' | base64 -d | "
-        f"sudo tee /opt/quotient/config/credlists/linux.credlist > /dev/null && "
-        "sudo chmod 600 /opt/quotient/config/credlists/linux.credlist",
-        timeout=30, step="push linux.credlist")
+    credlist = _credlist_text(box_creds)
+    push_engine_secret(ctx, "/opt/quotient/config/credlists/linux.credlist", credlist,
+                       step="push linux.credlist")
 
     for list_name, pairs in (extra_credlists or {}).items():
-        content = "".join(f"{user},{pw}\n" for user, pw in pairs.items())
-        content_b64 = base64.b64encode(content.encode()).decode()
-        _run_engine_cmd(
-            ctx,
-            f"sudo mkdir -p /opt/quotient/config/credlists && "
-            f"echo '{content_b64}' | base64 -d | "
-            f"sudo tee /opt/quotient/config/credlists/{list_name}.credlist > /dev/null && "
-            f"sudo chmod 600 /opt/quotient/config/credlists/{list_name}.credlist",
-            timeout=30, step=f"push {list_name}.credlist")
+        push_engine_secret(ctx, f"/opt/quotient/config/credlists/{list_name}.credlist",
+                           _credlist_text(pairs), step=f"push {list_name}.credlist")
         print(f"  Pushed credlist {list_name}.credlist ({len(pairs)} account(s))")
 
     env_content = (
@@ -191,12 +206,7 @@ def push_event_conf(comp_dir, teams, boxes, ctx, event_name, admin_password,
         "POSTGRES_DB=engine\n"
         f"REDIS_PASSWORD={redis_password}\n"
     )
-    env_b64 = base64.b64encode(env_content.encode()).decode()
-    _run_engine_cmd(
-        ctx,
-        f"echo '{env_b64}' | base64 -d | sudo tee /opt/quotient/.env > /dev/null && "
-        "sudo chmod 600 /opt/quotient/.env",
-        timeout=30, step="push quotient .env")
+    push_engine_secret(ctx, "/opt/quotient/.env", env_content, step="push quotient .env")
 
     # Restart only the app service: restarting the postgres/redis services too makes Quotient
     # come up while Postgres is still in recovery, which is the boot race the template path

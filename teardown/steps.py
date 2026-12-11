@@ -241,8 +241,19 @@ class EstateStep(Step):
             return StepResult(self.name, "failed", "; ".join(
                 f"{r['entry']['kind']} {r['entry']['name']}: {r['reason']}"
                 for r in summary["refused"]))
+        # A recorded row on a node this teardown did not scope is NOT a clean outcome: it was
+        # never addressed. The recorded-node scope makes this impossible for a correct run; the
+        # check is fail-closed for a caller that narrows the scope (F-063).
+        outside = [e for e in summary["skipped"]
+                   if e.get("node") and e["node"] not in ctx.nodes]
+        if outside:
+            return StepResult(self.name, "failed", "; ".join(
+                f"{e['kind']} {e['name']} (vmid {e['vmid']}) is recorded on {e['node']}, "
+                f"outside the verified node scope {sorted(ctx.nodes)}"
+                for e in outside))
         # A VM created but never recorded (a crash between clone and record) is invisible to the
-        # inventory; the run-id-scoped sweep is the net for it.
+        # inventory; the run-id-scoped sweep is the net for full-tagged ones, and verify_clean's
+        # clone-marker probe catches the tagless clone window the sweep may not claim.
         impl.sweep_tagged_leftovers(ctx.nodes, ctx.ownership, keep_templates=not ctx.full,
                                     keep_red=ctx.keep_red)
         # A range deployed before the inventory existed has no template records, so its
@@ -254,7 +265,7 @@ class EstateStep(Step):
         if impl.PLATFORM == "proxmox" and ctx.full and not recorded_templates:
             kept += teardown_templates(
                 ctx.comp_dir, ctx.deployed_state, ctx.ownership, ctx.boxes,
-                ctx.placement, full=True)
+                ctx.placement, full=True, node=ctx.default_node)
         if ctx.full:
             forget_template_hashes(ctx.comp_dir)
             comp_secrets.forget(competition_name(ctx.comp_dir))

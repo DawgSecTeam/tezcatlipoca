@@ -2,6 +2,7 @@
 
 import base64
 import fcntl
+import hashlib
 import os
 import pty
 import re
@@ -10,6 +11,7 @@ import struct
 import subprocess
 import termios
 import time
+import xml.etree.ElementTree as ElementTree
 
 from infra.guest_exec import guest_agent_exec_root
 from infra.client import proxmox_api
@@ -18,6 +20,13 @@ from estate import config
 
 # (port, label) of engine services boxes reach at the team gateway address (apt's proxy uses 3142).
 ENGINE_GATEWAY_SERVICES = ((3142, "apt-cacher"),)
+# The supported factory pfSense 2.7.x export. A competition supplies this file, so only a
+# byte-identical copy is installed by default: anything else can add a boot-time root command or
+# a filter policy to every team's gateway, so a custom seed needs the explicit operator knob.
+FACTORY_PFSENSE_SEED_SHA256 = (
+    "6b6d6c81d629f93e98fc1cca117c343df5e245e52f264379d9a00b48e7ccd347")
+_DNAT_SPEC_RE = re.compile(r"^(\d{1,5})->(?:\{tid\}|(?:\{tid\}|\d{1,3})(?:\.(?:\{tid\}|\d{1,3})){3})$")
+
 # The provisioning template's LAN address; the engine borrows the one beside it.
 BOOTSTRAP_FW_IP = "192.168.1.1"
 BOOTSTRAP_ENGINE_IP = "192.168.1.2"
@@ -32,6 +41,49 @@ FW_PUSH_ATTEMPT_S = 30       # one push attempt; sshd answers before a booting a
 
 # The WAN pass rule must be the FIRST <rule> and its destination the `lan` KEYWORD — pfSense's
 # <network> field takes a keyword/alias, not a CIDR, and a raw CIDR silently drops the rule.
+def _validated_dnat_spec(red_dnat_spec):
+    for spec in red_dnat_spec or []:
+        match = _DNAT_SPEC_RE.match(spec)
+        if not match or not 1 <= int(match.group(1)) <= 65535:
+            raise SystemExit(
+                f"  ERROR: firewall_dnat entry {spec!r} must be <port>-><ip> or "
+                "<port>->{tid}; it is embedded in each team's firewall config.")
+    return red_dnat_spec or []
+
+
+def _dangerous_seed_element(seed_xml):
+# Reject the boot-time execution and privilege primitives a comp-authored seed could carry.
+    root = ElementTree.fromstring(seed_xml)
+    for tag in ("afterbootupshellcmd", "earlyshellcmd", "shellcmd"):
+        for element in root.iter(tag):
+            if (element.text or "").strip():
+                return f"<{tag}>"
+    for user in root.iter("user"):
+        name = (user.findtext("name") or "").strip()
+        uid = (user.findtext("uid") or "").strip()
+        if uid == "0" and name != FW_USER:
+            return f"a uid-0 user {name!r}"
+    return None
+
+
+def validated_seed(seed_path):
+    seed = seed_path.read_text()
+    if hashlib.sha256(seed.encode()).hexdigest() == FACTORY_PFSENSE_SEED_SHA256:
+        return seed
+    if not config.active().knobs.allow_custom_firewall_seed:
+        raise SystemExit(
+            f"  ERROR: {seed_path} is not the supported factory pfSense export "
+            f"(sha256 mismatch). A seed is installed verbatim on every team's firewall, so a "
+            f"custom one can add boot-time root commands. Restore the factory export or set "
+            f"knobs.allow_custom_firewall_seed = true in the profile if this file is trusted.")
+    dangerous = _dangerous_seed_element(seed)
+    if dangerous:
+        raise SystemExit(
+            f"  ERROR: {seed_path} carries {dangerous}; a competition seed may not install "
+            "boot-time commands or uid-0 users.")
+    return seed
+
+
 def generate_team_config(seed_xml, team_id, red_dnat_spec=None, authorized_key=None):
     tid = str(team_id)
     x = seed_xml
@@ -132,7 +184,7 @@ def generate_team_config(seed_xml, team_id, red_dnat_spec=None, authorized_key=N
 \t\t\t\t<descr><![CDATA[{desc} (engine service at the old gateway address)]]></descr>
 \t\t\t\t<associated-rule-id></associated-rule-id>
 \t\t\t</rule>\n"""
-    for spec in red_dnat_spec or []:
+    for spec in _validated_dnat_spec(red_dnat_spec):
         port, target = spec.split("->", 1)
         target = target.replace("{tid}", tid)
         nat_rows += f"""\t\t\t<rule>
@@ -186,7 +238,7 @@ def generate_vyos_commands(team_id, red_dnat_spec=None):
             f"set nat destination rule {dnat_rule} translation port {port}",
         ]
         dnat_rule += 10
-    for spec in red_dnat_spec or []:
+    for spec in _validated_dnat_spec(red_dnat_spec):
         port, target = spec.split("->", 1)
         target = target.replace("{tid}", tid)
         lines += [
@@ -249,7 +301,7 @@ def write_team_configs(comp_dir, teams, red_dnat_spec=None, kind="pfsense"):
             "competitions/pfsense-ad/pfsense/pfsense-config-orig.xml (or export from any "
             "pfSense 2.7.x: Diagnostics > Backup & Restore) into competitions/"
             f"{comp_dir.name}/pfsense/.")
-    seed = seed_path.read_text()
+    seed = validated_seed(seed_path)
     key = config.active().ssh.public_key.strip()
     out_dir = comp_dir / "pfsense"
     out = {}

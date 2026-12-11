@@ -6,7 +6,7 @@ from common.constants import GOLDEN_TAG, SCORING_ENGINE_VMID
 from estate import state as estate_state
 from golden.golden_ops import destroy_golden_set
 from net.jump_ops import destroy_jump_vms
-from multinode.placement_record import record_of
+from multinode.placement_record import engine_record, record_of
 from infra.client import proxmox_api, wait_for_proxmox_task
 from infra.ownership import parse_vm_tags
 from engine.engine_template_ops import destroy_engine_template
@@ -112,7 +112,32 @@ def pre_stop_windows_boxes(teams, boxes, default_node, team_nodes=None,
             print(line, flush=True)
 
 
+# Every node the deploy recorded for this run: identity.node, the inventory rows and the
+# placement record. The profile's current node is NOT the deploy's — a cross-node profile copy
+# scoped teardown to the wrong host and verified "clean" with the range intact (F-063).
+def recorded_nodes(comp_dir):
+    document = estate_state.EstateState.load(comp_dir)
+    nodes = {row.get("node") for row in document.resources() if row.get("node")}
+    identity = document.data.get("identity") or {}
+    if identity.get("node"):
+        nodes.add(identity["node"])
+    placement = document.data.get("placement") or {}
+    if placement:
+        try:
+            nodes.add(engine_record(placement).node)
+        except (KeyError, TypeError):
+            pass
+        for sat in placement.get("satellites") or []:
+            try:
+                nodes.add(record_of(placement, sat["name"]).node)
+            except (KeyError, TypeError):
+                pass
+    return nodes
+
+
 # Full ownership set only: a same-comp VM with a different run id is another worktree's run.
+# A tagless clone-marker VM is NOT destroyed here (the marker names no run); verify_clean
+# reports it as not clean instead.
 def sweep_tagged_leftovers(nodes, ownership, keep_templates=False):
     comp_tags = set(ownership.tags)
     ours = []
@@ -263,11 +288,13 @@ def engine_vmid_from_state(deployed_state):
 
 
 # Templates are the clones' base disks: they can only go after every clone is destroyed.
-def teardown_templates(comp_dir, deployed_state, ownership, boxes, placement, full):
+def teardown_templates(comp_dir, deployed_state, ownership, boxes, placement, full, node=None):
     """Reclaim this competition's templates by vmid math; a message means "not this run's"."""
     skipped = []
     engine_vmid = engine_vmid_from_state(deployed_state)
-    node = config.active().proxmox.node
+    # The deploy's recorded node, never the ambient profile's (a cross-node profile copy would
+    # destroy on the wrong host and leave the range's templates standing) — F-063.
+    node = node or config.active().proxmox.node
     if not full:
         print("  Teams-only teardown — templates kept for THIS competition's next run only.")
         print("  Goldens never carry across competitions; run a full teardown (no --teams-only) once the "

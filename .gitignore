@@ -73,3 +73,7 @@ competitions/
 /.cache/
 /.tailscale-local/
 /plugins/
+
+# Security-assessment evidence (run artifacts, local-only): contains live estate
+# identifiers and sanitized excerpts, never a tracked artifact.
+/security-assessment/

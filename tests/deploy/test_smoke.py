@@ -39,7 +39,7 @@ class SmokeGate(unittest.TestCase):
             comp.mkdir()
             (comp / "Compfile").write_text("name planc\nscenario t\ndifficulty 1\n")
             (comp / "boxes.json").write_text(json.dumps([
-                {"name": "web01", "template": "base-ubuntu24.04-fix", "cpu": 2,
+                {"name": "web01", "template": "base-ubuntu24.04-fix", "cpu": 2, "last_octet": 2,
                  "memory_mb": 2048, "disk_gb": 20}]))
             env = {**os.environ, "TEZ_COMPETITIONS_ROOT": tmp,
                    "TEZ_PROXMOX_ENDPOINT": "https://pve.invalid:8006",

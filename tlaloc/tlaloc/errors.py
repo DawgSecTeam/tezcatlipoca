@@ -9,6 +9,11 @@ class ConfigError(TlalocError):
     pass
 
 
+class RosterError(ConfigError):
+    """A comp-authored intel target is outside the gate's scope: refused once at startup,
+    visibly, instead of every cycle raising into a systemd restart loop."""
+
+
 class StateError(TlalocError):
     pass
 

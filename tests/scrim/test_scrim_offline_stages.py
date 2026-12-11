@@ -193,6 +193,33 @@ class StageManifest(Base):
             self._run_main(["--competition", "c1", "--teams", "1", "--duration-min", "30"],
                            clock_rc=1)
 
+    def test_the_live_event_guard_and_engine_lock_are_wired(self):
+        # F-075: every start passes the live-event guard; only a no-deploy scrim takes the
+        # engine lock itself (a full deploy's child takes the same lock and would self-refuse).
+        from scrim import cli, staging
+        noop = lambda *a, **k: None  # noqa: E731
+
+        def run_main(*extra):
+            seen = []
+            with mock.patch.object(sys, "argv", ["run-agent-scrim.py", "--competition", "c1",
+                                                 "--teams", "1", "--duration-min", "30",
+                                                 *extra]), \
+                    mock.patch.object(cli, "resolve_comp_dir", return_value=self.comp), \
+                    mock.patch.object(cli.lock_ops, "acquire_scrim_lock", noop), \
+                    mock.patch.object(cli.lock_ops, "refuse_live_event",
+                                      side_effect=lambda *a, **k: seen.append("guard")), \
+                    mock.patch.object(cli.lock_ops, "acquire_range_engine_lock",
+                                      side_effect=lambda c: seen.append("engine")), \
+                    mock.patch.object(staging, "stage_deploy", noop), \
+                    mock.patch.object(staging, "creds_from_files",
+                                      side_effect=SystemExit("stop")):
+                with self.assertRaises(SystemExit):
+                    cli.main()
+            return seen
+
+        self.assertEqual(run_main(), ["guard"])
+        self.assertEqual(run_main("--skip-deploy"), ["guard", "engine"])
+
     def test_the_range_lock_is_taken_before_anything_is_staged(self):
         # the deploy's engine lock does not cover a --skip-deploy scrim, so the range's own
         # workspace flock is what refuses a second concurrent scrim (caught live)

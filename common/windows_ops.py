@@ -4,6 +4,7 @@ import base64
 import time
 
 from common.constants import WINDOWS_ADMIN_USER
+from common.utils import ps_quote
 from infra.client import proxmox_api
 from infra.guest_exec import guest_agent_exec_windows, wait_for_guest_agent
 
@@ -152,7 +153,7 @@ if (-not (Get-NetRoute -InterfaceIndex $adapter.ifIndex -DestinationPrefix '0.0.
 }}
 Set-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ServerAddresses '{dns_server}'
 
-net user {WINDOWS_ADMIN_USER} "{admin_password}"
+net user {WINDOWS_ADMIN_USER} {ps_quote(admin_password)}
 # ErrorActionPreference doesn't abort on native exit codes — check it ourselves:
 # a policy-rejected password here failed silently and
 # every downstream WinRM/paramiko login died with 'Authentication failed'.
@@ -312,7 +313,7 @@ def wait_for_dc_dns(node, dc_vmid, domain, dc_ip, timeout=300, *, engine_ctx=Non
     deadline = time.time() + timeout
     probes = 0
     agent_errors = 0
-    script = (f"@(Resolve-DnsName -Name {record} -Server {dc_ip} -Type SRV -ErrorAction "
+    script = (f"@(Resolve-DnsName -Name {ps_quote(record)} -Server {dc_ip} -Type SRV -ErrorAction "
               f"SilentlyContinue).Count -gt 0")
     while time.time() < deadline:
         try:

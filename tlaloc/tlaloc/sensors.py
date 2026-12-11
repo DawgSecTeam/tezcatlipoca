@@ -180,6 +180,14 @@ class Sensors:
         return dict(self.last_map)
 
     def counts(self):
+        """(up, down) per team, or {} when the mirror is stale: a stale count can never
+        prove an ROE cap, so it is refused rather than silently used (F-043)."""
+        if not self.fresh():
+            if self.last_map and self.log is not None:
+                self.log.emit("sensor_stale",
+                              age_sec=round(self.now() - (self.last_poll_at or 0)),
+                              stale_after_sec=STALE_AFTER_SEC)
+            return {}
         out = {}
         for team, status in (self.last_map or {}).items():
             up = sum(1 for ok in status.values() if ok)

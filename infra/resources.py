@@ -4,7 +4,6 @@ import re
 
 from infra.client import proxmox_api
 from estate import config
-from golden.golden_target_ops import resolve_template_name
 
 _CLOUDINIT_DISK_RE = re.compile(r"^(?:ide|scsi|sata)\d+$")
 
@@ -65,6 +64,9 @@ def template_cloudinit_missing(config):
 
 
 def cloudinit_gate(tagged_by_name, boxes, label=""):
+    # Local import: infra is imported by golden's own dependencies, so a module-level golden
+    # import here closes an import cycle when common.targets is the first module loaded.
+    from golden.golden_target_ops import resolve_template_name
     seen = set()
     verified = 0
     for box in boxes:
@@ -115,6 +117,7 @@ def tagged_templates(vms):
 
 
 def check_share_templates(share, boxes, vms):
+    from golden.golden_target_ops import resolve_template_name
     # A clone can only use templates that exist on its own node.
     where = f"node '{share.name}' ({share.node})" if share.multi else f"node '{share.node}'"
     if share.check_templates:

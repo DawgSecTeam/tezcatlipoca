@@ -97,6 +97,9 @@ def main():
                    help="reverse-SSH tunnel so red01 can reach a local LLM endpoint "
                         "(auto = on for non-openrouter endpoints)")
     p.add_argument("--skip-deploy", action="store_true", help="competition already at phase 7")
+    p.add_argument("--allow-live-range", action="store_true", dest="allow_live_range",
+                   help="drive a range whose state records a live or ended event, destroying "
+                        "that event's clock/injects/range (never on a real event)")
     p.add_argument("--resume-event", action="store_true", dest="resume_event",
                    help="the driver died mid-event: skip staging entirely and re-run the blue "
                         "feeds + monitor + capture + teardown from the T0 recorded in "
@@ -161,6 +164,10 @@ def main():
         refusal = run_manifest.resume_refusal(remaining, force=args.force_resume)
         if refusal:
             sys.exit(refusal)
+        # The state says live when the driver died mid-event; the run-dir T0 is what proves
+        # this resume belongs to THAT T0 (a foreign live event's is different).
+        lock_ops.refuse_live_event(comp, allow=args.allow_live_range, run_t0=t0)
+        lock_ops.acquire_range_engine_lock(comp)
         log(f"RESUME: re-entering stage_run at T+{int((time.time() - t0) / 60)}min "
             f"({remaining:.0f}min left; keep_range={args.keep_range}, "
             f"keep_templates={args.keep_templates}, "
@@ -179,8 +186,13 @@ def main():
         staging.stage_author(args)
     if not (comp / "Compfile").exists():
         sys.exit(f"no such competition: {comp}")
-    # the deploy's engine lock covers only engine-touching work; a --skip-deploy scrim takes no lock
     lock_ops.acquire_scrim_lock(comp)
+    # A scrim of a range whose state records a live/ended event is the F-075 destructive case.
+    lock_ops.refuse_live_event(comp, allow=args.allow_live_range)
+    if args.skip_deploy:
+        # No deploy child runs, so this scrim takes the engine lock itself; a full deploy's
+        # create-competition child takes it and a parent holding it would refuse the child.
+        lock_ops.acquire_range_engine_lock(comp)
 
     run_dir, test_dir = test_folder.resolve_run_dir(comp, args)
     run_dir.mkdir(parents=True, exist_ok=True)

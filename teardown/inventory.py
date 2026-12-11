@@ -76,12 +76,34 @@ class Inventory:
     def classify(self, node, vm, ownership):
         return ownership_verdict(node, vm["vmid"], vm.get("tags"), set(ownership.tags))
 
+    # An interrupted clone of this competition: no tags, but the exact marker in its
+    # description. The marker names the competition, never the run (F-059).
+    def marker_only(self, ownership):
+        from infra.ownership import marker_in_description
+        out = []
+        for nv in self.views():
+            if nv.error:
+                continue
+            for v in nv.vms:
+                if parse_vm_tags(v.get("tags")):
+                    continue
+                try:
+                    cfg = self._api_fn()("GET", f"/nodes/{nv.node}/qemu/{v['vmid']}/config")["data"]
+                except Exception as e:                                  # noqa: BLE001
+                    out.append((nv.node, v, f"{type(e).__name__}: {e}"))
+                    continue
+                if marker_in_description(cfg.get("description"), ownership.comp):
+                    out.append((nv.node, v, None))
+        return out
+
+    # bridge name -> PVE comment (a bridge's only ownership proof); None when unlistable
     def bridges(self, node):
         try:
             nets = self._api_fn()("GET", f"/nodes/{node}/network")["data"]
         except Exception:                                            # noqa: BLE001
             return None
-        return [n["iface"] for n in nets if n.get("type") == "bridge"]
+        return {n["iface"]: str(n.get("comments") or "")
+                for n in nets if n.get("type") == "bridge" and n.get("iface")}
 
     # a clean verdict is impossible while this is non-empty
     def listing_failed(self):

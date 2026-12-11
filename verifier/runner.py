@@ -48,6 +48,11 @@ def _expected_service_names(comp_dir):
     return expected_service_names(pinned_services, box_list) if pinned_services else set()
 
 
+def _has_verifiable_misconfig(boxes):
+    return any((c if isinstance(c, str) else c.get("name")) in misconfig.MISCONFIG_CHECKS
+               for b in boxes for c in b.get("configurations", []))
+
+
 def _red_gate(run, name, label, fn):
     try:
         run.add(fn())
@@ -94,9 +99,13 @@ def run_gates(args, comp_dir, ctx, teams, admin_password, boxes, base_url):
         _red_gate(run, "red_teams", "red team-reachability",
                   lambda: red.check_red_teams(ctx, boxes, args.red_ip,
                                               red_user=args.red_user))
-    clean = args.expect_no_vulns or misconfig.comp_is_clean(comp_dir, boxes)
+    # A freeze must not accept --expect-no-vulns over a comp that actually plants verifiable
+    # misconfigs: the gate runs, so the operator's claim cannot demote it.
+    no_vulns = args.expect_no_vulns and not (
+        getattr(args, "freeze", False) and _has_verifiable_misconfig(boxes))
+    clean = no_vulns or misconfig.comp_is_clean(comp_dir, boxes)
     if clean:
-        why = ("--expect-no-vulns" if args.expect_no_vulns
+        why = ("--expect-no-vulns" if no_vulns
                else "box_vulns.json is empty and no machine carries a misconfig")
         print("\n[4/5] MISCONFIG SPOT-CHECK")
         print(f"  SKIP  — {why}: this comp deliberately plants no misconfigurations")

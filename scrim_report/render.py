@@ -77,6 +77,10 @@ def build_report(run_dir):
     max_sim_threshold = int(pacing.get("max_concurrent_down_end") or 4)
     final = loaders.load_final_scoreboard(run_dir)
     incomplete = sorted((final or {}).get("capture_incomplete") or [])
+    # An event with no final capture has no evidence to judge: never let the missing file
+    # quietly turn gates n/a. A run that never reached an event is judged as FAILED RUN below.
+    if final is None and not no_event:
+        incomplete = ["final-scoreboard.json (capture never wrote it)"]
     downable = [sum(1 for r in rows if not red_side.is_access_service(r.get("service")))
                 for rows in ((final or {}).get("services") or {}).values() if rows]
     if downable:
@@ -190,6 +194,7 @@ def build_report(run_dir):
         verdict = f"**GREEN — interaction score {score}, all gates passed.**"
     L.append(f"{verdict}\n")
     L.append(f"Interaction score components: restorations {restorations}"
+             " (self-reported — scoreboard-observed, not attributed to blue)"
              + (" (inferred from re-kills; no scoreboard series)" if no_scoreboard else "")
              + f", red restore-reactions {reactions}"
              + (f" ({rm['restore_reactions']} re-kills + {answered} answered restores)"
@@ -246,12 +251,18 @@ def build_report(run_dir):
              f"**{rm['evictions']}**\n")
 
     L.append("## Blue\n")
+    L.append("_Blue-side inputs are SELF-REPORTED, not validated: restorations are scoreboard "
+             "down→up transitions with no actor attribution (a systemd auto-restart counts "
+             "like a blue fix), and cycle counts, injects, notebook entries and EVICTED: lines "
+             "come from the agent's own LOG.md/NOTEBOOK.md/submissions. Read the verdict as "
+             "the range's interaction record, not as proof the agent did the work._\n")
     L.append(f"- cycles rc=0: **{bm['cycles_rc0']}** of {bm['cycles_total']} logged"
              f" (manual rc=0: {bm['manual_rc0']}, timeouts at the cycle cap: "
              f"{bm['timeouts']}, cut by the event window: {bm.get('window_cuts', 0)})")
     if down:
         for team, d in sorted(down.items()):
-            L.append(f"- {team}: restorations **{d['restorations']}**, "
+            L.append(f"- {team}: restorations **{d['restorations']}** (self-reported: "
+                     f"scoreboard-observed, not attributed to blue), "
                      f"down **{d['down_min']:.0f} min** total, "
                      f"max simultaneous down {d['max_simultaneous_down']}")
             for t in d["ttrs_min"]:

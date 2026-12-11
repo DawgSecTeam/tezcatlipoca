@@ -100,7 +100,8 @@ class ProbeArgs(unittest.TestCase):
 
 class Bundle(unittest.TestCase):
     def test_bundle_ships_sources_and_secrets_0600(self):
-        tar = portal_ops.bundle({"comp": "c"}, "PORTAL_SECRET_KEY=x\n")
+        auth = portal_ops._auth_conf({"team1": {"password": "pw1"}}, "admin-pw")
+        tar = portal_ops.bundle({"comp": "c"}, "PORTAL_SECRET_KEY=x\n", auth)
         with tarfile.open(fileobj=io.BytesIO(tar)) as t:
             members = {m.name: m for m in t.getmembers()}
         for name in ("app.py", "auth.py", "console.py", "ops_sync.py",
@@ -109,10 +110,11 @@ class Bundle(unittest.TestCase):
                      "frontend/src/pages/Console.jsx", "frontend/src/pages/Packet.jsx",
                      "frontend/src/ui-kit/kit.jsx", "frontend/src/ui-kit/ui.jsx",
                      "frontend/src/ui-kit/tokens.css", "frontend/src/ui-kit/MarkdownView.jsx",
-                     "portal.json", ".env"):
+                     "portal.json", "portal-auth.conf", ".env"):
             self.assertIn(name, members)
         self.assertEqual(members[".env"].mode, 0o600)
         self.assertEqual(members["portal.json"].mode, 0o600)
+        self.assertEqual(members["portal-auth.conf"].mode, 0o600)
         # Source only: the image runs `npm ci` + `vite build` itself.
         self.assertFalse(any("node_modules" in n or "/dist/" in n or "__pycache__" in n
                              for n in members))
