@@ -122,6 +122,46 @@ class NestedWaitIsBounded(unittest.TestCase):
                            "a boot still writing its disk was killed at the stall budget")
         self.assertGreaterEqual(clock.now, deadline - 15)
 
+    def test_a_trickling_box_with_no_agent_is_wedged_not_waited_on(self):
+        # run-73c36045's team1-web01: agent gone, sshd refused, ~30 KB/s of paging.
+        clock = FakeClock()
+        deadline = clock.now + windows_ops.SETUP_CEILING_S
+        counter = {"n": 0}
+
+        def trickle(node, vmid):
+            counter["n"] += 30_000
+            return counter["n"]
+
+        with patch.object(windows_ops, "time", clock), \
+                patch.object(windows_ops, "_disk_written", side_effect=trickle), \
+                patch.object(windows_ops, "wait_for_guest_agent", return_value=False):
+            ok = windows_ops._wait_for_windows_setup_complete("pve", 221, deadline)
+
+        self.assertFalse(ok)
+        self.assertGreaterEqual(clock.now, 1000.0 + windows_ops.SETUP_STALL_S)
+        self.assertLess(clock.now, deadline,
+                        "a trickle must not be read as progress and held to the ceiling")
+
+    def test_an_answering_agent_keeps_the_box_alive_with_no_writes(self):
+        clock = FakeClock()
+        deadline = clock.now + windows_ops.SETUP_CEILING_S
+        state = {"n": 0}
+
+        def half_time_agent(node, vmid, timeout=None):
+            clock.now += timeout
+            state["n"] += 1
+            return state["n"] % 2 == 0       # answers every other poll, never completes
+
+        with patch.object(windows_ops, "time", clock), \
+                patch.object(windows_ops, "_disk_written", return_value=7), \
+                patch.object(windows_ops, "wait_for_guest_agent", side_effect=half_time_agent), \
+                patch.object(windows_ops, "guest_agent_exec_windows", return_value=(0, "", "")):
+            ok = windows_ops._wait_for_windows_setup_complete("pve", 221, deadline)
+
+        self.assertFalse(ok)
+        self.assertGreaterEqual(clock.now, deadline - windows_ops.AGENT_POLL_CAP,
+                               "a live agent must keep the box alive to the ceiling")
+
     def test_a_silent_box_is_wedged_before_the_ceiling(self):
         clock = FakeClock()
         deadline = clock.now + windows_ops.SETUP_CEILING_S

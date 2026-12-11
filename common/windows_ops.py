@@ -35,11 +35,16 @@ AGENT_PROBE_CAP = 60
 
 # A first boot that keeps writing is making progress: on this shared rust datastore a nightly
 # backup stretches a 2-minute specialize past 40 minutes, and a fixed wall clock then kills a
-# box that was only queueing behind someone else's IO. Only silence means wedged.
+# box that was only queueing behind someone else's IO.
 SETUP_STALL_S = 1800
 
 # Total setup wall clock, hard cycle included, so a boot loop cannot hold the deploy forever.
 SETUP_CEILING_S = 5400
+
+# A wedged box still paged a few KB a second (run-73c36045's team1-web01 wrote 16-920 KB per
+# 20 s with no guest agent and sshd refused), so any change of the counter read as progress and
+# held the phase to the ceiling. Progress is an answered agent or MB-scale writes, not a tick.
+SETUP_PROGRESS_BYTES = 8 * 1024 * 1024
 
 
 def _bounded(timeout, remaining):
@@ -61,7 +66,9 @@ def _wait_for_windows_setup_complete(node, vmid, deadline, stall=SETUP_STALL_S):
     last_progress = time.time()
     while time.time() < deadline:
         remaining = deadline - time.time()
-        if wait_for_guest_agent(node, vmid, timeout=_bounded(AGENT_POLL_CAP, remaining)):
+        answered = wait_for_guest_agent(node, vmid, timeout=_bounded(AGENT_POLL_CAP, remaining))
+        if answered:
+            last_progress = time.time()
             try:
                 rc, out, _ = guest_agent_exec_windows(
                     node, vmid, _IMAGE_STATE_PS,
@@ -71,10 +78,11 @@ def _wait_for_windows_setup_complete(node, vmid, deadline, stall=SETUP_STALL_S):
             except Exception:
                 pass  # agent busy/restarting mid-setup — keep waiting
         now = _disk_written(node, vmid)
-        if now is None or now != written:
+        if now is not None and (written is None or now - written >= SETUP_PROGRESS_BYTES):
             written, last_progress = now, time.time()
         elif time.time() - last_progress > stall:
-            print(f"    vmid {vmid}: setup has written nothing for {stall}s — treating it as wedged")
+            print(f"    vmid {vmid}: no setup milestone for {stall}s (agent silent, "
+                  f"writes trickling) — treating it as wedged")
             return False
         time.sleep(15)
     return False
