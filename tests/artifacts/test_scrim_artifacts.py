@@ -318,9 +318,11 @@ class FireTest(TmpCase):
         self.sudo_calls = []
         self.logs = []
 
-    def _ssh(self, states, unit="nginx"):
-    # ssh to the fired box, scripted by command content; `states` is the is-active answer queue.
+    def _ssh(self, states, units=None):
+    # ssh to the fired box, scripted by command content; `states` is the is-active answer queue
+    # and `units` says which unit name each box's list-unit-files reports ("" = none installed).
         self.ssh_boxes = []
+        units = units if isinstance(units, dict) else {"*": units or "nginx"}
 
         def runner(box, cmd, timeout=60):
             self.ssh_boxes.append(box)
@@ -329,7 +331,9 @@ class FireTest(TmpCase):
                                        stdout=(states.pop(0) if states else "inactive") + "\n",
                                        stderr="")
             if "list-unit-files" in cmd:
-                return SimpleNamespace(returncode=0, stdout=unit + "\n", stderr="")
+                return SimpleNamespace(returncode=0,
+                                       stdout=units.get(box, units.get("*", "")) + "\n",
+                                       stderr="")
             return SimpleNamespace(returncode=0, stdout="", stderr="")
         return runner
 
@@ -352,7 +356,7 @@ class FireTest(TmpCase):
                                            {"service": f"{box}-http", "up": True}]
         return parsed
 
-    def _run(self, states, downs, codes, box="web01", unit="nginx"):
+    def _run(self, states, downs, codes, box="web01", units=None):
     # Run the fire test on a FAKE clock: sleep is a no-op and each time.time() call advances 30s,
     # so the deadline loops terminate after a few polls.
         clock = {"t": 0.0}
@@ -375,7 +379,7 @@ class FireTest(TmpCase):
                 mock.patch.object(fire_test.procs, "run_tree", fake_run_tree), \
                 mock.patch.object(fire_test, "log", side_effect=self.logs.append):
             fire_test.run_fire_test(self.args, self.comp, self.creds,
-                                self._ssh(states, unit), self._sudo())
+                                self._ssh(states, units), self._sudo())
 
     def test_green_path_stops_and_restores_the_scored_unit(self):
         self._run(["active"], [True], ["000", "200"])
@@ -391,12 +395,36 @@ class FireTest(TmpCase):
         (self.comp / "box_services.json").write_text(json.dumps({
             "web01": [{"name": "IIS HTTP", "display": "http", "port": 80}],
             "ecom01": [{"name": "apache", "display": "http", "port": 80}]}))
-        self._run(["active"], [True], ["000", "200"], box="ecom01", unit="apache2")
+        self._run(["active"], [True], ["000", "200"], box="ecom01",
+                  units={"web01": "", "ecom01": "apache2"})
         self.assertEqual(set(self.sudo_boxes), {"ecom01"})
         self.assertTrue(any("box ecom01" in l for l in self.logs))
         self.assertTrue(any("ecom01-http" in l or "down_detected=True" in l
                             for l in self.logs))
         self.assertEqual([self.args.web_unit, ], ["apache2"])
+
+    def test_a_candidate_whose_unit_is_not_installed_is_skipped(self):
+        # splunk01 pins "splunk" -> Splunkd, but carries no Splunk unit at all; firing it can
+        # never be restored, so the next box that really has its unit must be used.
+        (self.comp / "box_services.json").write_text(json.dumps({
+            "splunk01": [{"name": "splunk", "display": "splunk", "port": 8000}],
+            "ecom01": [{"name": "apache", "display": "http", "port": 80}]}))
+        self._run(["active"], [True], ["000", "200"], box="ecom01",
+                  units={"splunk01": "", "ecom01": "apache2"})
+        self.assertIn("splunk01", self.ssh_boxes)
+        self.assertEqual(set(self.sudo_boxes), {"ecom01"})
+        self.assertEqual(self.args.web_unit, "apache2")
+
+    def test_no_installed_unit_anywhere_names_what_it_probed(self):
+        (self.comp / "box_services.json").write_text(json.dumps({
+            "splunk01": [{"name": "splunk", "display": "splunk", "port": 8000}],
+            "ecom01": [{"name": "apache", "display": "http", "port": 80}]}))
+        with mock.patch.object(fire_test, "log", side_effect=self.logs.append):
+            with self.assertRaises(RuntimeError) as raised:
+                fire_test.run_fire_test(self.args, self.comp, self.creds,
+                                        self._ssh(["active"], {"*": ""}), self._sudo())
+        self.assertIn("splunk01", str(raised.exception))
+        self.assertIn("ecom01", str(raised.exception))
 
     def test_a_comp_with_no_serviceable_service_fails_loudly(self):
         (self.comp / "box_services.json").write_text(json.dumps({

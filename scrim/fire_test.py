@@ -152,9 +152,29 @@ def run_fire_test(args, comp, creds, ssh_box, sudo_box):
             "box_services pin is a service with no systemd unit (a Windows-only scored set), so "
             "the scoring path cannot be proven. Fire one by hand (stop the service on team1, "
             "watch its row go DOWN, start it, watch it come UP) before running the event.")
-    cand = cands[0]
-    box, units, svc_port, svc_display = (cand["box"], cand["units"], cand["port"],
-                                        cand["display"])
+    # A pin's name proves nothing about the box: a candidate is only fired when its unit is
+    # actually installed there (splunk01 carries no Splunkd unit, and stopping a unit that does
+    # not exist can never be restored).
+    def probe_for(units):
+        return ('u=""; for c in %s; do systemctl list-unit-files "$c.service" --no-legend '
+                '2>/dev/null | grep -q . && u=$c && break; done; echo "$u"' % " ".join(units))
+
+    cand, unit, tried = None, None, []
+    for c in cands:
+        r = ssh_box(c["box"], probe_for(c["units"]))
+        found = (r.stdout or "").strip().splitlines()[-1] if (r.stdout or "").strip() else ""
+        tried.append(f"{c['box']} ({'/'.join(c['units'])})")
+        if found:
+            cand, unit = c, found
+            break
+    if cand is None:
+        raise RuntimeError(
+            "fire test: no scored service in this comp is installed on its box — probed "
+            + "; ".join(tried)
+            + ". Fire one by hand (stop the service on team1, watch its row go DOWN, start it, "
+            "watch it come UP) before running the event.")
+
+    box, svc_port, svc_display = cand["box"], cand["port"], cand["display"]
     web_ip = _box_ip(comp, creds, box)
 
     def ssh_web01(cmd, timeout=60):
@@ -163,10 +183,6 @@ def run_fire_test(args, comp, creds, ssh_box, sudo_box):
     def sudo_web01(script, timeout=120):
         return sudo_box(box, script, timeout=timeout)
 
-    probe = ('u=""; for c in %s; do systemctl list-unit-files "$c.service" --no-legend '
-             '2>/dev/null | grep -q . && u=$c && break; done; echo "$u"' % " ".join(units))
-    r = ssh_web01(probe)
-    unit = (r.stdout or "").strip().splitlines()[-1] if (r.stdout or "").strip() else units[0]
     args.web_unit = unit
     log(f"fire test unit: {unit} on {web_ip} (box {box}, port {svc_port})")
     port = config.active().knobs.scrim_web01_port or svc_port
