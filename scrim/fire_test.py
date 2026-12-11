@@ -22,7 +22,10 @@ def _red_restore(args, web_ip, unit, sudo_web01):
     world = run_dir / "evidence" / "red" / "world.json"
     if not world.is_file():
         try:
-            red_link.pull_red_state(args)
+            # A hint, not evidence: bounded, because this runs inside the pre-T0 fire test and
+            # the full report grace stalled a fresh deploy for half an hour on a unit red never
+            # touched (run-b92d83e5).
+            red_link.pull_red_state(args, grace=60)
         except Exception:                       # evidence only; the plain start still runs
             return False
     try:

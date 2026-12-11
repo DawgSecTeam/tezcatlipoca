@@ -192,10 +192,10 @@ def _staged_report_names(args):
     return []
 
 
-def pull_red_state(args, only_missing=False):
+def pull_red_state(args, only_missing=False, grace=None):
     """Stage collector-readable copies under /tmp/ba first: the collector treats red01 as ONE target and one scp failure marks every later file "skipped"."""
     target, common, jump = _red_ssh_ctx(args)
-    await_red_report(args)
+    await_red_report(args, grace)
     # 0600 files in a 0700 dir owned by the collector's ssh user: red's organizer report and
     # world state must not be readable from every other non-root context on red01 (F-058).
     stage = ("sudo -n mkdir -p /tmp/ba && sudo -n chmod 700 /tmp/ba; " +
