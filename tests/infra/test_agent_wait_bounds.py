@@ -36,6 +36,7 @@ class NestedWaitIsBounded(unittest.TestCase):
             return False
 
         with patch.object(windows_ops, "time", clock), \
+                patch.object(windows_ops, "_disk_written", return_value=None), \
                 patch.object(windows_ops, "wait_for_guest_agent", side_effect=fake_agent):
             ok = windows_ops._wait_for_windows_setup_complete("pve", 221, deadline)
 
@@ -62,6 +63,7 @@ class NestedWaitIsBounded(unittest.TestCase):
             return (0, "IMAGE_STATE_COMPLETE", "")
 
         with patch.object(windows_ops, "time", clock), \
+                patch.object(windows_ops, "_disk_written", return_value=None), \
                 patch.object(windows_ops, "wait_for_guest_agent", side_effect=fake_agent), \
                 patch.object(windows_ops, "guest_agent_exec_windows", side_effect=fake_exec):
             self.assertTrue(windows_ops._wait_for_windows_setup_complete("pve", 221, deadline))
@@ -100,6 +102,38 @@ class NestedWaitIsBounded(unittest.TestCase):
 
 
 
+
+    def test_a_box_that_keeps_writing_outlives_the_stall_budget(self):
+        clock = FakeClock()
+        deadline = clock.now + windows_ops.SETUP_CEILING_S
+        counter = {"n": 0}
+
+        def fake_written(node, vmid):
+            counter["n"] += 1_000_000
+            return counter["n"]
+
+        with patch.object(windows_ops, "time", clock), \
+                patch.object(windows_ops, "_disk_written", side_effect=fake_written), \
+                patch.object(windows_ops, "wait_for_guest_agent", return_value=False):
+            ok = windows_ops._wait_for_windows_setup_complete("pve", 221, deadline)
+
+        self.assertFalse(ok)
+        self.assertGreater(clock.now, 1000.0 + windows_ops.SETUP_STALL_S,
+                           "a boot still writing its disk was killed at the stall budget")
+        self.assertGreaterEqual(clock.now, deadline - 15)
+
+    def test_a_silent_box_is_wedged_before_the_ceiling(self):
+        clock = FakeClock()
+        deadline = clock.now + windows_ops.SETUP_CEILING_S
+
+        with patch.object(windows_ops, "time", clock), \
+                patch.object(windows_ops, "_disk_written", return_value=42), \
+                patch.object(windows_ops, "wait_for_guest_agent", return_value=False):
+            ok = windows_ops._wait_for_windows_setup_complete("pve", 221, deadline)
+
+        self.assertFalse(ok)
+        self.assertGreaterEqual(clock.now, 1000.0 + windows_ops.SETUP_STALL_S)
+        self.assertLess(clock.now, deadline, "a box writing nothing must not hold the ceiling")
 
     def test_featureless_bootstrap_uses_the_callers_budget_and_retries_a_timeout(self):
         clock = FakeClock()

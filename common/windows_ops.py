@@ -4,6 +4,7 @@ import base64
 import time
 
 from common.constants import WINDOWS_ADMIN_USER
+from infra.client import proxmox_api
 from infra.guest_exec import guest_agent_exec_windows, wait_for_guest_agent
 
 
@@ -32,14 +33,32 @@ AGENT_POLL_CAP = 120
 
 AGENT_PROBE_CAP = 60
 
+# A first boot that keeps writing is making progress: on this shared rust datastore a nightly
+# backup stretches a 2-minute specialize past 40 minutes, and a fixed wall clock then kills a
+# box that was only queueing behind someone else's IO. Only silence means wedged.
+SETUP_STALL_S = 1800
+
+# Total setup wall clock, hard cycle included, so a boot loop cannot hold the deploy forever.
+SETUP_CEILING_S = 5400
+
 
 def _bounded(timeout, remaining):
     return max(1, min(timeout, AGENT_POLL_CAP, int(remaining)))
 
 
-def _wait_for_windows_setup_complete(node, vmid, deadline):
+def _disk_written(node, vmid):
+    """Cumulative bytes this guest has written; None when the sample fails (never a verdict)."""
+    try:
+        return proxmox_api("GET", f"/nodes/{node}/qemu/{vmid}/status/current")["data"].get("diskwrite")
+    except Exception:
+        return None
+
+
+def _wait_for_windows_setup_complete(node, vmid, deadline, stall=SETUP_STALL_S):
 # The agent answers during specialize, but the box then reboots and renames itself
 # minutes later — anything applied before COMPLETE races the reboot.
+    written = _disk_written(node, vmid)
+    last_progress = time.time()
     while time.time() < deadline:
         remaining = deadline - time.time()
         if wait_for_guest_agent(node, vmid, timeout=_bounded(AGENT_POLL_CAP, remaining)):
@@ -51,6 +70,12 @@ def _wait_for_windows_setup_complete(node, vmid, deadline):
                     return True
             except Exception:
                 pass  # agent busy/restarting mid-setup — keep waiting
+        now = _disk_written(node, vmid)
+        if now is None or now != written:
+            written, last_progress = now, time.time()
+        elif time.time() - last_progress > stall:
+            print(f"    vmid {vmid}: setup has written nothing for {stall}s — treating it as wedged")
+            return False
         time.sleep(15)
     return False
 
@@ -75,20 +100,22 @@ def _feature_block(features):
         f"}}\n"
         f"if (-not $featureOk) {{ throw 'Install-WindowsFeature failed after 3 attempts' }}\n")
 
-def bootstrap_windows_box(node, vmid, ip, gateway, dns_server, admin_password, timeout=1800,
+def bootstrap_windows_box(node, vmid, ip, gateway, dns_server, admin_password, timeout=SETUP_STALL_S,
                           features=()):
-# 1800 s: a fresh DC clone's sysprep first boot is IO-bound far past the old 900 s default.
-    deadline = time.time() + timeout
-    if not _wait_for_windows_setup_complete(node, vmid, deadline):
+# `timeout` bounds STALLED time, not total wall clock — a box writing its way through sysprep
+# behind a backup stays alive until the ceiling, and only a silent one is hard-cycled.
+    deadline = time.time() + SETUP_CEILING_S
+    if not _wait_for_windows_setup_complete(node, vmid, deadline, stall=timeout):
         # First boot can deadlock pre-specialize (idle CPU, no agent); a stop/start clears it.
         from infra.lifecycle import start_vm, stop_vm
-        print(f"    vmid {vmid}: setup wait expired with no agent — hard-cycling once")
+        print(f"    vmid {vmid}: setup wait expired without progress — hard-cycling once")
         stop_vm(node, vmid)
         time.sleep(3)
         start_vm(node, vmid)
-        if not _wait_for_windows_setup_complete(node, vmid, time.time() + timeout):
-            raise RuntimeError(f"vmid {vmid}: Windows setup (sysprep first boot) did not complete "
-                               f"within {timeout}s (after one hard-cycle)")
+        if not _wait_for_windows_setup_complete(node, vmid, deadline, stall=timeout):
+            raise RuntimeError(f"vmid {vmid}: Windows setup (sysprep first boot) made no progress "
+                               f"for {timeout}s twice (after one hard-cycle), and "
+                               f"{SETUP_CEILING_S}s overall was not enough")
 
     # Install requested features + management tools before plan steps run (templates omit management tools).
     feature_block = _feature_block(features)
