@@ -5,8 +5,8 @@ from scrim import core
 
 # The ssh unit is a last resort — stopping it severs the operator's own path to the box —
 # and a non-http pin gets no default port so it cannot take :80 and outrank web.
-def _web01_units(comp):
-    pins = core.read_comp_json(comp, "box_services.json").get("web01", [])
+def _box_units(comp, box):
+    pins = core.read_comp_json(comp, "box_services.json").get(box, [])
     candidates = []
     for pin in pins:
         if isinstance(pin, str):
@@ -24,10 +24,19 @@ def _web01_units(comp):
         candidates.append((httpish, name in ("ssh", "openssh", "sshd"), port, mapped,
                            display))
     if not candidates:
-        raise SystemExit("  ERROR: no serviceable web01 unit for the fire test — "
-                         "web01 pins in box_services.json map to nothing in _WATCHDOG_UNITS")
+        return None
     candidates.sort(key=lambda c: (not c[0], c[1], c[2]))
-    return candidates[0][3], candidates[0][2], candidates[0][4]
+    httpish, _ssh, port, mapped, display = candidates[0]
+    return {"box": box, "units": mapped, "port": port, "display": display}
+
+
+def fire_candidates(comp):
+    """Scored services the fire test can stop, best first. Windows-IIS boxes have no systemd
+    unit, so a comp whose web01 is Windows must fire a serviceable box instead of aborting the
+    run — the scored row is what proves the path, not the box's name."""
+    boxes = core.read_comp_json(comp, "box_services.json")
+    order = ["web01", *(b for b in boxes if b != "web01")]
+    return [c for c in (_box_units(comp, b) for b in order) if c]
 
 
 def comp_world(comp):
@@ -40,8 +49,8 @@ def comp_world(comp):
         if key in ("name", "scenario"):
             meta[key] = value.strip()
     try:
-        units, _port, _display = _web01_units(comp)
-    except SystemExit:
+        units = fire_candidates(comp)[0]["units"]
+    except IndexError:
         units = None
     return {"name": meta.get("name", ""), "scenario": meta.get("scenario", ""),
             "linux": linux, "windows": windows,

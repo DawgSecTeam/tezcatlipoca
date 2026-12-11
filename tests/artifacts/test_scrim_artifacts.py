@@ -318,35 +318,41 @@ class FireTest(TmpCase):
         self.sudo_calls = []
         self.logs = []
 
-    def _ssh(self, states):
-    # ssh_web01 scripted by command content; `states` is the is-active answer queue.
-        def runner(cmd, timeout=60):
+    def _ssh(self, states, unit="nginx"):
+    # ssh to the fired box, scripted by command content; `states` is the is-active answer queue.
+        self.ssh_boxes = []
+
+        def runner(box, cmd, timeout=60):
+            self.ssh_boxes.append(box)
             if "is-active" in cmd:
                 return SimpleNamespace(returncode=0,
                                        stdout=(states.pop(0) if states else "inactive") + "\n",
                                        stderr="")
             if "list-unit-files" in cmd:
-                return SimpleNamespace(returncode=0, stdout="nginx\n", stderr="")
+                return SimpleNamespace(returncode=0, stdout=unit + "\n", stderr="")
             return SimpleNamespace(returncode=0, stdout="", stderr="")
         return runner
 
     def _sudo(self):
-        def runner(script, timeout=120):
+        self.sudo_boxes = []
+
+        def runner(box, script, timeout=120):
+            self.sudo_boxes.append(box)
             self.sudo_calls.append(script)
             return SimpleNamespace(returncode=0, stdout="", stderr="")
         return runner
 
-    def _scoreboard(self, downs):
-    # one row-set per poll: `downs` says whether web01-http is down on each successive poll
-        seq = [[{"service": "web01-ssh", "up": True},
-                {"service": "web01-http", "up": not d}] for d in downs]
+    def _scoreboard(self, downs, box="web01"):
+    # one row-set per poll: `downs` says whether the fired box's http row is down on each poll
+        seq = [[{"service": f"{box}-ssh", "up": True},
+                {"service": f"{box}-http", "up": not d}] for d in downs]
 
         def parsed(creds, team):
-            return seq.pop(0) if seq else [{"service": "web01-ssh", "up": True},
-                                           {"service": "web01-http", "up": True}]
+            return seq.pop(0) if seq else [{"service": f"{box}-ssh", "up": True},
+                                           {"service": f"{box}-http", "up": True}]
         return parsed
 
-    def _run(self, states, downs, codes):
+    def _run(self, states, downs, codes, box="web01", unit="nginx"):
     # Run the fire test on a FAKE clock: sleep is a no-op and each time.time() call advances 30s,
     # so the deadline loops terminate after a few polls.
         clock = {"t": 0.0}
@@ -364,11 +370,12 @@ class FireTest(TmpCase):
 
         with mock.patch.object(fire_test.time, "sleep", lambda s: None), \
                 mock.patch.object(fire_test.time, "time", fake_time), \
-                mock.patch.object(quotient_api, "parsed_status", self._scoreboard(downs)), \
+                mock.patch.object(quotient_api, "parsed_status",
+                                  self._scoreboard(downs, box)), \
                 mock.patch.object(fire_test.procs, "run_tree", fake_run_tree), \
                 mock.patch.object(fire_test, "log", side_effect=self.logs.append):
             fire_test.run_fire_test(self.args, self.comp, self.creds,
-                                self._ssh(states), self._sudo())
+                                self._ssh(states, unit), self._sudo())
 
     def test_green_path_stops_and_restores_the_scored_unit(self):
         self._run(["active"], [True], ["000", "200"])
@@ -377,6 +384,29 @@ class FireTest(TmpCase):
         self.assertEqual(self.args.web_unit, "nginx")
         self.assertTrue(any("down_detected=True restored=True healed=True" in l
                             for l in self.logs))
+
+    def test_a_windows_web01_fires_the_next_serviceable_box(self):
+        # MACCDC-real case: web01 is Windows/IIS, whose pins have no systemd unit. The fired row
+        # is the serviceable box's, not web01's — the old code aborted the whole run instead.
+        (self.comp / "box_services.json").write_text(json.dumps({
+            "web01": [{"name": "IIS HTTP", "display": "http", "port": 80}],
+            "ecom01": [{"name": "apache", "display": "http", "port": 80}]}))
+        self._run(["active"], [True], ["000", "200"], box="ecom01", unit="apache2")
+        self.assertEqual(set(self.sudo_boxes), {"ecom01"})
+        self.assertTrue(any("box ecom01" in l for l in self.logs))
+        self.assertTrue(any("ecom01-http" in l or "down_detected=True" in l
+                            for l in self.logs))
+        self.assertEqual([self.args.web_unit, ], ["apache2"])
+
+    def test_a_comp_with_no_serviceable_service_fails_loudly(self):
+        (self.comp / "box_services.json").write_text(json.dumps({
+            "web01": [{"name": "IIS HTTP", "display": "http", "port": 80}],
+            "ad01": [{"name": "ADDS", "display": "ldap", "port": 389}]}))
+        with mock.patch.object(fire_test, "log", side_effect=self.logs.append):
+            with self.assertRaises(RuntimeError) as raised:
+                fire_test.run_fire_test(self.args, self.comp, self.creds,
+                                        self._ssh(["active"]), self._sudo())
+        self.assertIn("no scored service", str(raised.exception))
 
     def test_pre_existing_outage_is_restored_before_the_stop(self):
         self._run(["inactive", "active", "active"], [True], ["000", "200"])

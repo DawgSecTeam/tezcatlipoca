@@ -57,6 +57,15 @@ _CLOUD_INIT_CHECK = (
 _CLOUD_INIT_POLL = 10
 
 
+def _cloud_init_errors(run, ctx, ip, user):
+# `cloud-init status` alone says only "status: error"; --long ends with the module that failed.
+    try:
+        r = run(ctx, ip, "cloud-init status --long 2>&1", timeout=20, user=user)
+        return " ".join((r.stdout or "").split())[-400:] or None
+    except Exception:
+        return None
+
+
 def _cloud_init_verdict(rc, out):
     """`cloud-init status` -> 'done', 'error' or 'running'. The text settles the state
     whenever it names one; rc only decides when it says nothing (rc 2 can mean done)."""
@@ -109,10 +118,11 @@ def wait_boxes_cloud_init(ctx, targets, timeout=None, run=None):
                     print(f"    {ip}: cloud-init done")
                 return True
             if verdict == "error":
+                detail = _cloud_init_errors(run, ctx, ip, user) or tail
                 with PRINT_LOCK:
                     print(f"    WARNING: {ip} cloud-init finished with errors — proceeding: "
-                          f"{tail[:150]}")
-                record_degradation("cloud-init errored", f"{ip}: {tail[:150]}")
+                          f"{detail[:300]}")
+                record_degradation("cloud-init errored", f"{ip}: {detail[:300]}")
                 return True
             if time.time() >= deadline:
                 raise RuntimeError(

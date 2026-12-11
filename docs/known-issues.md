@@ -1,3 +1,13 @@
+### One box's cloud-init can finish in error without naming why
+
+`run-09adee3d` (maccdc-r-2026, 2 teams) waited out cloud-init on eight Linux boxes: seven
+reported done and 192.168.132.32 reported `status: error` while the rest of its build — auth,
+DNS, apt prep, plants — succeeded. Bare `cloud-init status` says only "status: error", so the
+failing module was unknowable after the box was reclaimed. The error path now records
+`cloud-init status --long` (the module list at the end of its output) in the `degradations`
+entry and in the deploy log, so the next occurrence is diagnosable; `verify-competition` still
+reports any degradation as a FAIL, which is a signal to read, not a blocker.
+
 ### Teardown debris the run queue cannot reach
 
 Ranges outlive the runs that built them when those runs are not in the live queue's store (a

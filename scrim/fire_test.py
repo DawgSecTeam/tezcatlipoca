@@ -50,6 +50,18 @@ def _red_restore(args, web_ip, unit, sudo_web01):
     return False
 
 
+def _box_ip(comp, creds, box):
+    ip = (frozen_roster(comp) or {}).get("targets", {}).get(f"team1-{box}", {}).get("ip")
+    if ip:
+        return ip
+    try:
+        octet = {b["name"]: b.get("last_octet")
+                 for b in core.read_comp_json(comp, "boxes.json")}.get(box)
+    except (OSError, ValueError):
+        octet = None
+    return f"192.168.{creds['TEAM1_ID']}.{octet or 4}"
+
+
 def write_verify_log(args, label, r):
     """Keep the whole verify output — the per-config detail behind a FAIL is what the console tail drops."""
     run_dir = getattr(args, "run_dir", None)
@@ -83,21 +95,19 @@ def stage_verify(args, comp, creds, label="interim (pre-staging)"):
             + (" — the pre-T0 verify after staging is the authoritative one" if "interim" in label
                else "") + ")")
     base = core.box_ssh_base(creds)
-    web_ip = (frozen_roster(comp) or {}).get("targets", {}) \
-        .get("team1-web01", {}).get("ip")
-    web_ip = web_ip or f"192.168.{creds['TEAM1_ID']}.4"
 
-    def ssh_web01(cmd, timeout=60):
-        return procs.run_tree(base + [f"{creds['BOX_USER']}@{web_ip}", cmd],
+    def ssh_box(box, cmd, timeout=60):
+        return procs.run_tree(base + [f"{creds['BOX_USER']}@{_box_ip(comp, creds, box)}", cmd],
                               timeout=timeout, check=False)
 
     # password via stdin, never argv: ps-readable and quote-breaking (same pattern as the shared SSH helpers)
-    def sudo_web01(script, timeout=120):
-        argv, stdin_text = procs.box_sudo_stdin(base, f"{creds['BOX_USER']}@{web_ip}",
+    def sudo_box(box, script, timeout=120):
+        argv, stdin_text = procs.box_sudo_stdin(base,
+                                               f"{creds['BOX_USER']}@{_box_ip(comp, creds, box)}",
                                                 creds["BOX_PW"], script)
         return procs.run_tree(argv, timeout=timeout, check=False, stdin_text=stdin_text)
 
-    run_fire_test(args, comp, creds, ssh_web01, sudo_web01)
+    run_fire_test(args, comp, creds, ssh_box, sudo_box)
 
 
 # teardown leaves the scoring loop paused and it never self-resumes; a paused loop cannot register the down
@@ -132,19 +142,33 @@ def _ensure_round_loop(comp, creds):
 
 
 # raises rather than warns: firing blue into an unproven scoring path costs the whole event
-def run_fire_test(args, comp, creds, ssh_web01, sudo_web01):
+def run_fire_test(args, comp, creds, ssh_box, sudo_box):
 
     _ensure_round_loop(comp, creds)
-    units, svc_port, svc_display = compworld._web01_units(comp)
-    web_ip = (frozen_roster(comp) or {}).get("targets", {}) \
-        .get("team1-web01", {}).get("ip")
-    web_ip = web_ip or f"192.168.{creds['TEAM1_ID']}.4"
+    cands = compworld.fire_candidates(comp)
+    if not cands:
+        raise RuntimeError(
+            "fire test: no scored service in this comp can be stopped from the harness — every "
+            "box_services pin is a service with no systemd unit (a Windows-only scored set), so "
+            "the scoring path cannot be proven. Fire one by hand (stop the service on team1, "
+            "watch its row go DOWN, start it, watch it come UP) before running the event.")
+    cand = cands[0]
+    box, units, svc_port, svc_display = (cand["box"], cand["units"], cand["port"],
+                                        cand["display"])
+    web_ip = _box_ip(comp, creds, box)
+
+    def ssh_web01(cmd, timeout=60):
+        return ssh_box(box, cmd, timeout=timeout)
+
+    def sudo_web01(script, timeout=120):
+        return sudo_box(box, script, timeout=timeout)
+
     probe = ('u=""; for c in %s; do systemctl list-unit-files "$c.service" --no-legend '
              '2>/dev/null | grep -q . && u=$c && break; done; echo "$u"' % " ".join(units))
     r = ssh_web01(probe)
     unit = (r.stdout or "").strip().splitlines()[-1] if (r.stdout or "").strip() else units[0]
     args.web_unit = unit
-    log(f"fire test unit: {unit} on {web_ip} (port {svc_port})")
+    log(f"fire test unit: {unit} on {web_ip} (box {box}, port {svc_port})")
     port = config.active().knobs.scrim_web01_port or svc_port
 
     # an aborted fire test can leave the unit stopped; a stop-then-restore from an already-down service proves nothing
@@ -167,9 +191,9 @@ def run_fire_test(args, comp, creds, ssh_web01, sudo_web01):
         if state != "active":
             raise RuntimeError(
                 f"fire test: {unit} on {web_ip} was already down (pre-existing outage) and "
-                f"could not be restored. Fix it by hand first — ./mybox web01 'echo $BOX_PW | "
+                f"could not be restored. Fix it by hand first — ./mybox {box} 'echo $BOX_PW | "
                 f"sudo -S systemctl unmask {unit} && sudo systemctl start {unit}' — or "
-                f"redeploy-competition.py --boxes web01 --mode rollback-ready.")
+                f"redeploy-competition.py --boxes {box} --mode rollback-ready.")
         log(f"fire test: pre-existing outage on {unit} restored — proceeding")
 
     def web01_http():
@@ -184,10 +208,10 @@ def run_fire_test(args, comp, creds, ssh_web01, sudo_web01):
     def scoreboard_down():
         try:
             rows = quotient_api.parsed_status(creds, "team1")
-            wanted = f"web01-{svc_display}"
+            wanted = f"{box}-{svc_display}"
             fired = next((s for s in rows if s["service"] == wanted), None)
             if fired is None:
-                fired = next((s for s in rows if s["service"].startswith("web01")), None)
+                fired = next((s for s in rows if s["service"].startswith(f"{box}-")), None)
             if fired is None:
                 fired = rows[0]
             return not fired["up"], None
@@ -233,8 +257,8 @@ def run_fire_test(args, comp, creds, ssh_web01, sudo_web01):
     log(f"fire test: down_detected={down} restored={restored} healed={healed}")
     if not (down and restored and healed):
         raise RuntimeError(
-            "fire test failed — team1 web01-http was not verifiably down and restored, so the "
-            "scoring path is unproven. Manual fix: ./mybox web01 'echo $BOX_PW | sudo -S "
-            f"systemctl unmask {unit} && sudo systemctl start {unit}', confirm "
-            f"http://192.168.{creds['TEAM1_ID']}.4/ answers from the engine, then re-run "
+            f"fire test failed — team1 {box}-{svc_display} was not verifiably down and "
+            f"restored, so the scoring path is unproven. Manual fix: ./mybox {box} 'echo $BOX_PW"
+            f" | sudo -S systemctl unmask {unit} && sudo systemctl start {unit}', confirm "
+            f"http://{web_ip}:{port}/ answers from the engine, then re-run "
             "(the fire test re-validates before T0).")
