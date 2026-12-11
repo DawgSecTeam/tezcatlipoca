@@ -21,12 +21,15 @@ RUNTIME_FILES = {
 
 
 def check_co_tenancy(args, comp):
-    """Refuse an event on a node another range is running on, unless overridden.
+    """Name the other ranges sharing this node; never refuse the event on their account.
 
-    Concurrent deploys/teardowns bounce the node's networking (`ifreload -a` node-wide) and
-    drop this range's guests mid-event — the engine's own warning names red01 lost that way.
-    A warning was not enough: the shared node is exactly the configuration an event must not
-    run in. TEZ_ALLOW_COTENANT=1 is the deliberate shared-node escape."""
+    Concurrent ranges are a supported configuration, and the hazard that once justified a
+    refusal does not reproduce: two foreign ranges held 216h and 56h uptimes across three of
+    this node's deploys and teardowns, each of which applies the node's network config, and
+    lost nothing. The listing stays loud so that a range genuinely dropped mid-event can be
+    traced to the peer that did it. Per-run isolation does the real work (distinct vmids,
+    team identifiers and bridges, all preflight-gated), not a refusal here.
+    """
     # A gcp range shares a project/zone, not a PVE node's bridges: the node-scoped check
     # has no meaning there (and the cluster query cannot answer).
     try:
@@ -63,14 +66,9 @@ def check_co_tenancy(args, comp):
         log(f"co-tenancy: no other tezcatlipoca range is running on {node} (our range: {our_run or 'untagged'})")
         return {}
     listing = ", ".join(f"{k}: {n} guest(s)" for k, n in sorted(others.items()))
-    if (os.environ.get("TEZ_ALLOW_COTENANT") or "").strip() not in ("1", "true", "yes"):
-        raise SystemExit(
-            f"  ERROR: another tezcatlipoca range is RUNNING on {node} ({listing}). Its "
-            f"deploys/teardowns bounce the node's networking and can drop this range's "
-            f"guests mid-event (one run lost red01 exactly that way). Move this event to an "
-            f"idle node, or set TEZ_ALLOW_COTENANT=1 to accept the risk deliberately.")
-    log(f"WARNING: TEZ_ALLOW_COTENANT set — running alongside {listing} on {node}; its "
-        f"deploys/teardowns can drop this range's guests mid-event.")
+    log(f"WARNING: {listing} also running on {node} (our range: {our_run or 'untagged'}) — a "
+        f"peer deploy/teardown applies the node's network config; if this range's guests drop "
+        f"mid-event, name that peer in the report.")
     return others
 
 

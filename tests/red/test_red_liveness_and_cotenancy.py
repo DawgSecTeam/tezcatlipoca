@@ -76,7 +76,7 @@ class CoTenancy(unittest.TestCase):
         estate_state.write_flat(comp, {"run_id": run_id})
         return comp
 
-    def test_another_range_on_the_same_node_is_refused(self):
+    def test_a_second_range_on_the_same_node_is_named_but_allowed(self):
         vms = [
             {"node": "proxmox", "status": "running", "tags": "tezcatlipoca;comp-comp;run-ours"},
             {"node": "proxmox", "status": "running", "tags": "tezcatlipoca;comp-comp;run-other"},
@@ -84,17 +84,19 @@ class CoTenancy(unittest.TestCase):
             {"node": "proxmox", "status": "stopped", "tags": "tezcatlipoca;comp-comp;run-third"},
             {"node": "elsewhere", "status": "running", "tags": "tezcatlipoca;comp-comp;run-fourth"},
         ]
+        lines = []
         with tempfile.TemporaryDirectory() as tmp, \
              mock.patch.dict(os.environ, {"TEZ_PROXMOX_NODE": "proxmox"},
                              clear=False), \
-             mock.patch("infra.client.proxmox_api", return_value={"data": vms}):
-            os.environ.pop("TEZ_ALLOW_COTENANT", None)
-            with self.assertRaises(SystemExit) as raised:
-                staging.check_co_tenancy(SimpleNamespace(), self._comp(tmp))
-        self.assertIn("run-other", str(raised.exception))
-        self.assertIn("TEZ_ALLOW_COTENANT", str(raised.exception))
+             mock.patch("infra.client.proxmox_api", return_value={"data": vms}), \
+             mock.patch.object(staging, "log", side_effect=lines.append):
+            others = staging.check_co_tenancy(SimpleNamespace(), self._comp(tmp))
+        self.assertEqual(others, {"run-other": 2},
+                         "only running guests on this node, excluding our own run")
+        self.assertTrue(any("run-other" in line for line in lines),
+                        f"the peer range must be named for diagnosis, got: {lines}")
 
-    def test_the_override_proceeds_with_the_warning(self):
+    def test_the_override_still_proceeds(self):
         vms = [{"node": "proxmox", "status": "running",
                 "tags": "tezcatlipoca;comp-comp;run-other"}]
         with tempfile.TemporaryDirectory() as tmp, \

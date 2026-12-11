@@ -42,7 +42,6 @@ INTERNAL_ENV = {
     # env (TEZ_ENGINE_ENV_FILE) into every run worktree, so these travel with the run.
     "TEZ_BLUE_CONCURRENCY": "scrim/cli.py default for --blue-concurrency (worktree .env)",
     "TEZ_BLUE_SANDBOX": "scrim/blue_agent.py opt-out: '0' runs a cycle unsandboxed",
-    "TEZ_ALLOW_COTENANT": "scrim/staging.py deliberate shared-node override for an event",
     # Standard XDG variable, read for the same default.
     "XDG_STATE_HOME": "infra/reservations.py ledger location default",
     # A scratch bench harness kept with its findings, not a config surface: nobody deploys
