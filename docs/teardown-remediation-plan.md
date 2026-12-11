@@ -121,6 +121,13 @@ come from that pair), then correct the "cannot be attributed" claim where it is 
 
 *Proof.* Post-reclaim: no VM or bridge on the node carries those comp/run tags.
 
+*State.* The unattached pair of bridges (a run with no VMs anywhere) is reclaimed and verified
+gone; every other run's bridges were reported and left. Still open, needs an operator decision:
+the stopped-template sets (kept-by-design caches, reclaimed by a full teardown of that
+competition), the whole `comp-scrim-one-light` set that nothing owns, and one set that must be
+left alone because it backs a range the queue still reads as live. See
+[known-issues.md](known-issues.md).
+
 ## Order of work
 
 1 → 2 → 3 → 4 (code, in that order; 1 is the destructive-path bug, 2 and 3 are what made the last

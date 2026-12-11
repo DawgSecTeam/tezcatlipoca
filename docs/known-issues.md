@@ -1,13 +1,18 @@
 ### Teardown debris the run queue cannot reach
 
-Whole ranges — team boxes, red01s, an engine with its goldens, and their bridges — outlive the
-runs that built them when those runs are not in the live queue's store (a manual run, another
-session, a workspace that was archived away). No range record can be resolved to them, so no
-destroy walks them, and a bridge of that set refuses the next deploy of the same competition
-("collides with VMs/bridges already on node …"). They are identifiable: the bridge comment and
-the VMs' tags name the comp and run. Reclaim with `destroy-competition.py --orphan-comp <comp>
---orphan-run <run-tag>`; the remaining work is [teardown-remediation-plan.md](teardown-remediation-plan.md)
-item 5.
+Ranges outlive the runs that built them when those runs are not in the live queue's store (a
+manual run, another session, a workspace that was archived away). No range record resolves to
+them, so no destroy walks them, and a bridge of that set refuses the next deploy of the same
+competition ("collides with VMs/bridges already on node …"). They are identifiable — the bridge
+comment and the VMs' tags name the comp and run — and reclaimable with
+`destroy-competition.py --orphan-comp <comp> --orphan-run <run-tag>`, which is exact: it takes
+only that run's VMs and only the bridges whose comment names it, and reports every near miss.
+
+One set is left, pending a decision on whether it is forgotten weight or someone's range:
+`comp-scrim-one-light` `run-166a1729` — engine and red01 running, six team boxes running, three
+stopped goldens, a stopped engine template, three bridges. A second set,
+`comp-sliver-practice-4box` `run-0f6aa2d3`, must NOT be reclaimed: its engine is the one the
+live queue's range verifies against.
 
 ### A live range's recorded per-box tags can disagree with the node
 
