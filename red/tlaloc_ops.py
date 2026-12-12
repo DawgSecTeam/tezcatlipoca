@@ -9,7 +9,7 @@ import subprocess
 import tarfile
 from pathlib import Path
 
-from common.constants import red_bridge_name
+from common.constants import SSH_KEEPALIVE, red_bridge_name
 from common.utils import competition_name, local_python
 from red.tlaloc_config import (
     CONFIG_KEYS, CONFIG_PATH, DEFAULT_RED_DISK_GB, INSTALL_DIR, INTEL_DIR,
@@ -25,7 +25,7 @@ from red.tlaloc_evidence import (
 
 def ssh_argv(ssh_key, red_ip, remote, timeout=30):
     return ["ssh", "-i", str(ssh_key), "-o", "StrictHostKeyChecking=no",
-            "-o", "UserKnownHostsFile=/dev/null",
+            "-o", "UserKnownHostsFile=/dev/null", *SSH_KEEPALIVE,
             "-o", f"ConnectTimeout={timeout}", f"{RED_USER}@{red_ip}", remote]
 
 

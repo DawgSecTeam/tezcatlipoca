@@ -9,6 +9,7 @@ import socket
 import subprocess
 from pathlib import Path
 
+from common.constants import SSH_KEEPALIVE
 from common.utils import compfile_value, record_degradation
 
 SLIVER_VERSION = "v1.7.8"
@@ -146,7 +147,7 @@ def sliver_c2_block(comp_dir, *, server, operation, domain, ports,
 def _run(ssh_key, box_ip, script, *, runner=None, timeout=SHORT_TIMEOUT):
     blob = base64.b64encode(script.encode()).decode()
     argv = ["ssh", "-i", str(ssh_key), "-o", "StrictHostKeyChecking=no",
-            "-o", "UserKnownHostsFile=/dev/null", "-o", "ConnectTimeout=15",
+            "-o", "UserKnownHostsFile=/dev/null", *SSH_KEEPALIVE, "-o", "ConnectTimeout=15",
             f"sysadmin@{box_ip}", f"echo {blob} | base64 -d | sudo -n bash"]
     runner = runner or _default_runner
     return runner(argv, timeout=timeout)
