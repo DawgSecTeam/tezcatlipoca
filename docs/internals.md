@@ -491,7 +491,9 @@ the deploy contract is `tlaloc/docs/deploy.md`.
   a payload built with it never checks in) — and the port
   `red.c2_callback_port`, else the Compfile's `firewall_dnat` port. A competition with no derivable
   callback port refuses before installing — the frozen payloads would dial nothing and the channel
-  could never check in.
+  could never check in. A range whose gateway is an in-path firewall must state `firewall_dnat`
+  too: the firewall owns that address, so phase 5 refuses the deploy rather than build a range
+  whose every callback dies at the firewall's input policy.
 - Tasking speaks Mythic's own contract: `createTask` takes a command NAME plus that command's raw
   parameter string (a script sent as `command` is looked up as a command that does not exist, and
   JSON-wrapping it hands the agent a literal `{"command": ...}` line). The agent picks the command

@@ -135,3 +135,13 @@ a competition without a pinned address loses the whole deploy to it. Pin `red01_
 Compfile for every competition on that node; the tracked definitions there already do
 (.241/.242/.243, and maccdc-r-2026 at .240). Making the scan tolerate named unverifiable guests
 would weaken the collision rail, so the pin stays the answer.
+
+### The DNS transport cannot check in: gateway port 53, listener port 5353, no domain
+
+Sliver's DNS listener comes up on 5353 while the transport map advertises gateway port 53,
+and the listener starts with an empty domain set ("Starting DNS listener for []"), so a `dns://`
+payload asks a resolver for `c2.<comp>.range` and gets nothing. The VyOS/pfSense port-forward is
+port-for-port, so `firewall_dnat 53->…` cannot bridge the two either. The dns entries in a frozen
+payload matrix are therefore decoys until the listener is created on the gateway port WITH the
+competition's domain; `implant_spread draw` usually picks a working transport first, and
+`implant_spread full` cannot, so a full spread dates its DNS failure against this.

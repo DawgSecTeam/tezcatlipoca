@@ -81,6 +81,17 @@ class Phase5Firewall(unittest.TestCase):
                 firewall.phase5_firewall_bootstrap(ctx)
             self.assertIn("pfsense-config-orig.xml", str(cm.exception))
 
+    # The firewall owns the gateway address, so a red payload's callback to it dies at the
+    # firewall's input policy: refuse instead of building a range whose channel is dead.
+    def test_lineup_without_firewall_dnat_is_refused(self):
+        with tempfile.TemporaryDirectory() as root:
+            comp = self._comp(root)
+            (comp / "Compfile").write_text("name fwcomp\n")
+            ctx = self._ctx(comp)
+            with patch("builtins.print"), self.assertRaises(SystemExit) as cm:
+                firewall.phase5_firewall_bootstrap(ctx)
+            self.assertIn("firewall_dnat", str(cm.exception))
+
     # The VyOS config is fully generated — the pfSense seed-missing error must not
     # fire for a vyos template, and the pass-A/pass-B artifacts both land.
     def test_vyos_lineup_needs_no_seed_and_writes_both_passes(self):

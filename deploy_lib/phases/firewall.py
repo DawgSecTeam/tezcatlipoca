@@ -4,7 +4,7 @@ from functools import partial
 
 import providers
 
-from common.constants import RED_SEGMENT_GW, RED_SEGMENT_SUBNET, SNAP_BASE
+from common.constants import RED_SEGMENT_GW, RED_SEGMENT_IP, RED_SEGMENT_SUBNET, SNAP_BASE
 from net.firewall_ops import (bootstrap_firewalls, cut_over_engine, firewall_kind,
                           verify_in_path, write_team_configs)
 from common.timing import timed
@@ -36,6 +36,15 @@ def phase5_firewall_bootstrap(ctx):
              else " (config.xml push + reboot)"))
     dnat = compfile_value(ctx.comp_dir / "Compfile", "firewall_dnat")
     red_dnat_spec = [s.strip() for s in dnat.split(",") if s.strip()] or None
+    if not red_dnat_spec:
+        # Red payloads dial the team gateway, which here is the firewall itself: with no LAN
+        # port-forward the callbacks hit the firewall's own input policy and the day-0 seed
+        # installs every implant and reports no channel, hours in.
+        raise SystemExit(
+            "  ERROR: this range puts a firewall at the team gateway, but the Compfile states "
+            "no firewall_dnat — the C2 payloads dial 192.168.<tid>.1 and could never check in. "
+            f"Add `firewall_dnat 8888->{RED_SEGMENT_IP},8080->{RED_SEGMENT_IP},"
+            f"8443->{RED_SEGMENT_IP}` (port-for-port; target is red01's red-segment address).")
     with timed(ctx.comp_dir, 5, "firewall_configs", f"x{len(fw_targets)}"):
         config_paths = write_team_configs(ctx.comp_dir, ctx.teams,
                                           red_dnat_spec=red_dnat_spec, kind=kind)
