@@ -44,8 +44,11 @@ SETUP_CEILING_S = 5400
 
 # A wedged box still paged a few KB a second (run-73c36045's team1-web01 wrote 16-920 KB per
 # 20 s with no guest agent and sshd refused), so any change of the counter read as progress and
-# held the phase to the ceiling. Progress is an answered agent or MB-scale writes, not a tick.
-SETUP_PROGRESS_BYTES = 8 * 1024 * 1024
+# held the phase to the ceiling. Progress is an answered agent or MB-scale writes, not a tick —
+# and the bar has to sit above what a trickle accumulates inside one stall window: at ~10 KB/s a
+# wedged clone banks ~18 MiB per 1800 s, so 8 MiB let run-e1d455bf-run14's wks02 pair read as
+# progressing for 66 minutes. A real setup writes hundreds of MiB.
+SETUP_PROGRESS_BYTES = 64 * 1024 * 1024
 
 
 def _bounded(timeout, remaining):
