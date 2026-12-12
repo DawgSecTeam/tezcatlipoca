@@ -166,3 +166,8 @@ def ownership_tags(comp_name, run_id=None, *extra):
 WINDOWS_ADMIN_USER = "Administrator"
 
 NAKON_DIR = Path("vendor/nakon")
+
+# Long red-side ssh calls (a Sliver payload matrix takes hours) must notice a dead peer: a
+# half-open connection otherwise blocks the deploy until its own timeout expires
+# (run-e1d455bf-run6: c2-prep had finished, its manifest existed, ssh never returned).
+SSH_KEEPALIVE = ("-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=4")

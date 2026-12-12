@@ -5,7 +5,7 @@ import subprocess
 from pathlib import Path
 
 from common.constants import (GOLDEN_VMID_OFFSET, MAX_BOXES_PER_TEAM, RED_SEGMENT_GW,
-                              RED_SEGMENT_IP, RED_SEGMENT_SUBNET)
+                              RED_SEGMENT_IP, RED_SEGMENT_SUBNET, SSH_KEEPALIVE)
 from common.ssh_ops import quote_sshkeys
 from common.utils import box_dns, compfile_value
 from estate import config
@@ -143,7 +143,7 @@ def record_identity(comp_dir, placement, *, vmid, ip, node):
 
 def ssh_argv(ssh_key, host, remote, timeout=30, user=RED_USER):
     return ["ssh", "-i", str(ssh_key), "-o", "StrictHostKeyChecking=no",
-            "-o", "UserKnownHostsFile=/dev/null",
+            "-o", "UserKnownHostsFile=/dev/null", *SSH_KEEPALIVE,
             "-o", f"ConnectTimeout={timeout}", f"{user}@{host}", remote]
 
 
