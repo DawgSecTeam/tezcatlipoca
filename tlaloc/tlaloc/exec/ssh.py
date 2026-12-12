@@ -40,7 +40,11 @@ class SSH:
 
         client = paramiko.SSHClient()
         client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-        opts = dict(timeout=15, allow_agent=False, look_for_keys=False)
+        # timeout only bounds the TCP connect; a box that accepts and then stalls in the
+        # banner or the auth exchange hangs paramiko forever, and one such box wedged the
+        # whole day-0 seed (run-e1d455bf-run9: 45 min, zero stages on any target).
+        opts = dict(timeout=15, banner_timeout=15, auth_timeout=15,
+                    allow_agent=False, look_for_keys=False)
         try:
             if key_path:
                 client.connect(ip, username=user, key_filename=key_path, **opts)
