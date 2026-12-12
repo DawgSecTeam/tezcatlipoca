@@ -178,10 +178,10 @@ def run_nakon(key, scoring_user, scoring_ip, bundle, config_path, only=None, tim
         f"sudo find {opt_dir} -type f -exec chmod 600 {{}} +"
     )
     # No `cd {opt_dir}`: the staging dir is root-only (0700) while this shell is not, so entering
-    # it was a permission failure (run-e1d455bf-run2). nakon takes absolute paths and logs into
-    # the bundle, so cwd buys nothing.
+    # it failed (run-e1d455bf-run2). The staged tree also carries the nakon package the deploy run
+    # imports, which the cd used to put on sys.path — PYTHONPATH replaces it (run-e1d455bf-run3).
     deploy_cmd = (
-        f"sudo python3 -m nakon deploy "
+        f"sudo PYTHONPATH={opt_dir} python3 -m nakon deploy "
         f"--bundle {opt_dir}/{bundle.name} --config {remote_config}{only_args}{strict_arg}{jobs_arg}"
         " --json"
     )
