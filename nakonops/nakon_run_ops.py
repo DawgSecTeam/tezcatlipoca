@@ -177,8 +177,11 @@ def run_nakon(key, scoring_user, scoring_ip, bundle, config_path, only=None, tim
         f"sudo find {opt_dir} -type d -exec chmod 700 {{}} + && "
         f"sudo find {opt_dir} -type f -exec chmod 600 {{}} +"
     )
+    # No `cd {opt_dir}`: the staging dir is root-only (0700) while this shell is not, so entering
+    # it was a permission failure (run-e1d455bf-run2). nakon takes absolute paths and logs into
+    # the bundle, so cwd buys nothing.
     deploy_cmd = (
-        f"cd {opt_dir} && sudo python3 -m nakon deploy "
+        f"sudo python3 -m nakon deploy "
         f"--bundle {opt_dir}/{bundle.name} --config {remote_config}{only_args}{strict_arg}{jobs_arg}"
         " --json"
     )
