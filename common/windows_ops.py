@@ -221,9 +221,16 @@ Enable-NetFirewallRule -Name RemoteDesktop-UserMode-In-TCP,RemoteDesktop-UserMod
             if now and now != before:
                 break
         else:
-            from infra.lifecycle import reboot_vm
-            reboot_vm(node, vmid)
-        wait_for_guest_agent(node, vmid, timeout=600)
+            # An ACPI reboot needs the guest and on timeout leaves the VM down, which then reads
+            # as an unrelated box-unreachable later (run-e1d455bf-run4, team1-web01). Reset needs
+            # no guest; a box the failed reboot already powered off just needs starting.
+            from infra.lifecycle import reset_vm, start_vm, vm_status
+            if vm_status(node, vmid) == "running":
+                reset_vm(node, vmid)
+            else:
+                start_vm(node, vmid)
+        if not wait_for_guest_agent(node, vmid, timeout=600):
+            raise RuntimeError(f"vmid {vmid}: guest agent did not come back after the feature reboot")
 
 
 def _windows_boot_time(node, vmid):
