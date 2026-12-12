@@ -112,6 +112,13 @@ def _feature_block(features):
         f"}}\n"
         f"if (-not $featureOk) {{ throw 'Install-WindowsFeature failed after 3 attempts' }}\n")
 
+def _cycle_vm(node, vmid):
+    from infra.lifecycle import start_vm, stop_vm
+    stop_vm(node, vmid)
+    time.sleep(3)
+    start_vm(node, vmid)
+
+
 def bootstrap_windows_box(node, vmid, ip, gateway, dns_server, admin_password, timeout=SETUP_STALL_S,
                           features=()):
 # `timeout` bounds STALLED time, not total wall clock — a box writing its way through sysprep
@@ -119,11 +126,8 @@ def bootstrap_windows_box(node, vmid, ip, gateway, dns_server, admin_password, t
     deadline = time.time() + SETUP_CEILING_S
     if not _wait_for_windows_setup_complete(node, vmid, deadline, stall=timeout):
         # First boot can deadlock pre-specialize (idle CPU, no agent); a stop/start clears it.
-        from infra.lifecycle import start_vm, stop_vm
         print(f"    vmid {vmid}: setup wait expired without progress — hard-cycling once")
-        stop_vm(node, vmid)
-        time.sleep(3)
-        start_vm(node, vmid)
+        _cycle_vm(node, vmid)
         # The cycle needs a window of its own: run-e1d455bf-run14 cycled three boxes exactly at
         # the ceiling and two of them were then measured against a deadline already spent, so a
         # reset that had just unblocked the boot was reported as a second failure.
@@ -198,20 +202,30 @@ Set-Service -Name TermService -StartupType Automatic -ErrorAction SilentlyContin
 Start-Service -Name TermService -ErrorAction SilentlyContinue
 Enable-NetFirewallRule -Name RemoteDesktop-UserMode-In-TCP,RemoteDesktop-UserMode-In-UDP,RemoteDesktop-Shadow-In-TCP -ErrorAction SilentlyContinue
 {feature_block}"""
-    deadline = time.time() + timeout
-    # The caller's budget is the only limit: a featureless box still uninstalls Defender and
-    # reconfigures the firewall, which outlasts a flat 120s. A timeout retries inside the
-    # budget — the script is idempotent, and a timed-out call usually completed in the guest.
-    while True:
-        exec_timeout = min(900, max(120, int(deadline - time.time())))
-        try:
-            rc, out, err = guest_agent_exec_windows(node, vmid, ps_script, timeout=exec_timeout)
-            break
-        except Exception as e:
-            if time.time() >= deadline:
-                raise RuntimeError(f"vmid {vmid}: bootstrap exec never completed: {e}") from e
-            time.sleep(15)
-            wait_for_guest_agent(node, vmid, timeout=max(1, int(deadline - time.time())))
+    def _run_ps():
+        # The caller's budget is the only limit: a featureless box still uninstalls Defender and
+        # reconfigures the firewall, which outlasts a flat 120s. A timeout retries inside the
+        # budget — the script is idempotent, and a timed-out call usually completed in the guest.
+        deadline = time.time() + timeout
+        while True:
+            exec_timeout = min(900, max(120, int(deadline - time.time())))
+            try:
+                return guest_agent_exec_windows(node, vmid, ps_script, timeout=exec_timeout)
+            except Exception as e:
+                if time.time() >= deadline:
+                    raise RuntimeError(f"vmid {vmid}: bootstrap exec never completed: {e}") from e
+                time.sleep(15)
+                wait_for_guest_agent(node, vmid, timeout=max(1, int(deadline - time.time())))
+
+    try:
+        rc, out, err = _run_ps()
+    except RuntimeError:
+        # Setup reported complete and the agent then never came back (run-e1d455bf-run15's
+        # team1-ad01 sat agentless for the whole budget): the same stop/start that clears a
+        # pre-specialize deadlock clears this, and only a second exhaustion is a real failure.
+        print(f"    vmid {vmid}: agent vanished after setup — hard-cycling once")
+        _cycle_vm(node, vmid)
+        rc, out, err = _run_ps()
     if rc != 0:
         raise RuntimeError(f"vmid {vmid}: bootstrap script failed (rc={rc}): {err or out}")
     if features:
