@@ -45,8 +45,9 @@ def start_vm(node, vmid, timeout=START_GRACE_S):
             raise
 
 
-def reboot_vm(node, vmid):
-    run_vm_task(node, vmid, "POST", f"/nodes/{node}/qemu/{vmid}/status/reboot", timeout=120)
+def reset_vm(node, vmid):
+    """Hard reset: no guest cooperation needed, so it cannot leave a box off."""
+    run_vm_task(node, vmid, "POST", f"/nodes/{node}/qemu/{vmid}/status/reset", timeout=120)
 
 
 def list_snapshots(node, vmid):
