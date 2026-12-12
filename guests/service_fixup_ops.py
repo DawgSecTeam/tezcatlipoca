@@ -272,6 +272,20 @@ def service_fixup_script(services, creds):
         "sudo systemctl reset-failed 2>/dev/null || true",
     ])
 
+    # Prove each scored pin has a listener: the installs above end in `|| true` (a box may
+    # lack the package, or the engine's apt proxy may be wedged), and a pin that never comes
+    # up otherwise stays invisible until an event refuses to start.
+    for service in services:
+        if not isinstance(service, dict) or not service.get("port"):
+            continue
+        port = int(service["port"])
+        lines.extend([
+            f"if ! ss -lnt 2>/dev/null | awk '{{print $4}}' | grep -qE '[:.]{port}$'; then",
+            f'  echo "PIN-DOWN {service.get("name")}:{port}"',
+            "fi",
+            "",
+        ])
+
     return "\n".join(lines)
 
 
@@ -334,8 +348,14 @@ def fix_services_on_boxes(comp_dir, targets, ctx, box_creds):
                     with PRINT_LOCK:
                         print(f"    Guest-agent fallback failed for {ip} (vmid {vmid}): {e}")
             else:
+                down = [line.split(" ", 1)[1] for line in (result.stdout or "").splitlines()
+                        if line.startswith("PIN-DOWN ")]
                 with PRINT_LOCK:
                     print(f"    Services hardened on {ip}")
+                    if down:
+                        print(f"    Services NOT listening on {ip}: {', '.join(down)} "
+                              f"(the plant cannot install what the box's apt proxy cannot "
+                              f"fetch — a down pin here is a range that will refuse to start)")
         except Exception as e:
             with PRINT_LOCK:
                 print(f"    Service hardening error on {ip}: {e}")
