@@ -136,11 +136,14 @@ if (-not $adapter) {{ throw "no up NetAdapter found" }}
 $onTarget = @(Get-NetIPAddress -InterfaceIndex $adapter.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue |
     Where-Object {{ $_.IPAddress -eq '{ip}' }})
 if ($onTarget.Count -eq 0) {{
-    & netsh interface ipv4 set address name="$($adapter.Name)" static {ip} 255.255.255.0 {gateway} | Out-Null
+    $netshOut = & netsh interface ipv4 set address name="$($adapter.Name)" static {ip} 255.255.255.0 {gateway} 2>&1
     if ($LASTEXITCODE -ne 0) {{
+        Write-Output "netsh static address failed (rc=$LASTEXITCODE): $netshOut"
+        # No -DefaultGateway: a stale MSFT_NetIPAddress instance still carrying one makes the
+        # cmdlet fail with "Instance DefaultGateway already exists" (run-e1d455bf, golden-wks02).
+        # The route block below owns the gateway.
         Remove-NetIPAddress -InterfaceIndex $adapter.ifIndex -Confirm:$false -ErrorAction SilentlyContinue
-        Remove-NetRoute -InterfaceIndex $adapter.ifIndex -DestinationPrefix '0.0.0.0/0' -Confirm:$false -ErrorAction SilentlyContinue
-        New-NetIPAddress -InterfaceIndex $adapter.ifIndex -IPAddress '{ip}' -PrefixLength 24 -DefaultGateway '{gateway}'
+        New-NetIPAddress -InterfaceIndex $adapter.ifIndex -IPAddress '{ip}' -PrefixLength 24
     }}
 }}
 $assigned = @(Get-NetIPAddress -InterfaceIndex $adapter.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue |
@@ -148,9 +151,8 @@ $assigned = @(Get-NetIPAddress -InterfaceIndex $adapter.ifIndex -AddressFamily I
 if ($assigned.Count -eq 0) {{
     throw "static address {ip} is not on adapter '$($adapter.Name)' after netsh and New-NetIPAddress"
 }}
-if (-not (Get-NetRoute -InterfaceIndex $adapter.ifIndex -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue)) {{
-    New-NetRoute -InterfaceIndex $adapter.ifIndex -DestinationPrefix '0.0.0.0/0' -NextHop '{gateway}' | Out-Null
-}}
+Remove-NetRoute -InterfaceIndex $adapter.ifIndex -DestinationPrefix '0.0.0.0/0' -Confirm:$false -ErrorAction SilentlyContinue
+New-NetRoute -InterfaceIndex $adapter.ifIndex -DestinationPrefix '0.0.0.0/0' -NextHop '{gateway}' | Out-Null
 Set-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ServerAddresses '{dns_server}'
 
 net user {WINDOWS_ADMIN_USER} {ps_quote(admin_password)}
