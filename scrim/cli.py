@@ -35,6 +35,11 @@ def main():
     # the harness's IN-PROCESS paths (teardown runner, compworld) read config from this env, not the deploy child's
     from dotenv import load_dotenv
     load_dotenv(core.REPO / ".env")
+    # active() snapshots the environment on first use, and importing the modules above can
+    # already have done so — a later load cannot patch that snapshot (run-e1d455bf-run8: a
+    # --skip-deploy run died at red staging with "config 'proxmox.endpoint' is not set").
+    from estate import config as estate_config
+    estate_config.reset()
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--competition", required=True, help="competition name (resolved under the "
                    "comps root: TEZ_COMPETITIONS_ROOT, else ../tezcatlipoca-competitions, "
