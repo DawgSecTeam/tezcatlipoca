@@ -85,7 +85,8 @@ One submodule per concern; **tests patch the owning module** (`infra.client.prox
   team→team, team→management-LAN and team→tailnet forwarding, and a strict reverse-path rule drops
   spoofed sources; the engine's INPUT is a `RANGE-IN` chain (loopback/established/icmp, operator
   SSH+80 from the management /24, scoreboard+apt-cache from teams, scoreboard from the tailnet,
-  then DROP); red01 carries `range-red01-ingress` (management SSH + red segment only). All of it is
+  then DROP); red01 carries `range-red01-ingress` (management SSH, the red segment, and the C2 transport
+  ports from the team subnets — the DNAT keeps the box's source, so those ports must be named). All of it is
   re-asserted every 30 s and asserted by `range-healthcheck`.
 - **Template stamps hash transitively**: `code_hash` walks the in-repo callables/classes a build
   entry point reaches plus material module constants, so a callee edit (firewall unit, sudoers shim,

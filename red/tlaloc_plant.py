@@ -160,6 +160,16 @@ def plant_assume_breach(ctx, *, runner=None, ssh_key=None, mythic=None,
         # on gcp the engine's team-NIC is .2 (each subnet's .1 is the VCP gateway)
         platform=getattr(ctx, "platform", "") or "proxmox",
         runner=runner)
+    if callback_ports:
+        # A DNAT rewrites the destination only, so the callbacks land on red01 with the team
+        # box's own source and red01's own ingress has to name the transports. Installing it
+        # here — where the transport map exists — keeps both halves of the path in step.
+        from red import red01_ops as _red01
+        identity = _red01.recorded_identity(comp_dir)
+        if identity.get("vmid") and identity.get("node"):
+            _red01.install_red01_ingress(
+                identity["node"], identity["vmid"], red_ip,
+                team_ports=[(spec or {}).get("server") for spec in callback_ports.values()])
     # Sliver builds its payloads ON red01 after the package is staged; Mythic's are
     # frozen on the operator before the box exists, so only that path stages them.
     _ops.stage_red01(ssh_key, red_ip, comp_dir, runner=runner, c2=bool(use_mythic))

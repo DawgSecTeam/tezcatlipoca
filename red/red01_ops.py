@@ -249,16 +249,23 @@ WantedBy=timers.target
 """
 
 
-def red01_ingress_script(mgmt_ip, red_subnet=None):
-    """Input policy for red01: operator SSH from the management LAN, the red segment, nothing else.
+def red01_ingress_script(mgmt_ip, red_subnet=None, team_ports=None):
+    """Input policy for red01: operator SSH from the management LAN, the red segment, and the
+    C2 transports from the team subnets — nothing else.
 
-    The engine-DNAT'd C2 callbacks arrive from the red segment; team boxes and co-tenants on
-    the flat management L2 must not reach the agent or C2 services directly. A dedicated chain
-    keeps Docker's own INPUT rules intact.
+    A DNAT rewrites the destination only: the callbacks reach red01 with the team box's own
+    source (the engine's nat-ACCEPT deliberately keeps them out of the team SNAT, so blue sees
+    who really dialled), which the red-segment accept alone would DROP. Those ports are named
+    one by one rather than opening the team subnets, and co-tenants on the flat management L2
+    stay out. A dedicated chain keeps Docker's own INPUT rules intact.
     """
     from common.constants import RED_SEGMENT_SUBNET
     red = str(red_subnet or RED_SEGMENT_SUBNET)
     mgmt_prefix = mgmt_ip.rsplit(".", 1)[0] + ".0/24"
+    callbacks = "".join(
+        f"iptables -A RANGE-RED01-IN -s 192.168.0.0/16 -p {proto} --dport {port} -j ACCEPT\n"
+        for port in sorted({int(p) for p in (team_ports or ()) if str(p).isdigit()})
+        for proto in ("tcp", "udp"))
     return f"""#!/bin/bash
 set -u
 iptables -N RANGE-RED01-IN 2>/dev/null || true
@@ -267,7 +274,7 @@ iptables -C INPUT -j RANGE-RED01-IN 2>/dev/null || iptables -I INPUT 1 -j RANGE-
 iptables -A RANGE-RED01-IN -i lo -j ACCEPT
 iptables -A RANGE-RED01-IN -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
 iptables -A RANGE-RED01-IN -p icmp -j ACCEPT
-# operator SSH stays on the management LAN (key-only auth); Docker-published services are
+{callbacks}# operator SSH stays on the management LAN (key-only auth); Docker-published services are
 # reached through the red segment below, not from the management L2.
 iptables -A RANGE-RED01-IN -s {mgmt_prefix} -p tcp --dport 22 -j ACCEPT
 iptables -A RANGE-RED01-IN -s {red} -j ACCEPT
@@ -275,8 +282,8 @@ iptables -A RANGE-RED01-IN -j DROP
 """
 
 
-def install_red01_ingress(node, vmid, ip):
-    script = red01_ingress_script(ip)
+def install_red01_ingress(node, vmid, ip, team_ports=None):
+    script = red01_ingress_script(ip, team_ports=team_ports)
     _write(node, vmid, RED01_INGRESS_PATHS[0], script, "755")
     _write(node, vmid, RED01_INGRESS_PATHS[1], RED01_INGRESS_UNIT, "644")
     _write(node, vmid, RED01_INGRESS_PATHS[2], RED01_INGRESS_TIMER, "644")

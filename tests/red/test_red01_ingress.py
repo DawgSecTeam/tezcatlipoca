@@ -26,6 +26,15 @@ class Red01IngressTest(unittest.TestCase):
             if "192.168." in line:
                 self.assertNotIn("ACCEPT", line, line)
 
+    def test_c2_transports_are_opened_from_the_team_subnets(self):
+        script = red01_ingress_script("10.0.0.245", team_ports=["8888", 8080, None])
+        self.assertIn("-A RANGE-RED01-IN -s 192.168.0.0/16 -p tcp --dport 8080 -j ACCEPT",
+                      script)
+        self.assertIn("-A RANGE-RED01-IN -s 192.168.0.0/16 -p udp --dport 8888 -j ACCEPT",
+                      script)
+        self.assertLess(script.index("--dport 8888"),
+                        script.index("-A RANGE-RED01-IN -j DROP"))
+
     def test_established_first_keeps_live_sessions(self):
         established = self.script.index("--ctstate RELATED,ESTABLISHED")
         self.assertLess(established, self.script.index("--dport 22"))
