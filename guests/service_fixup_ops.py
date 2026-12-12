@@ -253,12 +253,13 @@ def service_fixup_script(services, creds):
         "sudo systemctl is-active --quiet ssh || sudo systemctl start ssh 2>/dev/null || true",
         "",
         "# The boxes apt through the engine's proxy at the gateway; a wedged proxy there costs",
-        "# every pin its package, silently. Skip the proxy when it does not answer.",
+        "# every pin its package, silently. Skip the proxy when it does not answer — as a drop-in",
+        "# config, because every install below runs under sudo, where a shell function is ignored.",
         "TZ_PROXY=$(grep -rhoE 'http://[0-9.]+:[0-9]+' /etc/apt/apt.conf.d/* /etc/apt/apt.conf 2>/dev/null | head -1)",
         "TZ_PROXY=${TZ_PROXY#http://}",
         'if [ -n "$TZ_PROXY" ] && ! timeout 4 bash -c "echo > /dev/tcp/${TZ_PROXY%:*}/${TZ_PROXY##*:}" 2>/dev/null; then',
         '  echo "PIN-WARN apt proxy $TZ_PROXY does not answer — installing direct"',
-        '  apt-get() { command apt-get -o Acquire::http::Proxy=false -o Acquire::https::Proxy=false "$@"; }',
+        "  printf 'Acquire::http::Proxy \"false\";\\nAcquire::https::Proxy \"false\";\\n' | sudo tee /etc/apt/apt.conf.d/99-range-no-proxy >/dev/null",
         "fi",
         "",
     ])
@@ -279,6 +280,8 @@ def service_fixup_script(services, creds):
         "# A stopped service is not the only way a pin reads DOWN: the auth-based checks need",
         "# the credlist accounts to exist in the service AND the service to accept them.",
         "sudo systemctl reset-failed 2>/dev/null || true",
+        "# Drop the proxy override: later steps (and blue) expect the range's proxy to be in force.",
+        "sudo rm -f /etc/apt/apt.conf.d/99-range-no-proxy",
     ])
 
     # Prove each scored pin has a listener: the installs above end in `|| true` (a box may
