@@ -124,10 +124,14 @@ def bootstrap_windows_box(node, vmid, ip, gateway, dns_server, admin_password, t
         stop_vm(node, vmid)
         time.sleep(3)
         start_vm(node, vmid)
-        if not _wait_for_windows_setup_complete(node, vmid, deadline, stall=timeout):
+        # The cycle needs a window of its own: run-e1d455bf-run14 cycled three boxes exactly at
+        # the ceiling and two of them were then measured against a deadline already spent, so a
+        # reset that had just unblocked the boot was reported as a second failure.
+        retry_until = time.time() + timeout + AGENT_POLL_CAP
+        if not _wait_for_windows_setup_complete(node, vmid, retry_until, stall=timeout):
             raise RuntimeError(f"vmid {vmid}: Windows setup (sysprep first boot) made no progress "
-                               f"for {timeout}s twice (after one hard-cycle), and "
-                               f"{SETUP_CEILING_S}s overall was not enough")
+                               f"for {timeout}s twice (after one hard-cycle), and the "
+                               f"{SETUP_CEILING_S + timeout}s budget was not enough")
 
     # Install requested features + management tools before plan steps run (templates omit management tools).
     feature_block = _feature_block(features)
