@@ -236,18 +236,45 @@ if (Get-Service ftpsvc -ErrorAction SilentlyContinue) {{
     Import-Module WebAdministration -ErrorAction SilentlyContinue
     $ftpSites = @(Get-WebSite -ErrorAction SilentlyContinue | Where-Object {{
             @($_.bindings.Collection | Where-Object {{ $_.protocol -eq 'ftp' }}).Count -gt 0 }})
-    foreach ($site in $ftpSites) {{
-        foreach ($policy in 'controlChannelPolicy', 'dataChannelPolicy') {{
-            Set-WebConfigurationProperty -PSPath 'MACHINE/WEBROOT/APPHOST' -Location $site.Name `
-                -Filter 'system.ftpServer/security/ssl' -Name $policy -Value SslAllow -ErrorAction SilentlyContinue
+    if ($ftpSites) {{
+        # The FTP policy is a per-site section stored INLINE in applicationHost.config, and on this
+        # image every config API refuses it: `-Location <site>` dies reading an FTP root's absent
+        # web.config, `IIS:\\Sites\\<site>` writes nothing, and appcmd calls the section unknown. The
+        # site block is rewritten through the XML DOM instead, with the service stopped so the
+        # write is not discarded on commit — a verified clone then answers a plaintext login.
+        Stop-Service ftpsvc -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Seconds 2
+        $cfg = "$env:windir\\system32\\inetsrv\\config\\applicationHost.config"
+        Copy-Item $cfg "$cfg.tzbak" -Force
+        $dom = [xml](Get-Content $cfg -Raw)
+        foreach ($site in $ftpSites) {{
+            $node = $dom.SelectSingleNode("/configuration/system.applicationHost/sites/site[@name='$($site.Name)']")
+            if (-not $node) {{ continue }}
+            $ftp = $node.SelectSingleNode('ftpServer')
+            if (-not $ftp) {{ $ftp = $dom.CreateElement('ftpServer'); [void]$node.AppendChild($ftp) }}
+            $sec = $ftp.SelectSingleNode('security')
+            if (-not $sec) {{ $sec = $dom.CreateElement('security'); [void]$ftp.AppendChild($sec) }}
+            $auth = $sec.SelectSingleNode('authentication')
+            if (-not $auth) {{ $auth = $dom.CreateElement('authentication'); [void]$sec.InsertBefore($auth, $sec.FirstChild) }}
+            foreach ($kind in 'anonymousAuthentication', 'basicAuthentication') {{
+                $el = $auth.SelectSingleNode($kind)
+                if (-not $el) {{ $el = $dom.CreateElement($kind); [void]$auth.AppendChild($el) }}
+                $el.SetAttribute('enabled', 'true')
+            }}
+            $ssl = $sec.SelectSingleNode('ssl')
+            if (-not $ssl) {{ $ssl = $dom.CreateElement('ssl'); [void]$sec.InsertBefore($ssl, $sec.FirstChild) }}
+            $ssl.SetAttribute('controlChannelPolicy', 'SslAllow')
+            $ssl.SetAttribute('dataChannelPolicy', 'SslAllow')
         }}
-        Set-WebConfigurationProperty -PSPath 'MACHINE/WEBROOT/APPHOST' -Location $site.Name `
-            -Filter 'system.ftpServer/security/authentication/basicAuthentication' -Name enabled -Value $true -ErrorAction SilentlyContinue
-        Set-WebConfigurationProperty -PSPath 'MACHINE/WEBROOT/APPHOST' -Location $site.Name `
-            -Filter 'system.ftpServer/security/authentication/anonymousAuthentication' -Name enabled -Value $true -ErrorAction SilentlyContinue
-        & icacls $site.physicalPath /grant 'IUSR:(OI)(CI)(RX)' 2>&1 | Out-Null
-        if (-not (Test-Path (Join-Path $site.physicalPath 'welcome.txt'))) {{
-            Set-Content -Path (Join-Path $site.physicalPath 'welcome.txt') -Value 'tezcatlipoca range ftp'
+        $dom.Save($cfg)
+        Start-Service ftpsvc -ErrorAction SilentlyContinue
+        Start-Sleep -Seconds 4
+        foreach ($site in $ftpSites) {{
+            & icacls $site.physicalPath /grant 'IUSR:(OI)(CI)(RX)' 2>&1 | Out-Null
+            & icacls $site.physicalPath /grant '*S-1-5-7:(OI)(CI)(RX)' 2>&1 | Out-Null
+            if (-not (Test-Path (Join-Path $site.physicalPath 'welcome.txt'))) {{
+                Set-Content -Path (Join-Path $site.physicalPath 'welcome.txt') -Value 'tezcatlipoca range ftp'
+            }}
         }}
     }}
     Restart-Service ftpsvc -ErrorAction SilentlyContinue

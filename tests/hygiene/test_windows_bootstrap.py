@@ -118,9 +118,12 @@ class FtpPin(unittest.TestCase):
     def test_ftp_sites_are_made_plaintext_and_proven(self):
         script = _capture_bootstrap_script()
         self.assertIn("Get-Service ftpsvc", script)
-        self.assertIn("-Filter 'system.ftpServer/security/ssl'", script)
-        self.assertIn("SslAllow", script)
-        self.assertIn("system.ftpServer/security/authentication/basicAuthentication", script)
+        # the section is inline in applicationHost and every config API refuses it there
+        self.assertIn("Stop-Service ftpsvc", script)
+        self.assertIn("<ftpServer>", script.replace("CreateElement('ftpServer')", "<ftpServer>"))
+        self.assertIn("'anonymousAuthentication', 'basicAuthentication'", script)
+        self.assertIn("controlChannelPolicy', 'SslAllow'", script)
+        self.assertIn("S-1-5-7", script)
         self.assertIn("ftp.exe -v -n", script)
         self.assertIn("does not answer a plaintext anonymous login", script)
 
