@@ -42,6 +42,11 @@ SETUP_STALL_S = 1800
 # Total setup wall clock, hard cycle included, so a boot loop cannot hold the deploy forever.
 SETUP_CEILING_S = 5400
 
+# UNDEPLOYABLE is also what Setup reports while it *works* through specialize and OOBE on a good
+# image (a verified clone read it at t+45 s and COMPLETE at t+135 s), so only a sustained one means
+# the base cannot deploy — the failing base sat in it for the whole hour we used to wait.
+UNDEPLOYABLE_GRACE_S = 900
+
 # A wedged box still paged a few KB a second (run-73c36045's team1-web01 wrote 16-920 KB per
 # 20 s with no guest agent and sshd refused), so any change of the counter read as progress and
 # held the phase to the ceiling. Progress is an answered agent or MB-scale writes, not a tick —
@@ -68,6 +73,7 @@ def _wait_for_windows_setup_complete(node, vmid, deadline, stall=SETUP_STALL_S):
 # minutes later — anything applied before COMPLETE races the reboot.
     written = _disk_written(node, vmid)
     last_progress = time.time()
+    undeployable_since = None
     while time.time() < deadline:
         remaining = deadline - time.time()
         answered = wait_for_guest_agent(node, vmid, timeout=_bounded(AGENT_POLL_CAP, remaining))
@@ -84,15 +90,19 @@ def _wait_for_windows_setup_complete(node, vmid, deadline, stall=SETUP_STALL_S):
             if state and "IMAGE_STATE_COMPLETE" in state:
                 return True
             if state and "IMAGE_STATE_UNDEPLOYABLE" in state:
-                # Setup reached an interactive OOBE screen and declared the deployment dead, so no
-                # wait, cycle or retry can clear it — and 90 silent minutes of it per clone is how
-                # a whole deploy is lost to a base nobody checked. Name the base and stop.
-                raise RuntimeError(
-                    f"vmid {vmid}: Windows Setup marked the image IMAGE_STATE_UNDEPLOYABLE — the "
-                    f"base template it was cloned from cannot deploy. Rebuild that base (remove "
-                    f"the Edge appx, sysprep with a clean /unattend — docs/usage-people.md § "
-                    f"Windows step 3) and boot one test clone to IMAGE_STATE_COMPLETE before a "
-                    f"deploy reuses it")
+                if undeployable_since is None:
+                    undeployable_since = time.time()
+                elif time.time() - undeployable_since > UNDEPLOYABLE_GRACE_S:
+                    # A sustained undeployable image stops at an interactive OOBE screen, so no
+                    # wait, cycle or retry clears it — only a rebuilt base does.
+                    raise RuntimeError(
+                        f"vmid {vmid}: Windows Setup has held the image UNDEPLOYABLE for "
+                        f"{UNDEPLOYABLE_GRACE_S}s — the base template it was cloned from cannot "
+                        f"deploy. Rebuild that base (remove the Edge appx, sysprep with a clean "
+                        f"/unattend — docs/usage-people.md § Windows step 3) and boot one test "
+                        f"clone to IMAGE_STATE_COMPLETE before a deploy reuses it")
+            else:
+                undeployable_since = None
         now = _disk_written(node, vmid)
         if now is not None and (written is None or now - written >= SETUP_PROGRESS_BYTES):
             written, last_progress = now, time.time()

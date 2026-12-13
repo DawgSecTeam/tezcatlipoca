@@ -68,7 +68,27 @@ class NestedWaitIsBounded(unittest.TestCase):
                 patch.object(windows_ops, "guest_agent_exec_windows", side_effect=fake_exec):
             self.assertTrue(windows_ops._wait_for_windows_setup_complete("pve", 221, deadline))
 
-    def test_an_undeployable_image_fails_at_once_instead_of_burning_the_ceiling(self):
+    def test_a_transient_undeployable_reading_is_not_a_failure(self):
+        # Setup reports UNDEPLOYABLE while it works through specialize/OOBE on a good image.
+        clock = FakeClock()
+        deadline = clock.now + windows_ops.SETUP_CEILING_S
+        readings = iter(["IMAGE_STATE_UNDEPLOYABLE", "IMAGE_STATE_UNDEPLOYABLE",
+                         "IMAGE_STATE_SPECIALIZE_RESEAL_TO_OOBE", "IMAGE_STATE_COMPLETE"])
+
+        def fake_agent(node, vmid, timeout=None):
+            clock.now += 30
+            return True
+
+        def fake_exec(node, vmid, script, timeout=None):
+            return (0, next(readings), "")
+
+        with patch.object(windows_ops, "time", clock), \
+                patch.object(windows_ops, "_disk_written", return_value=None), \
+                patch.object(windows_ops, "wait_for_guest_agent", side_effect=fake_agent), \
+                patch.object(windows_ops, "guest_agent_exec_windows", side_effect=fake_exec):
+            self.assertTrue(windows_ops._wait_for_windows_setup_complete("pve", 221, deadline))
+
+    def test_a_sustained_undeployable_image_fails_inside_the_grace(self):
         clock = FakeClock()
         start = clock.now
         deadline = clock.now + windows_ops.SETUP_CEILING_S
@@ -84,9 +104,10 @@ class NestedWaitIsBounded(unittest.TestCase):
                 patch.object(windows_ops, "_disk_written", return_value=None), \
                 patch.object(windows_ops, "wait_for_guest_agent", side_effect=fake_agent), \
                 patch.object(windows_ops, "guest_agent_exec_windows", side_effect=fake_exec):
-            with self.assertRaisesRegex(RuntimeError, "IMAGE_STATE_UNDEPLOYABLE"):
+            with self.assertRaisesRegex(RuntimeError, "UNDEPLOYABLE for"):
                 windows_ops._wait_for_windows_setup_complete("pve", 221, deadline)
-        self.assertLess(clock.now - start, 60, "an undeployable base must not be waited out")
+        self.assertLess(clock.now - start, windows_ops.UNDEPLOYABLE_GRACE_S + 120,
+                        "an undeployable base must not be waited out to the ceiling")
 
     def test_probe_timeouts_shrink_with_the_remaining_budget(self):
         clock = FakeClock()
