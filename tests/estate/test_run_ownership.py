@@ -56,11 +56,13 @@ from infra.plan import multinode_plan  # noqa: E402
 
 
 class FakePVE:
-    def __init__(self, nodes=None, cfgs=None, listing_fails=()):
+    def __init__(self, nodes=None, cfgs=None, listing_fails=(), vols=None):
         self.nodes = nodes or {}
         self.cfgs = cfgs or {}
         self.listing_fails = set(listing_fails)
+        self.vols = vols or {}
         self.deleted = []
+        self.freed = []
         self.puts = []
 
     def __call__(self, method, path, **kw):
@@ -82,6 +84,13 @@ class FakePVE:
             return {"data": None}
         if method == "GET" and path.endswith("/network"):
             return {"data": []}
+        if method == "GET" and path.endswith("/storage"):
+            return {"data": [{"storage": "hdd"}]}
+        if method == "GET" and path.endswith("/content"):
+            return {"data": self.vols.get(int(kw.get("params", {}).get("vmid", -1)), [])}
+        if method == "DELETE" and "/content/" in path:
+            self.freed.append(path.split("/content/", 1)[1])
+            return {"data": None}
         return {"data": None}
 
 
@@ -92,6 +101,16 @@ def vm(vmid, name, tags, status="stopped", template=None):
 
 @patch.object(ownership, "wait_for_proxmox_task", lambda *a, **k: None)
 class DestroyVmOwnership(unittest.TestCase):
+    def test_a_destroyed_vm_sweeps_disks_left_in_its_slot(self):
+        # a qmdestroy that reports only warnings leaves the linked clone's child volume behind,
+        # and that strands the base template ("still in use by linked cloned")
+        fake = FakePVE(nodes={"n": [vm(4150, "ours", OURS)]}, cfgs={4150: {"tags": OURS}},
+                       vols={4150: [{"volid": "hdd:base-9-disk-0/vm-4150-disk-0", "vmid": 4150}]})
+        with patch.object(ownership, "proxmox_api", fake):
+            infra.ownership.destroy_vm_if_exists("n", 4150, expect_tags={RUN, "tezcatlipoca", "comp-c1"})
+        self.assertEqual(fake.deleted, [4150])
+        self.assertEqual(fake.freed, ["hdd:base-9-disk-0/vm-4150-disk-0"])
+
     def test_untagged_vm_is_refused(self):
         fake = FakePVE(nodes={"n": [vm(4150, "mystery-box", "")]},
                        cfgs={4150: {}})

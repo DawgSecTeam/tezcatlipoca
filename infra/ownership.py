@@ -191,7 +191,7 @@ def gc_orphan_volumes(node, vmid):
     """Interrupted clone/destroy strands vm-<vmid>-disk-N zvols; the next clone into the slot then
     fails 'already exists'. Only called for vmids just verified empty and ours by slot."""
     removed = 0
-    for st in proxmox_api("GET", f"/nodes/{node}/storage", params={"content": "images"})["data"]:
+    for st in proxmox_api("GET", f"/nodes/{node}/storage", params={"content": "images"})["data"] or []:
         try:
             vols = proxmox_api("GET", f"/nodes/{node}/storage/{st['storage']}/content",
                                params={"vmid": vmid})["data"]
@@ -317,6 +317,11 @@ def destroy_vm_if_exists(node, vmid, expect_tags=None, require_owned=False):
     upid = proxmox_api("DELETE", f"/nodes/{node}/qemu/{vmid}",
                        params={"destroy-unreferenced-disks": 1, "purge": 1})["data"]
     wait_for_proxmox_task(node, upid)
+    # A destroy task can report only warnings and still strand a linked clone's disk: the VM is
+    # gone, its child volume is not, and the base template is then undestroyable ("still in use
+    # by linked cloned") — which is how a later golden rebuild lost a whole run. The slot is
+    # proven empty by this delete, so anything left in it is ours by construction.
+    gc_orphan_volumes(node, vmid)
 
 
 def retag_ownership(node, vmid, ownership):
