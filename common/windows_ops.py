@@ -269,12 +269,12 @@ if (Get-Service ftpsvc -ErrorAction SilentlyContinue) {{
         $dom.Save($cfg)
         Start-Service ftpsvc -ErrorAction SilentlyContinue
         Start-Sleep -Seconds 4
-        # A site whose config is only half-committed answers EVERY login with 530 "home directory
-        # inaccessible" — anonymous, sysadmin and Administrator alike, permissive ACLs included —
-        # until a property write commits the site; re-asserting the path it already has is what
-        # turned run25's team1-ftp01 around, and the box then serves from its own root.
         foreach ($site in $ftpSites) {{
-            $root = $site.physicalPath.TrimEnd('\\')
+            # The FTP plant writes the root double-escaped ("C:\\inetpub\\ftproot\\MyFtpSite"),
+            # which Windows rejects as an invalid name: every login — anonymous, basic,
+            # Administrator — answers 530 with win32 status 123, 'home directory inaccessible'.
+            # Collapsing doubled separators and writing the repaired path back fixes the pin.
+            $root = $site.physicalPath.Replace('\\\\', '\\').TrimEnd('\\')
             foreach ($dir in @($root, (Split-Path $root -Parent))) {{
                 & icacls $dir /grant 'IUSR:(OI)(CI)(RX)' 2>&1 | Out-Null
                 & icacls $dir /grant '*S-1-5-7:(OI)(CI)(RX)' 2>&1 | Out-Null
