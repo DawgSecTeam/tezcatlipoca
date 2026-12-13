@@ -96,7 +96,10 @@ def _dovecot_fixup(creds):
         "# Dovecot: enable plaintext auth, create mail dirs",
         "sudo sed -i 's/^#*disable_plaintext_auth.*/disable_plaintext_auth = no/' /etc/dovecot/conf.d/10-auth.conf 2>/dev/null || true",
         "sudo dovecot --version 2>/dev/null | grep -qE '^(2\\.[4-9]|[3-9]\\.)' && "
-        "sudo bash -c \"echo 'auth_allow_cleartext = yes' > "
+        # 2.4 makes this fatal while ssl is required ("has no effect with ssl=required"),
+        # and the distro default there is ssl=required — the lone cleartext line left
+        # dovecot dead and port 143 closed on both mail boxes (run-e1d455bf-run19's gate).
+        "sudo bash -c \"printf 'auth_allow_cleartext = yes\\nssl = no\\n' > "
         "/etc/dovecot/conf.d/99-allow-plaintext.conf\" || true",
     ]
     for username, _password in creds.items():
