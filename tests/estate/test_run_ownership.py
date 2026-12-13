@@ -101,6 +101,22 @@ def vm(vmid, name, tags, status="stopped", template=None):
 
 @patch.object(ownership, "wait_for_proxmox_task", lambda *a, **k: None)
 class DestroyVmOwnership(unittest.TestCase):
+    def test_a_vm_that_vanishes_between_listing_and_read_is_not_a_failure(self):
+        # run26's estate teardown aborted on 500 "configuration file ... does not exist"
+        import requests
+        fake = FakePVE(nodes={"n": [vm(4150, "ours", OURS)]}, cfgs={4150: {"tags": OURS}})
+
+        class Vanishing(FakePVE):
+            def __call__(self, method, path, **kw):
+                if method == "GET" and path.endswith("/config"):
+                    raise requests.exceptions.HTTPError(
+                        "500", response=SimpleNamespace(text="Configuration file 'x' does not exist"))
+                return fake(method, path, **kw)
+
+        with patch.object(ownership, "proxmox_api", Vanishing(nodes=fake.nodes, cfgs=fake.cfgs)):
+            infra.ownership.destroy_vm_if_exists("n", 4150, expect_tags={RUN, "tezcatlipoca", "comp-c1"})
+        self.assertEqual(fake.deleted, [], "a vanished VM must not be deleted or raise")
+
     def test_a_destroyed_vm_sweeps_disks_left_in_its_slot(self):
         # a qmdestroy that reports only warnings leaves the linked clone's child volume behind,
         # and that strands the base template ("still in use by linked cloned")

@@ -3,6 +3,8 @@
 from dataclasses import dataclass, field
 
 from common.constants import comp_tag, ownership_tags
+import requests
+
 from infra.client import proxmox_api, wait_for_proxmox_task
 from estate import config
 
@@ -258,6 +260,17 @@ def ensure_cluster_vmid_unowned(node, vmid):
                    "are never touched")
 
 
+def _vm_config_or_none(node, vmid):
+    """A VM removed between our listing and this read answers 500 'configuration file ... does
+    not exist'; that is the state we wanted. run26's estate teardown aborted on exactly that."""
+    try:
+        return proxmox_api("GET", f"/nodes/{node}/qemu/{vmid}/config")["data"]
+    except requests.exceptions.HTTPError as e:
+        if "does not exist" in (getattr(e.response, "text", "") or ""):
+            return None
+        raise
+
+
 def destroy_vm_if_exists(node, vmid, expect_tags=None, require_owned=False):
     vms = proxmox_api("GET", f"/nodes/{node}/qemu")["data"]
     vm = next((v for v in vms if v["vmid"] == vmid), None)
@@ -276,7 +289,9 @@ def destroy_vm_if_exists(node, vmid, expect_tags=None, require_owned=False):
         return
     cfg = None
     if expect_tags is not None:
-        cfg = proxmox_api("GET", f"/nodes/{node}/qemu/{vmid}/config")["data"]
+        cfg = _vm_config_or_none(node, vmid)
+        if cfg is None:
+            return
         raw = str(cfg.get("tags") or "")
         verdict, missing = ownership_verdict(node, vmid, raw, expect_tags)
         if verdict == UNPROVEN:
@@ -307,7 +322,9 @@ def destroy_vm_if_exists(node, vmid, expect_tags=None, require_owned=False):
                 detail=f"refusing to destroy vmid {vmid} ({vm.get('name')}): its tags '{raw}' are "
                        f"missing {sorted(missing)} — outside this deploy's ownership set")
     if cfg is None:
-        cfg = proxmox_api("GET", f"/nodes/{node}/qemu/{vmid}/config")["data"]
+        cfg = _vm_config_or_none(node, vmid)
+        if cfg is None:
+            return
     lock = cfg.get("lock")
     if lock:
         unlock_vm(node, vmid, lock)
