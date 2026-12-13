@@ -107,3 +107,19 @@ class StaticAddressAcrossAdapters(unittest.TestCase):
         # the guard precedes netsh, so an already-correct box does nothing
         self.assertLess(script.index("$onTarget = @(Get-NetIPAddress"),
                         script.index("netsh interface ipv4 set address"))
+
+
+class DefaultRoute(unittest.TestCase):
+    """Both netsh and New-NetRoute read the same MSFT_NetRoute instance store, and a ghost
+    route the cmdlet cannot delete makes New-NetRoute fail with Error 87 ('Instance already
+    exists'), which aborts the whole script under $ErrorActionPreference='Stop'
+    (run-e1d455bf-run17's 133-ad01 bootstrap died exactly there)."""
+
+    def test_the_route_is_created_defensively_and_read_back(self):
+        script = _capture_bootstrap_script()
+        self.assertIn("netsh interface ipv4 add route", script)
+        self.assertIn("netsh interface ipv4 delete route", script)
+        self.assertIn("Get-NetRoute -InterfaceIndex $adapter.ifIndex", script)
+        self.assertIn("is not on adapter", script)
+        self.assertLess(script.index("New-NetRoute"),
+                        script.index("netsh interface ipv4 add route"))

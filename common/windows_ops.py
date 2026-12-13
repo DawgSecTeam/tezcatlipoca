@@ -163,7 +163,19 @@ if ($assigned.Count -eq 0) {{
     throw "static address {ip} is not on adapter '$($adapter.Name)' after netsh and New-NetIPAddress"
 }}
 Remove-NetRoute -InterfaceIndex $adapter.ifIndex -DestinationPrefix '0.0.0.0/0' -Confirm:$false -ErrorAction SilentlyContinue
-New-NetRoute -InterfaceIndex $adapter.ifIndex -DestinationPrefix '0.0.0.0/0' -NextHop '{gateway}' | Out-Null
+try {{
+    New-NetRoute -InterfaceIndex $adapter.ifIndex -DestinationPrefix '0.0.0.0/0' -NextHop '{gateway}' -ErrorAction Stop | Out-Null
+}} catch {{
+    # A ghost MSFT_NetRoute instance survives Remove-NetRoute on a sysprepped clone, and
+    # New-NetRoute then dies with 'Instance already exists' (Error 87) — fatal under
+    # ErrorActionPreference=Stop, which killed run-e1d455bf-run17's 133-ad01 bootstrap.
+    # netsh edits the live table instead.
+    & netsh interface ipv4 delete route prefix=0.0.0.0/0 interface="$($adapter.Name)" 2>&1 | Out-Null
+    & netsh interface ipv4 add route prefix=0.0.0.0/0 interface="$($adapter.Name)" nexthop={gateway} 2>&1 | Out-Null
+}}
+if (-not (Get-NetRoute -InterfaceIndex $adapter.ifIndex -DestinationPrefix '0.0.0.0/0' -NextHop '{gateway}' -ErrorAction SilentlyContinue)) {{
+    throw "default route via {gateway} is not on adapter '$($adapter.Name)' after New-NetRoute and netsh"
+}}
 Set-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ServerAddresses '{dns_server}'
 
 net user {WINDOWS_ADMIN_USER} {ps_quote(admin_password)}
