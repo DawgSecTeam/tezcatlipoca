@@ -394,13 +394,13 @@ def destroy_tlaloc_red(comp_dir, *, ownership, engine_ip="", engine_user="sysadm
     if ssh_key and red_ip:
         print(f"  red01      : capturing tlaloc's verdict on {red_ip}...")
         try:
-            _ops._ssh_run(ssh_key, red_ip, report_command(), runner=runner, timeout=300)
+            _ops._ssh_run(ssh_key, red_ip, _ops.report_command(), runner=runner, timeout=300)
             _ops.pull_evidence(ssh_key, red_ip, Path(comp_dir) / "red", runner=runner)
         except Exception as exc:                            # noqa: BLE001 - reported
             print(f"  WARNING: red verdict capture failed ({type(exc).__name__}: {exc}) "
                   f"— the box still holds it")
         print(f"  red01      : stopping {UNIT} before teardown...")
-        _ops._ssh_run(ssh_key, red_ip, unit_stop_command(), runner=runner, timeout=180)
+        _ops._ssh_run(ssh_key, red_ip, _ops.unit_stop_command(), runner=runner, timeout=180)
     import providers
     removed = providers.resolve(providers.platform_from_state(comp_dir)).red01_destroy(
         comp_dir, ownership=ownership, vmid=identity.get("vmid"),

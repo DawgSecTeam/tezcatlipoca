@@ -788,6 +788,32 @@ class DestroyRedDefaults(unittest.TestCase):
             self.assertNotIsInstance(caught.exception, NameError)
             self.assertIn("not recorded", str(caught.exception))
 
+    def test_the_verdict_and_stop_commands_resolve(self):
+        """Both remote commands in the destroy path are ops names, not bare ones.
+
+        Live 2026-12-13 (run30): `unit_stop_command` was called unqualified, so every
+        teardown of a tlaloc range died with NameError before destroying red01 — and the
+        bare `report_command` beside it was swallowed by the capture's WARNING path, so the
+        verdict had been coming back empty.
+        """
+        from red import tlaloc_plant
+        sent = []
+        with tempfile.TemporaryDirectory() as tmp:
+            compfile(tmp)
+            comp = Path(tmp) / "comp"
+            with mock.patch.object(red01_ops, "recorded_identity",
+                                   return_value={"vmid": 1173, "ip": "10.0.0.240",
+                                                 "node": "proxmox"}), \
+                 mock.patch.object(to, "_ssh_run",
+                                   lambda key, ip, remote, **kw: sent.append(remote)), \
+                 mock.patch.object(to, "pull_evidence", lambda *a, **k: None), \
+                 mock.patch("providers.resolve",
+                            return_value=mock.Mock(red01_destroy=lambda *a, **k: ["1173"])):
+                tlaloc_plant.destroy_tlaloc_red(comp, ownership=None,
+                                                ssh_key="key", engine_user="root")
+        self.assertTrue(any(" report" in cmd for cmd in sent), sent)
+        self.assertTrue(any("systemctl disable --now" in cmd for cmd in sent), sent)
+
 
 class CommandQuotingTests(unittest.TestCase):
     """Compfile values become remote shell text: quote them where the command is built.
