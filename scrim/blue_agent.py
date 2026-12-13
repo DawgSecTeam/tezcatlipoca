@@ -258,7 +258,11 @@ def sandbox_argv(wd, run_dir):
             f"{SANDBOX_ENV} is not '0' but bwrap is not on PATH — refusing to run a blue "
             "cycle unsandboxed (install bubblewrap, or set " f"{SANDBOX_ENV}=0 deliberately)")
     home = Path.home().resolve()
-    wd_resolved = Path(wd).resolve()
+    # bwrap resolves its bind sources against ITS cwd, and the cycle runs with cwd=wd: a
+    # relative wd (a relative --comp-dir) made every bind source unresolvable and blue cycled
+    # rc=1 for the whole event (run30).
+    wd = Path(wd).resolve()
+    wd_resolved = wd
     # Mask the entire operator $HOME (hiding ~/dev, ~/tez-dashboard-data, ~/tez-run-archive,
     # ~/.ssh, ~/.tezcatlipoca, etc.), plus any estate root living outside $HOME.
     masks = [home]
