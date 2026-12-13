@@ -205,6 +205,40 @@ Start-Service -Name QEMU-GA -ErrorAction SilentlyContinue
 # (and any later firewall-rule effect or blue hardening) is dead paper until the
 # profiles are on. Idempotent.
 Set-NetFirewallProfile -All -Enabled True -ErrorAction SilentlyContinue | Out-Null
+# The packet's FTP pin dials plaintext port 21, and a freshly created FTP site requires
+# SSL on the control channel: every scored login died on 534 (run-e1d455bf-run19) and the
+# silent variant of the same misconfiguration cost that run its gate. Only boxes carrying
+# the role do anything, and the site is planted after this pass, so a first boot no-ops
+# while every clone re-asserts the policy and proves it answers.
+if (Get-Service ftpsvc -ErrorAction SilentlyContinue) {{
+    Import-Module WebAdministration -ErrorAction SilentlyContinue
+    $ftpSites = @(Get-WebSite -ErrorAction SilentlyContinue | Where-Object {{
+            @($_.bindings.Collection | Where-Object {{ $_.protocol -eq 'ftp' }}).Count -gt 0 }})
+    foreach ($site in $ftpSites) {{
+        foreach ($policy in 'controlChannelPolicy', 'dataChannelPolicy') {{
+            Set-WebConfigurationProperty -PSPath 'MACHINE/WEBROOT/APPHOST' -Location $site.Name `
+                -Filter 'system.ftpServer/security/ssl' -Name $policy -Value SslAllow -ErrorAction SilentlyContinue
+        }}
+        Set-WebConfigurationProperty -PSPath 'MACHINE/WEBROOT/APPHOST' -Location $site.Name `
+            -Filter 'system.ftpServer/security/authentication/basicAuthentication' -Name enabled -Value $true -ErrorAction SilentlyContinue
+        Set-WebConfigurationProperty -PSPath 'MACHINE/WEBROOT/APPHOST' -Location $site.Name `
+            -Filter 'system.ftpServer/security/authentication/anonymousAuthentication' -Name enabled -Value $true -ErrorAction SilentlyContinue
+        & icacls $site.physicalPath /grant 'IUSR:(OI)(CI)(RX)' 2>&1 | Out-Null
+        if (-not (Test-Path (Join-Path $site.physicalPath 'welcome.txt'))) {{
+            Set-Content -Path (Join-Path $site.physicalPath 'welcome.txt') -Value 'tezcatlipoca range ftp'
+        }}
+    }}
+    Restart-Service ftpsvc -ErrorAction SilentlyContinue
+    if ($ftpSites) {{
+        $probe = "C:\\Windows\\Temp\\tz-ftpcheck.txt"
+        Set-Content -Path $probe -Value "open 127.0.0.1 21`r`nuser anonymous ftp@example.com`r`nls`r`nquit`r`n" -Encoding ASCII
+        $ftpOut = (& ftp.exe -v -n -s:$probe 2>&1 | Out-String)
+        Remove-Item $probe -ErrorAction SilentlyContinue
+        if (-not $ftpOut.Contains('welcome.txt')) {{
+            throw "FTP site '$($ftpSites[0].Name)' does not answer a plaintext anonymous login: $ftpOut"
+        }}
+    }}
+}}
 if (-not (Get-NetFirewallRule -Name sshd -ErrorAction SilentlyContinue)) {{
     New-NetFirewallRule -Name sshd -DisplayName 'OpenSSH Server (sshd)' -Enabled True -Direction Inbound -Protocol TCP -Action Allow -LocalPort 22 | Out-Null
 }}

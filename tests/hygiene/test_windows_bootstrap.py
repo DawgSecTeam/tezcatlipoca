@@ -109,6 +109,22 @@ class StaticAddressAcrossAdapters(unittest.TestCase):
                         script.index("netsh interface ipv4 set address"))
 
 
+class FtpPin(unittest.TestCase):
+    """The scored FTP pin speaks plaintext on 21, and a new IIS FTP site requires SSL on the
+    control channel: every scored login died on 534 (run-e1d455bf-run19). The bootstrap now
+    re-asserts the readable policy on every clone and refuses to report success unless the box
+    answers an anonymous login itself."""
+
+    def test_ftp_sites_are_made_plaintext_and_proven(self):
+        script = _capture_bootstrap_script()
+        self.assertIn("Get-Service ftpsvc", script)
+        self.assertIn("-Filter 'system.ftpServer/security/ssl'", script)
+        self.assertIn("SslAllow", script)
+        self.assertIn("system.ftpServer/security/authentication/basicAuthentication", script)
+        self.assertIn("ftp.exe -v -n", script)
+        self.assertIn("does not answer a plaintext anonymous login", script)
+
+
 class DefaultRoute(unittest.TestCase):
     """Both netsh and New-NetRoute read the same MSFT_NetRoute instance store, and a ghost
     route the cmdlet cannot delete makes New-NetRoute fail with Error 87 ('Instance already
