@@ -1,3 +1,34 @@
+### A PVE `/qemu` listing 500s when a VM's config vanishes mid-list
+
+`run30`'s teardown destroyed 1531 (`133-splunk01`), and a listing issued while that destroy ran
+answered `500 Configuration file 'nodes/proxmox/qemu-server/1531.conf' does not exist`, which
+aborted the estate step after 30 of 34 resources were gone. `qm list` and every later listing
+were healthy, so nothing is wrong with the estate: PVE reads each VM's config while building the
+list, and a conf removed between two entries breaks the response. The destroy path already
+treats a *config read* on a vanished VM as "already gone" (`_vm_config_or_none`); the list call
+itself has no such retry, and neither `teardown/machinery.py` nor `teardown/team_ops.py` nor
+`providers/proxmox/pipeline.py` wraps it. A single retry on that 500 would close it; re-running
+the destroy works because the conf is gone by then (it took a second round-trip here).
+
+### The harness loses the engine API mid-event and captures an empty scoreboard
+
+`run30`'s scoreboard snapshots stop at T+161 (`/api/teams` came back with an empty body —
+`ValueError: /api/teams is not JSON: ''`) and never resume, while the engine itself stayed
+healthy and kept scoring to T+240 (round 457, service checks passing). The final capture at
+T+246 is therefore empty (`final-scoreboard.json` with `capture_incomplete`), so the second half
+of the event has no scoreboard evidence. The empty body is unexplained: the engine answers from
+inside its own guest, and the harness reaches it over the tailscale subnet route that stayed up
+for red01 pulls throughout. The monitor's success line no longer hides a gap (`b0f7636`), which
+is what made this visible at all; the cause of the empty response is still open.
+
+### Red's evidence tar cannot finish inside its 300 s cap
+
+Teardown's verdict capture tars `/var/lib/tlaloc` off red01 with a 300 s cap. After a c2-prep
+the matrix sits there in full — `run30`'s was ~5 GB of implants — so the capture times out, warns
+"the box still holds it", and the verdict archive is lost for exactly the runs worth reading.
+Either the cap or the archive's contents has to change; the manifest and verdict files are what
+the report needs, not the binaries.
+
 ### One box's cloud-init can finish in error without naming why
 
 `run-09adee3d` (maccdc-r-2026, 2 teams) waited out cloud-init on eight Linux boxes: seven
