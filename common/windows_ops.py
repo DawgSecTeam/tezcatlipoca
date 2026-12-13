@@ -73,14 +73,26 @@ def _wait_for_windows_setup_complete(node, vmid, deadline, stall=SETUP_STALL_S):
         answered = wait_for_guest_agent(node, vmid, timeout=_bounded(AGENT_POLL_CAP, remaining))
         if answered:
             last_progress = time.time()
+            state = None
             try:
                 rc, out, _ = guest_agent_exec_windows(
                     node, vmid, _IMAGE_STATE_PS,
                     timeout=_bounded(60, deadline - time.time()))
-                if rc == 0 and "IMAGE_STATE_COMPLETE" in out:
-                    return True
+                state = out if rc == 0 else None
             except Exception:
                 pass  # agent busy/restarting mid-setup — keep waiting
+            if state and "IMAGE_STATE_COMPLETE" in state:
+                return True
+            if state and "IMAGE_STATE_UNDEPLOYABLE" in state:
+                # Setup reached an interactive OOBE screen and declared the deployment dead, so no
+                # wait, cycle or retry can clear it — and 90 silent minutes of it per clone is how
+                # a whole deploy is lost to a base nobody checked. Name the base and stop.
+                raise RuntimeError(
+                    f"vmid {vmid}: Windows Setup marked the image IMAGE_STATE_UNDEPLOYABLE — the "
+                    f"base template it was cloned from cannot deploy. Rebuild that base (remove "
+                    f"the Edge appx, sysprep with a clean /unattend — docs/usage-people.md § "
+                    f"Windows step 3) and boot one test clone to IMAGE_STATE_COMPLETE before a "
+                    f"deploy reuses it")
         now = _disk_written(node, vmid)
         if now is not None and (written is None or now - written >= SETUP_PROGRESS_BYTES):
             written, last_progress = now, time.time()
