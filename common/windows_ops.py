@@ -269,12 +269,21 @@ if (Get-Service ftpsvc -ErrorAction SilentlyContinue) {{
         $dom.Save($cfg)
         Start-Service ftpsvc -ErrorAction SilentlyContinue
         Start-Sleep -Seconds 4
+        # A site whose config is only half-committed answers EVERY login with 530 "home directory
+        # inaccessible" — anonymous, sysadmin and Administrator alike, permissive ACLs included —
+        # until a property write commits the site; re-asserting the path it already has is what
+        # turned run25's team1-ftp01 around, and the box then serves from its own root.
         foreach ($site in $ftpSites) {{
-            & icacls $site.physicalPath /grant 'IUSR:(OI)(CI)(RX)' 2>&1 | Out-Null
-            & icacls $site.physicalPath /grant '*S-1-5-7:(OI)(CI)(RX)' 2>&1 | Out-Null
-            if (-not (Test-Path (Join-Path $site.physicalPath 'welcome.txt'))) {{
-                Set-Content -Path (Join-Path $site.physicalPath 'welcome.txt') -Value 'tezcatlipoca range ftp'
+            $root = $site.physicalPath.TrimEnd('\\')
+            foreach ($dir in @($root, (Split-Path $root -Parent))) {{
+                & icacls $dir /grant 'IUSR:(OI)(CI)(RX)' 2>&1 | Out-Null
+                & icacls $dir /grant '*S-1-5-7:(OI)(CI)(RX)' 2>&1 | Out-Null
             }}
+            New-Item -ItemType Directory -Path $root -Force | Out-Null
+            if (-not (Test-Path (Join-Path $root 'welcome.txt'))) {{
+                Set-Content -Path (Join-Path $root 'welcome.txt') -Value 'tezcatlipoca range ftp'
+            }}
+            Set-ItemProperty "IIS:\\Sites\\$($site.Name)" -Name physicalPath -Value $root
         }}
     }}
     Restart-Service ftpsvc -ErrorAction SilentlyContinue
