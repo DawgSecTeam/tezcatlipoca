@@ -34,7 +34,11 @@ def monitor_loop(args, creds, t0, stop):
         with (Path(args.run_dir) / "monitor.log").open("a") as f:
             f.write(f"\n#### T+{t_plus // 60}min {time.strftime('%H:%M')}\n" +
                     "\n".join(f"{t}:\n{s}" for t, s in texts.items()))
-        log("monitor snapshot written")
+        # only a written record is a snapshot: run30 lost the engine at T+162 and this line
+        # kept claiming success for 80 minutes, leaving the gap invisible until capture.
+        log("monitor snapshot written" if parsed else
+            f"WARNING: no snapshot written — scoreboard unreachable: "
+            f"{next(iter(texts.values()), 'no teams')}")
         if red_link.pull_red_snapshot(args, f"T+{t_plus // 60:03d}"):
             log("red events.jsonl snapshot pulled")
         else:
