@@ -3,6 +3,8 @@
 import argparse
 import json
 import os
+import shutil
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -27,6 +29,26 @@ from scrim import test_folder
 from scrim.core import log
 from common.comp_paths import resolve_comp_dir
 from common.utils import valid_comp_name
+
+
+def hold_sleep_off():
+    """Hold the operator's machine awake for the run, re-exec'ing once under the blocker.
+
+    An idle suspend freezes the harness mid-stage and the box's ssh dies under it: run29's
+    two-hour c2-prep was reported failed 16 minutes after the command had finished, because
+    the operator's laptop slept (KDE PowerDevil) and red01 reset the dead channel. Every
+    child inherits the inhibitor, so one re-exec covers the whole stage sequence.
+    """
+    if os.environ.get("TEZ_SLEEP_HELD") or not shutil.which("systemd-inhibit"):
+        return
+    probe = ["systemd-inhibit", "--what=sleep", "--mode=block", "--who=tezcatlipoca",
+             "--why=probe", "true"]
+    if subprocess.run(probe, capture_output=True).returncode != 0:
+        return  # no logind/polkit here: a refused hold must not take the run with it
+    os.environ["TEZ_SLEEP_HELD"] = "1"
+    os.execvp("systemd-inhibit", ["systemd-inhibit", "--what=sleep", "--mode=block",
+                                  "--who=tezcatlipoca", "--why=a scrim is running",
+                                  sys.executable, *sys.argv])
 
 
 def main():
