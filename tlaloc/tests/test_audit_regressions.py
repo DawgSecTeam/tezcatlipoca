@@ -159,3 +159,17 @@ def test_the_unit_does_not_restart_a_roster_abort():
     from pathlib import Path
     unit = Path(__file__).resolve().parents[1] / "systemd" / "tlaloc.service"
     assert "RestartPreventExitStatus=3" in unit.read_text()
+
+
+def test_a_compfile_cap_of_one_is_a_count_not_a_bool(tmp_path):
+    # _TRUE_FALSE eats "0"/"1" YAML-1.1-style before the int parse; caps are counts, and
+    # validate refused the bool, so every deploy planting `red.caps.max_down 1` died in
+    # c2-prep (badauto-smoke-1box readiness run, 2026-12-16).
+    from tlaloc.config import apply_compfile
+    (tmp_path / "Compfile").write_text(
+        "red.caps.max_down 1\nred.caps.impact_cap_per_team 0\n", encoding="utf-8")
+    cfg = apply_compfile(copy.deepcopy(DEFAULTS), tmp_path)
+    caps = cfg["red"]["caps"]
+    assert caps["max_down"] == 1 and not isinstance(caps["max_down"], bool)
+    assert caps["impact_cap_per_team"] == 0 and not isinstance(caps["impact_cap_per_team"],
+                                                               bool)

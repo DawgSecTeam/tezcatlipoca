@@ -297,6 +297,12 @@ def normalize(cfg):
     value = red.get("assume_breach")
     if isinstance(value, bool):
         red["assume_breach"] = "full" if value else "off"
+    caps = red.get("caps") or {}
+    # _TRUE_FALSE eats "0"/"1" before the int parse — the same YAML-1.1 class as the
+    # enum above; caps are counts, so their bools fold back to ints, not enums.
+    for field in ("max_down", "impact_cap_per_team", "min_standing", "grace_min"):
+        if isinstance(caps.get(field), bool):
+            caps[field] = int(caps[field])
     return cfg
 
 
