@@ -48,7 +48,7 @@ def _mysql_fixup(creds):
     lines = [
         "# MySQL/MariaDB: bind to 0.0.0.0",
         "# Try all possible config file locations",
-        "for cnf in /etc/mysql/mysql.conf.d/50-server.cnf /etc/mysql/mariadb.conf.d/50-server.cnf /etc/mysql/my.cnf; do",
+        "for cnf in /etc/mysql/mysql.conf.d/50-server.cnf /etc/mysql/mariadb.conf.d/50-server.cnf /etc/mysql/my.cnf /etc/my.cnf.d/mariadb-server.cnf; do",
         '  if [ -f "$cnf" ]; then',
         "    sudo sed -i 's/^bind-address.*/bind-address = 0.0.0.0/' \"$cnf\"",
         "  fi",

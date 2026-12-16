@@ -12,7 +12,11 @@ from unittest import mock
 _REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(_REPO))
 from guests import service_fixup_ops
-from guests.service_fixup_ops import mysql_credlist_reensure_script, reensure_mysql_credlist_users
+from guests.service_fixup_ops import (
+    mysql_credlist_reensure_script,
+    reensure_mysql_credlist_users,
+    service_fixup_script,
+)
 
 
 CREDS = {"lead": "pw-lead", "records": "pw-records"}
@@ -25,6 +29,12 @@ class ScriptTest(unittest.TestCase):
             self.assertIn(f"CREATE USER IF NOT EXISTS '{name}'@'%'", script)
             self.assertIn(f"GRANT ALL PRIVILEGES ON *.* TO '{name}'@'%'", script)
         self.assertIn("FLUSH PRIVILEGES;", script)
+
+
+class ServiceFixupTest(unittest.TestCase):
+    def test_mysql_fixup_covers_the_fedora_config_path(self):
+        script = service_fixup_script(["mysql"], CREDS)
+        self.assertIn("/etc/my.cnf.d/mariadb-server.cnf", script)
 
 
 class ReensureTest(unittest.TestCase):
