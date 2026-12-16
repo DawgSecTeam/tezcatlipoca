@@ -23,6 +23,10 @@ def phase1_cleanup(ctx):
         return
     print("[1/8] Reclaiming interrupted clones and resetting local deploy state...")
     reclaim_interrupted_clones(ctx)
+    # Before any clone: a node with no hand-built base template imports one from its pinned
+    # stock image (a no-op when the slot is already a stamped base template).
+    from infra.base_images import ensure_base_images
+    ensure_base_images(ctx)
     reset_domain_markers(ctx.comp_dir)
     (ctx.comp_dir / ".postclone-swept").unlink(missing_ok=True)
     # Fresh deploy starts a new teardown cycle: the comp dir mints its run id once,

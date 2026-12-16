@@ -123,8 +123,13 @@ def check_share_templates(share, boxes, vms):
     if share.check_templates:
         tagged, tagged_by_name = tagged_templates(
             vm for vm in vms if not vm.get("node") or vm["node"] == share.node)
-        missing = sorted({b["template"] for b in boxes
-                          if resolve_template_name(tagged, b["template"]) not in tagged})
+        # A name with an image-map entry is not missing: phase 1 imports that stock image
+        # into its slot before anything clones from it.
+        from infra.base_images import split_missing
+        import_now, missing = split_missing(boxes, tagged)
+        if import_now:
+            print(f"  Preflight{share.label}: {len(import_now)} base image(s) will be imported "
+                  f"on {where}: " + ", ".join(import_now))
         if missing:
             if share.multi:
                 raise SystemExit(
@@ -139,6 +144,11 @@ def check_share_templates(share, boxes, vms):
                 + (", ".join(sorted(t for t in tagged if t)) or "(none)"))
         cloudinit_gate(tagged_by_name, boxes, label=share.label)
     base = share.engine_base() if share.engine_base else None
+    mapped = {int(e.get("vmid") or 0) for e in (config.active().get("proxmox.image_map") or {}).values()}
+    if base is not None and base in mapped and not any(vm.get("vmid") == base for vm in vms):
+        print(f"  Preflight{share.label}: engine base image vmid {base} will be imported on "
+              f"{share.node}")
+        base = None
     if base is not None and not any(vm.get("vmid") == base for vm in vms):
         if share.multi:
             raise SystemExit(

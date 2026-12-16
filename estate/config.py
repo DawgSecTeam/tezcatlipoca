@@ -15,6 +15,10 @@ _SPEC = {
     "proxmox.node": "pve",
     "proxmox.datastore": "local-lvm",
     "proxmox.template_vm_id": 0,
+    # box template name -> {"url", "vmid", "checksum"?, "import_store"?, "disk_iface"?,
+    # "ostype"?, "seal"? {ip, gw, bridge, user, commands[]}}: the stock image that fills
+    # that template slot, so a node needs no hand-built base template. See infra/base_images.py.
+    "proxmox.image_map": {},
     "proxmox.mgmt_bridge": "vmbr0",
     "proxmox.tls_fingerprint": "",
     "proxmox.ca_bundle": "",

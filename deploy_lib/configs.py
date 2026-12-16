@@ -51,6 +51,14 @@ def generate_stage_configs_and_hashes(ctx, comp_dir):
                               for name in ctx.placement["team_nodes"].values()}
         maps = {name: _template_vmid_map(name) for name in sorted(template_nodes)}
         for template in {box["template"] for box in ctx.boxes}:
+            # A mapped base image's identity is its pinned bytes, not a node-local vmid: the
+            # slot number is estate-specific and a fresh node has no slot yet.
+            entry = (config.active().get("proxmox.image_map") or {}).get(template) or {}
+            if entry.get("url"):
+                pinned = f"{entry['url']}#{entry.get('checksum') or 'unpinned'}"
+                base_template_ids[template] = int.from_bytes(
+                    hashlib.sha256(pinned.encode()).digest()[:8], "big")
+                continue
             ids = {host: template_vmid(inventory, template) for host, inventory in maps.items()}
             if len(ids) == 1:
                 base_template_ids[template] = next(iter(ids.values()))
