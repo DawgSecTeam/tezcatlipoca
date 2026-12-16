@@ -1,5 +1,6 @@
 """AD forest promotion and domain-join orchestration."""
 
+import base64
 import contextlib
 import json
 import shlex
@@ -40,6 +41,97 @@ def _realm_probe_cmd(domain):
 # inside the regex, not become shell command text (Compfile values are competition-authored).
     pattern = shlex.quote(f"domain-name: *{domain}")
     return f"realm list 2>/dev/null | grep -qi {pattern} && echo JOINED || echo NOT"
+
+
+def _is_alpine_template(template):
+    return "alpine" in (template or "").lower()
+
+
+def _alpine_probe_cmd():
+# Alpine has no realmd/sssd package in the stable repositories; the join is Samba's
+# net ads join and its test is root-only (the machine secrets live in /var/lib/samba/private).
+    return ("if [ \"$(id -u)\" -eq 0 ]; then net ads testjoin >/dev/null 2>&1; "
+            "else sudo -n net ads testjoin >/dev/null 2>&1; fi "
+            "&& echo JOINED || echo NOT")
+
+
+def _alpine_join_script(domain, dc_ip, admin_user, admin_pass, box_hostname, member_ip):
+    realm = domain.upper()
+    workgroup = realm.split(".", 1)[0][:15]
+    box_hostname = shlex.quote(str(box_hostname or ""))
+    dc_ip = shlex.quote(str(dc_ip))
+    member_ip = shlex.quote(str(member_ip))
+    admin_user = shlex.quote(str(admin_user))
+    password_b64 = base64.b64encode(str(admin_pass).encode()).decode()
+    krb5 = f"""[libdefaults]
+    default_realm = {realm}
+    dns_lookup_realm = false
+    dns_lookup_kdc = true
+[realms]
+    {realm} = {{
+        kdc = {dc_ip}
+    }}
+[domain_realm]
+    .{domain} = {realm}
+    {domain} = {realm}
+"""
+    smb = f"""[global]
+    workgroup = {workgroup}
+    realm = {realm}
+    security = ads
+    dns proxy = no
+    kerberos method = secrets and keytab
+"""
+    return f"""#!/bin/sh
+set -eu
+umask 077
+apk add --no-cache krb5 samba-common samba-common-tools samba-client >/dev/null
+HOST=$(hostname -s 2>/dev/null || hostname)
+if [ -n {box_hostname} ] && {{ [ "$HOST" = "localhost" ] || [ "$HOST" = "localhost.localdomain" ] || [ -z "$HOST" ]; }}; then
+    printf '%s\n' {box_hostname} > /etc/hostname
+    hostname {box_hostname}
+    HOST={box_hostname}
+fi
+mkdir -p /etc/samba /var/lib/samba/private /var/cache/samba /var/log/samba /var/run/samba
+if ! grep -qx "nameserver {dc_ip}" /etc/resolv.conf 2>/dev/null; then
+    tmp=$(mktemp)
+    printf 'nameserver %s\n' {dc_ip} > "$tmp"
+    [ -f /etc/resolv.conf ] && cat /etc/resolv.conf >> "$tmp" || true
+    cat "$tmp" > /etc/resolv.conf
+    rm -f "$tmp"
+fi
+if ! grep -qw "$HOST" /etc/hosts 2>/dev/null; then
+    printf '%s %s.%s %s\n' {member_ip} "$HOST" {shlex.quote(domain)} "$HOST" >> /etc/hosts
+fi
+cat > /etc/krb5.conf <<'TZKRB'
+{krb5}TZKRB
+cat > /etc/samba/smb.conf <<'TZSMB'
+{smb}TZSMB
+PASS_FILE=/run/tz-ad-join.$$
+trap 'rm -f "$PASS_FILE"' EXIT
+printf '%s' '{password_b64}' | base64 -d > "$PASS_FILE"
+chmod 600 "$PASS_FILE"
+PASSWD_FILE="$PASS_FILE" net ads join -U {admin_user} --no-dns-updates >/tmp/tz-ad-join.out 2>&1 || {{
+    rc=$?
+    cat /tmp/tz-ad-join.out >&2
+    rm -f /tmp/tz-ad-join.out
+    exit "$rc"
+}}
+rm -f /tmp/tz-ad-join.out
+net ads testjoin >/dev/null 2>&1
+"""
+
+
+def _join_alpine_member(engine_ctx, member_ip, domain, dc_ip, admin_user, admin_pass,
+                        box_hostname, box_user, timeout=900):
+    script = _alpine_join_script(domain, dc_ip, admin_user, admin_pass,
+                                 box_hostname, member_ip)
+    result = ssh_via_gateway(
+        engine_ctx, member_ip, f"sudo sh -c {shlex.quote(script)}",
+        timeout=timeout, user=box_user)
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout or "").strip()[:240]
+        raise RuntimeError(f"Alpine AD join failed (rc={result.returncode}): {detail}")
 
 
 def _disable_complexity_script(domain):
@@ -87,10 +179,12 @@ def _probe_joined(node, member_box, member_vmid, domain, *, member_ip=None, engi
         except Exception as e:
             print(f"      (membership probe failed, will attempt join: {e})")
             return False
+    probe = (_alpine_probe_cmd() if _is_alpine_template(member_box.get("template"))
+             else _realm_probe_cmd(domain))
     if (engine_ctx or {}).get("platform") != "gcp":
         try:
             rc, out, _ = guest_agent_exec_root(
-                node, member_vmid, _realm_probe_cmd(domain), timeout=60)
+                node, member_vmid, probe, timeout=60)
             if "JOINED" in (out or ""):
                 return True
         except Exception as e:
@@ -100,7 +194,7 @@ def _probe_joined(node, member_box, member_vmid, domain, *, member_ip=None, engi
     if member_ip and engine_ctx:
         try:
             r = ssh_via_gateway(
-                engine_ctx, member_ip, _realm_probe_cmd(domain), timeout=60,
+                engine_ctx, member_ip, probe, timeout=60,
                 user=box_user or "ubuntu")
             return "JOINED" in (r.stdout or "")
         except Exception as e:
@@ -428,25 +522,32 @@ def deploy_domain_configs(teams, boxes, comp_dir, nakon_config_path, key, scorin
                         print(f"  [{team_key}] Linux member {member_box['name']} already joined to "
                               f"{domain} — skipping join (resume)")
                     continue
+                alpine = _is_alpine_template(member_box.get("template"))
                 with PRINT_LOCK:
                     print(f"  [{team_key}] Joining Linux member {member_box['name']} ({member_ip}) "
-                          f"to {domain} via realmd/sssd...")
+                          f"to {domain} via {'Samba (apk)' if alpine else 'realmd/sssd'}...")
                 for attempt in range(1, JOIN_ATTEMPTS + 1):
                     try:
                         with timed(comp_dir, 7, "domain_join", f"{team_key}/{member_box['name']}"):
-                            _run_single_nakon_config(
-                                member_machine,
-                                [{"name": "domain-join", "vars": {
-                                    "DOMAIN": domain,
-                                    "DC_IP": dc_ip,
-                                    "DOMAIN_ADMIN_USER": WINDOWS_ADMIN_USER,
-                                    "DOMAIN_ADMIN_PASS": box_password,
-                                    "BOX_HOSTNAME": member_box["name"],
-                                }}],
-                                key, scoring_user, scoring_ip, comp_dir,
-                                tag=f"{team_key}-{member_box['name']}-join",
-                                strict=False,
-                            )
+                            if alpine:
+                                _join_alpine_member(
+                                    linux_ctx, member_ip, domain, dc_ip,
+                                    WINDOWS_ADMIN_USER, box_password,
+                                    member_box["name"], linux_user)
+                            else:
+                                _run_single_nakon_config(
+                                    member_machine,
+                                    [{"name": "domain-join", "vars": {
+                                        "DOMAIN": domain,
+                                        "DC_IP": dc_ip,
+                                        "DOMAIN_ADMIN_USER": WINDOWS_ADMIN_USER,
+                                        "DOMAIN_ADMIN_PASS": box_password,
+                                        "BOX_HOSTNAME": member_box["name"],
+                                    }}],
+                                    key, scoring_user, scoring_ip, comp_dir,
+                                    tag=f"{team_key}-{member_box['name']}-join",
+                                    strict=False,
+                                )
                     except Exception as e:
                         with PRINT_LOCK:
                             print(f"  WARNING: [{team_key}] {member_box['name']} domain-join failed "

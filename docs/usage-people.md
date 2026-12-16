@@ -37,7 +37,7 @@ The engine clone's cores/memory/disk are forced from `ENGINE_CORES`/`ENGINE_MEMO
 
 ### Non-Ubuntu Linux
 
-- **Alpine**: the official cloudinit qcow2 lacks `bash`, `shadow`, `sudo`, `qemu-guest-agent`, and Alpine cloud-init never creates `/etc/resolv.conf`, so the template build must install those and set `manage_resolv_conf: true` (else `apk` times out on DNS and `packages:` silently no-ops, once per instance).
+- **Alpine**: the official cloudinit qcow2 lacks `bash`, `shadow`, `sudo`, `qemu-guest-agent`, and Alpine cloud-init never creates `/etc/resolv.conf`, so the template build must install those and set `manage_resolv_conf: true` (else `apk` times out on DNS and `packages:` silently no-ops, once per instance). Domain membership is joined by the engine through Samba (`apk` + `net ads join`); the template needs working DNS and outbound `apk` access.
 - **Fedora**: the official Cloud Base qcow2 already has cloud-init and the agent. Set `SELINUX=permissive` in `/etc/selinux/config` before sealing: the agent domain is confined, so an enforcing guest can't be golden-built when SSH isn't available (`setenforce 0` and `/etc/ssh` writes are denied). Verify `getenforce` → `Permissive` on a clone.
 - Pick `box_username` before building: `setup_ubuntu_auth` assumes it isn't a legacy system account (`operator` is a nologin uid-11 account on Fedora and classic Debian; `medic` is safe).
 

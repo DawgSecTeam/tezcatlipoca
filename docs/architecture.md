@@ -168,7 +168,7 @@ Domains (`domain_roles.json`, `{"dc01":"dc","member01":"member"}`), per team:
 
 1. Promote the first `dc` box to forest `team<identifier>.local` (`ADDS`, `dsrm_password = box_password`). DC box types use an unbooted golden so each clone specializes its own SID.
 2. Wait for guest agent, `sshd`, AD Web Services, then DNS SRV (`_ldap._tcp.dc._msdcs.<domain>`).
-3. Join members: Windows via `Add-Computer` after repointing DNS; Linux via nakon `domain-join` (realmd/sssd). Membership is probed; transient failures retry 3×.
+3. Join members: Windows via `Add-Computer` after repointing DNS; Debian/Ubuntu and Fedora via nakon `domain-join` (realmd/sssd); Alpine via `apk` + Samba's `net ads join` (the stable Alpine repositories have no realmd/adcli/sssd). Membership is probed (`Win32_ComputerSystem.PartOfDomain`, `realm list`, or `net ads testjoin` on Alpine); transient failures retry 3×.
 
 Each rebooting step is its own single-machine nakon pass. A missing `domain_roles.json` skips domains; an invalid one (unparseable, role outside `dc`/`member`, or box not in `boxes.json`) is an error in `golden_target_ops.unbooted_golden_boxes` and `verifier.domains.check_domains`.
 
