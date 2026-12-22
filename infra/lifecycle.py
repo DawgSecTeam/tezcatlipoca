@@ -45,6 +45,24 @@ def start_vm(node, vmid, timeout=START_GRACE_S):
             raise
 
 
+def suspend_vm(node, vmid):
+    """Suspend a running VM; stopped and already-paused VMs are left alone."""
+    try:
+        current = proxmox_api("GET", f"/nodes/{node}/qemu/{vmid}/status/current")["data"]
+    except Exception as e:
+        resp = getattr(e, "response", None)
+        if resp is not None and (resp.status_code == 404
+                                 or (resp.status_code == 500
+                                     and "does not exist" in (resp.text or ""))):
+            return False
+        raise
+    if not isinstance(current, dict) or current.get("status") != "running" \
+            or current.get("qmpstatus") == "paused":
+        return False
+    run_vm_task(node, vmid, "POST", f"/nodes/{node}/qemu/{vmid}/status/suspend", timeout=120)
+    return True
+
+
 def reset_vm(node, vmid):
     """Hard reset: no guest cooperation needed, so it cannot leave a box off."""
     run_vm_task(node, vmid, "POST", f"/nodes/{node}/qemu/{vmid}/status/reset", timeout=120)

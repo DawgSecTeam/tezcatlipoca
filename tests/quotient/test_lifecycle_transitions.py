@@ -253,5 +253,35 @@ class InjectAnchorHelper(unittest.TestCase):
         self.assertGreaterEqual(opened, before)
 
 
+class EndPausesEveryVM(unittest.TestCase):
+    def test_a_failed_vm_pause_is_retried_without_an_engine_login(self):
+        session = Session(engine={"running": False})
+        with tempfile.TemporaryDirectory() as tmp:
+            comp = _comp(tmp, {"run_id": "run-abc12345", "engine_unpaused": True})
+            with mock.patch.object(ops, "login", return_value=session) as login, \
+                    mock.patch.object(ops, "end_event", return_value=0) as end, \
+                    mock.patch.object(ops, "_pause_all_vms",
+                                      side_effect=[RuntimeError("api down"), []]) as pause:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    first = ops.cmd_end(_args(), comp)
+                    second = ops.cmd_end(_args(), comp)
+            state = estate_state.load_flat(comp)
+        self.assertEqual((first, second), (1, 0))
+        self.assertEqual(login.call_count, 1)
+        self.assertEqual(end.call_count, 1)
+        self.assertEqual(pause.call_count, 2)
+        self.assertTrue(state["ended"])
+        self.assertNotIn("ending", state)
+
+    def test_resume_refuses_an_unfinished_vm_pause(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            comp = _comp(tmp, {"ending": True})
+            with mock.patch.object(ops, "login") as login, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                rc = ops.cmd_freeze(_args(), comp, pause=False)
+        self.assertEqual(rc, 1)
+        login.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

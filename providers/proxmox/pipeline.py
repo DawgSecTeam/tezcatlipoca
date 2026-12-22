@@ -490,6 +490,44 @@ def live_unit_numbers():
     return live_vmids()
 
 
+def pause_estate(document, *, log=print):
+    from estate import config
+    from infra.lifecycle import suspend_vm
+    from infra.ownership import Ownership, ownership_identity
+    from multinode.placement_record import activate_placement, read_placement
+    from teardown.inventory import Inventory
+    from teardown.machinery import recorded_nodes
+
+    identity = document.data.get("identity") or {}
+    run_id = identity.get("run_id") or ""
+    if not run_id:
+        raise RuntimeError("Proxmox pause requires the deploy's run id")
+    comp_name = ownership_identity(document.comp_dir, identity.get("comp_name"))
+    placement = read_placement(document.comp_dir)
+    if placement:
+        activate_placement(placement)
+    nodes = recorded_nodes(document.comp_dir)
+    if not nodes:
+        nodes = {config.active().proxmox.node}
+    inventory = Inventory(sorted(nodes))
+    ownership = Ownership(comp_name, run_id)
+    failures = [f"{node}: {error}" for node, error in inventory.listing_failed()]
+    paused = []
+    for node, vm in inventory.owned(ownership):
+        if vm.get("template") or vm.get("status") != "running":
+            continue
+        try:
+            if suspend_vm(node, vm["vmid"]):
+                name = vm.get("name") or f"vmid {vm['vmid']}"
+                paused.append({"node": node, "vmid": vm["vmid"], "name": name})
+                log(f"  Paused {name} (vmid {vm['vmid']}) on {node}")
+        except Exception as e:                               # noqa: BLE001
+            failures.append(f"{node} vmid {vm['vmid']}: {e}")
+    if failures:
+        raise RuntimeError("could not pause every VM: " + "; ".join(failures))
+    return paused
+
+
 def destroy_estate(document, *, full=True, nodes=None, keep_red=False, log=print):
     from estate.destroy import destroy_estate as _destroy
     return _destroy(document, full=full, nodes=nodes, keep_red=keep_red, log=log)

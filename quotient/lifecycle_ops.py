@@ -145,6 +145,19 @@ def _persist_state(comp_dir, state):
     document.save()
 
 
+def _pause_all_vms(comp_dir):
+    import providers
+
+    document = estate_state.EstateState.load(comp_dir)
+    identity = document.data.get("identity") or {}
+    # A workspace which never reached a deploy has no ownership scope to pause.
+    if not identity.get("run_id") and not document.resources():
+        return []
+    platform = providers.platform_from_state(comp_dir)
+    providers.require_identity(platform)
+    return providers.resolve(platform).pause_estate(document)
+
+
 # Holds every red service and returns 0 only when the hold is proven; a failure is an error.
 def _pause_red(comp_dir, state, label="FREEZE"):
     red_ip = (state.get("red") or {}).get("red_ip")
@@ -294,7 +307,7 @@ def _apply_engine_pause(session, base_url, pause):
 
 def cmd_freeze(args, comp_dir, pause):
     state = load_state(comp_dir)
-    if not pause and state.get("ended"):
+    if not pause and (state.get("ended") or state.get("ending")):
         print("  ERROR: this event is recorded as ended — resume would re-arm scoring and red "
               "on a finished event. Refusing; deploy a new range for a new event.")
         return 1
@@ -328,8 +341,30 @@ def cmd_freeze(args, comp_dir, pause):
     return rc
 
 
+def _finish_end(comp_dir, state):
+    try:
+        _pause_all_vms(comp_dir)
+    except (Exception, SystemExit) as e:                     # noqa: BLE001
+        # `ending` lets a re-run finish without logging in to a VM already suspended by the
+        # first attempt. `ended` remains unproven until every owned VM is paused.
+        state["ending"] = True
+        state.pop("ended", None)
+        state["engine_unpaused"] = False
+        _persist_state(comp_dir, state)
+        print(f"  ERROR: could not pause every VM ({e}) — re-run end to retry.")
+        return 1
+    state["ended"] = True
+    state["engine_unpaused"] = False
+    state.pop("ending", None)
+    _persist_state(comp_dir, state)
+    print("  The competition is over — scoring, red services, and all VMs are paused.")
+    return 0
+
+
 def cmd_end(args, comp_dir):
     state = load_state(comp_dir)
+    if state.get("ending") or state.get("ended"):
+        return _finish_end(comp_dir, state)
     base_url = engine_base(args, comp_dir)
     session = login(base_url, scoring_password(args, state, comp_dir))
     # Whether the engine was already paused decides what a failed end_event means on a re-run:
@@ -354,14 +389,12 @@ def cmd_end(args, comp_dir):
                   "scoreboard capture may be incomplete; `ended` NOT recorded. Re-run end.")
             return 1
         print("  END: the engine was already paused — treating this re-run as the repair.")
-    # `ended` means red is proven stopped AND the engine is proven not scoring: a clean
-    # capture+pause, or a re-run that found the pause already done.
-    state["ended"] = True
+    # The VM pause is a separate retryable step: once the scoring engine itself is suspended,
+    # a re-run must not need its API to finish pausing the rest of the range.
+    state["ending"] = True
     state["engine_unpaused"] = False
     _persist_state(comp_dir, state)
-    print("  The competition is over — scoring and red services are stopped. "
-          "The range stays up until teardown.")
-    return 0
+    return _finish_end(comp_dir, state)
 
 
 def cmd_status(args, comp_dir):

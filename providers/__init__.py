@@ -11,7 +11,7 @@ Each provider package implements the same pipeline surface (`pipeline.py`):
 PLATFORM, reclaim_interrupted, ensure_engine_template, create_engine_and_bridges,
 build_goldens, create_team_boxes, bootstrap_windows_box, take_snapshot, and the
 snapshot/query helpers redeploy needs (list_snapshot_names, rollback_snapshot,
-snapshot_support_hint, live_units, preflight hooks and teardown).
+snapshot_support_hint, live_units, preflight hooks, VM pause and teardown).
 """
 
 import importlib
@@ -36,6 +36,7 @@ class Provider(Protocol):
     def exec_windows(self, node: str, vmid: int, script: str, timeout: int = 120): ...
     def recreate_box(self, ctx, target): ...
     def standing_owned(self, comp_name: str, run_id: str, full: bool = True) -> list[str]: ...
+    def pause_estate(self, document): ...
 
 
 def resolve(platform):

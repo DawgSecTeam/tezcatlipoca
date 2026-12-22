@@ -140,6 +140,16 @@ def stop(creds, name, timeout=900):
                         timeout=timeout)
 
 
+def suspend(creds, name, timeout=900):
+    info = compute.instance(creds, name)
+    if not info or info.get("status") != "RUNNING":
+        return False
+    compute.wait_op(creds, gapi(creds, "POST",
+                               f"zones/{compute.zone()}/instances/{name}/suspend"),
+                    timeout=timeout)
+    return True
+
+
 def delete(creds, name):
     try:
         operation = gapi(creds, "DELETE", f"zones/{compute.zone()}/instances/{name}")

@@ -95,8 +95,10 @@ One submodule per concern; **tests patch the owning module** (`infra.client.prox
   and (for a packet comp) the packet gates must have run and passed; a missing/SKIP/waived gate
   refuses the freeze by name (verify exit 3) with no override.
 - **Lifecycle order**: freeze and end hold red first and prove it inactive before the engine is
-  paused; `ended` is written only after a proven hold; `resume` refuses a finished event; the event
-  start time (T0) is persisted once and inject windows are resolved from it, never from the clock.
+  paused; end then suspends every VM carrying the run's full ownership set. The `ending` marker
+  makes the VM-pause step retryable without the scoring API, and `ended` is written only after the
+  whole range is paused; `resume` refuses a finished event; the event start time (T0) is persisted
+  once and inject windows are resolved from it, never from the clock.
 - **State and secrets**: every state write is lock-serialized and merged; `write_text_atomic` fsyncs
   and applies the documented mode after the rename; a missing lock fails loudly; a declined deploy
   releases its locks and slot reservations; a state document from another pipeline version is

@@ -328,7 +328,7 @@ def destroy_vm_if_exists(node, vmid, expect_tags=None, require_owned=False):
     lock = cfg.get("lock")
     if lock:
         unlock_vm(node, vmid, lock)
-    if vm.get("status") == "running":
+    if vm.get("status") in ("running", "paused"):
         upid = proxmox_api("POST", f"/nodes/{node}/qemu/{vmid}/status/stop")["data"]
         wait_for_proxmox_task(node, upid)
     upid = proxmox_api("DELETE", f"/nodes/{node}/qemu/{vmid}",

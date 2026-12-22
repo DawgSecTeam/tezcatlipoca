@@ -450,6 +450,28 @@ def restore_point_hint(ctx, target):
 
 
 
+def pause_estate(document, *, log=print):
+    creds = compute.session()
+    identity = document.data.get("identity") or {}
+    comp = identity.get("comp_name") or ""
+    run_id = identity.get("run_id") or ""
+    if not comp or not naming.run_hex(run_id):
+        raise RuntimeError("GCP pause requires a competition and a valid run ID")
+    failures, paused = [], []
+    for info in compute.instances(creds):
+        if not naming.owned(info, comp, run_id) or info.get("status") != "RUNNING":
+            continue
+        try:
+            if instance_ops.suspend(creds, info["name"]):
+                paused.append(info["name"])
+                log(f"  Paused instance {info['name']}")
+        except Exception as e:                               # noqa: BLE001
+            failures.append(f"{info['name']}: {e}")
+    if failures:
+        raise RuntimeError("could not pause every VM: " + "; ".join(failures))
+    return paused
+
+
 def live_unit_numbers(comp_name="", run_id=""):
     creds = compute.session()
     units = set()
