@@ -40,9 +40,8 @@ _SERVICE_TO_CHECK = {
     "New SMB Share":  ("Tcp", {"Display": "smb",   "Port": 445}),
     "RDP misconfigs": ("Tcp", {"Display": "rdp",   "Port": 3389}),
     "IIS HTTP":       ("Web", {"Display": "iis",   "Port": 80, "Scheme": "http", "Url": [{"Path": "/", "Status": 200}]}),
-    # CredLists authenticate against linux.credlist accounts, which exist only on Linux
-    # boxes — a Windows box wanting port-open-only FTP uses a plant_only pin + a
-    # score-only {"check": "Tcp"} pin instead.
+    # CredLists is a placeholder: build_event_conf rewrites it to <box>.credlist so
+    # each box's PCR list carries that box's own accounts.
     "IIS FTP":        ("Ftp", {"Display": "ftp",   "Port": 21,  "CredLists": ["linux.credlist"]}),
 
     # Scored but not nakon-planted: domain_ops injects ADDS/Domain Join, and
@@ -75,6 +74,10 @@ _SLICE_DEFAULTS = {
             "CredLists": ["linux.credlist"]},
     "Tcp": {"Display": "score", "Port": 1},
 }
+
+
+def box_credlist_name(box_name):
+    return f"{box_name}.credlist"
 
 
 def _pin_overrides(pin, cfg, svc_name, *, score_only=False):
@@ -202,6 +205,7 @@ def build_event_conf(ctx: dict, box_services: dict) -> dict:
         conf["inject"] = [{"name": "inject", "pw": ctx["inject_password"]}]
 
     referenced_credlists = set()
+    per_box_credlists = {box["name"]: box_credlist_name(box["name"]) for box in boxes}
     offset = 1 if ctx.get("platform") == "gcp" else 0
 
     for box in boxes:
@@ -225,18 +229,24 @@ def build_event_conf(ctx: dict, box_services: dict) -> dict:
                     f"names. Differentiate one via a display override, e.g. "
                     f'{{"name": "{svc_name}", "display": "<alt>"}} in box_services.json.')
             seen_displays.add(display)
-            box_entry.setdefault(check_key, []).append(check_cfg)
             if check_cfg.get("CredLists"):
+                # The default pack is one per box so a PCR for one box cannot change
+                # another's expected credentials. Explicit pin overrides (domain) stay shared.
+                check_cfg["CredLists"] = [
+                    per_box_credlists[box["name"]] if name == "linux.credlist" else name
+                    for name in check_cfg["CredLists"]]
                 referenced_credlists.update(check_cfg["CredLists"])
+            box_entry.setdefault(check_key, []).append(check_cfg)
 
         conf["box"].append(box_entry)
 
-    if referenced_credlists:
-        # Every credlist a check names must be declared AND pushed (push_event_conf
-        # writes the matching file); packet dual-credit adds e.g. domain.credlist twins.
+    if per_box_credlists or referenced_credlists:
+        # Every box gets a PCR-able list, including boxes whose scored checks are
+        # port-only: their Windows accounts are what a future auth check authenticates with.
+        declared = set(per_box_credlists.values()) | referenced_credlists
         conf["CredlistSettings"] = {
             "Credlist": [{"CredlistName": name, "CredlistPath": name}
-                         for name in sorted(referenced_credlists)]
+                         for name in sorted(declared)]
         }
 
     return conf

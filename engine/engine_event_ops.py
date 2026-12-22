@@ -99,6 +99,43 @@ def _credlist_text(pairs):
     return "".join(f"{user},{pw}\n" for user, pw in (pairs or {}).items())
 
 
+def _windows_credlist_accounts(comp_dir, box_name):
+    try:
+        vulns = json.loads((comp_dir / "box_vulns.json").read_text())
+    except (OSError, ValueError):
+        vulns = {}
+    accounts = {}
+    for pin in vulns.get(box_name, []):
+        if not isinstance(pin, dict) or pin.get("name") != "local-user-win":
+            continue
+        values = pin.get("vars") or {}
+        user, pw = values.get("USERNAME"), values.get("PASSWORD")
+        if not user or not pw:
+            continue
+        if "out of scope" in str(values.get("DESCRIPTION", "")).lower():
+            continue
+        accounts[user] = pw
+    return accounts
+
+
+def box_credlist_accounts(comp_dir, boxes, box_creds, box_password=None):
+    """Per-box PCR lists: Linux scores with the box credlist; Windows with its local accounts."""
+    out = {}
+    for box in boxes or []:
+        name = box.get("name")
+        if not name:
+            continue
+        if "win" in str(box.get("template") or "").lower():
+            accounts = {}
+            if box_password:
+                accounts["Administrator"] = box_password
+            accounts.update(_windows_credlist_accounts(comp_dir, name))
+        else:
+            accounts = dict(box_creds or {})
+        out[name] = accounts
+    return out
+
+
 def _read_engine_file(ctx, path, what):
     try:
         return _run_engine_cmd(ctx, f"sudo cat {path}", step=f"read {what}",
@@ -121,7 +158,7 @@ def _invalidate_seeded(comp_dir):
 
 def ensure_event_conf_current(comp_dir, teams, boxes, ctx, event_name, admin_password,
                               scoring_password=None, inject_password=None, box_creds=None,
-                              extra_credlists=None):
+                              extra_credlists=None, box_password=None):
     try:
         box_services = json.loads((comp_dir / "box_services.json").read_text())
     except (OSError, ValueError) as e:
@@ -144,10 +181,10 @@ def ensure_event_conf_current(comp_dir, teams, boxes, ctx, event_name, admin_pas
         raise SystemExit(
             f"  ERROR: [event.conf] the engine's event.conf is not valid TOML ({e}) — "
             f"refusing to reconcile it blind.")
-    desired_lists = {"linux": box_creds or {}}
-    desired_lists.update(extra_credlists or {})
-    desired_lists = {name: _credlist_text(pairs) for name, pairs in desired_lists.items()
-                     if pairs}
+    desired = box_credlist_accounts(comp_dir, boxes, box_creds, box_password)
+    desired["linux"] = box_creds or {}
+    desired.update({name: pairs for name, pairs in (extra_credlists or {}).items() if pairs})
+    desired_lists = {name: _credlist_text(pairs) for name, pairs in desired.items()}
     stale = []
     for name, content in desired_lists.items():
         live_content = _read_engine_file(
@@ -174,7 +211,7 @@ def ensure_event_conf_current(comp_dir, teams, boxes, ctx, event_name, admin_pas
 
 def push_event_conf(comp_dir, teams, boxes, ctx, event_name, admin_password,
                     postgres_password, redis_password, box_creds, inject_password=None,
-                    extra_credlists=None, scoring_password=None):
+                    extra_credlists=None, scoring_password=None, box_password=None):
 # Each extra credlist is pushed as <name>.credlist and must be named by some check's credlist
 # override so build_event_conf declares it in CredlistSettings.
 
@@ -190,9 +227,14 @@ def push_event_conf(comp_dir, teams, boxes, ctx, event_name, admin_password,
                                   box_services)
     _write_event_conf(ctx, toml.dumps(event_conf))
 
-    credlist = _credlist_text(box_creds)
-    push_engine_secret(ctx, "/opt/quotient/config/credlists/linux.credlist", credlist,
-                       step="push linux.credlist")
+    # Legacy alias for read_event_conf/resync; unpinned from event.conf so it has no PCR category.
+    push_engine_secret(ctx, "/opt/quotient/config/credlists/linux.credlist",
+                       _credlist_text(box_creds), step="push linux.credlist")
+    for list_name, pairs in box_credlist_accounts(
+            comp_dir, boxes, box_creds, box_password).items():
+        push_engine_secret(ctx, f"/opt/quotient/config/credlists/{list_name}.credlist",
+                           _credlist_text(pairs), step=f"push {list_name}.credlist")
+        print(f"  Pushed credlist {list_name}.credlist ({len(pairs)} account(s))")
 
     for list_name, pairs in (extra_credlists or {}).items():
         push_engine_secret(ctx, f"/opt/quotient/config/credlists/{list_name}.credlist",

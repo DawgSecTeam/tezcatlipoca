@@ -3,6 +3,7 @@
 import copy
 import json
 import shutil
+import time
 from pathlib import Path
 
 from tlaloc import config as config_mod
@@ -119,9 +120,10 @@ class FakeC2:
 class FakeSensors:
     """Mirrors tlaloc.sensors.Sensors: the scoreboard mirror + restore detection."""
 
-    def __init__(self, service_map=None, down_counts=None):
+    def __init__(self, service_map=None, down_counts=None, service_rounds=None):
         self.service_map = service_map or {}
         self._down = down_counts or {}
+        self._rounds = service_rounds or {}
         self.logins = 0
         self.reachable = True
 
@@ -132,6 +134,14 @@ class FakeSensors:
 
     def team_service_map(self):
         return self.poll() or {}
+
+    def team_service_rounds(self):
+        if self._rounds:
+            return copy.deepcopy(self._rounds)
+        now = time.time()
+        return {team: {name: [(now - 60 * (i + 1), bool(up)) for i in range(10)]
+                        for name, up in svcs.items()}
+                for team, svcs in self.service_map.items()}
 
     def team_down_counts(self):
         if self._down:

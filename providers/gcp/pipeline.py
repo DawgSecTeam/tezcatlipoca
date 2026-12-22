@@ -457,8 +457,12 @@ def pause_estate(document, *, log=print):
     run_id = identity.get("run_id") or ""
     if not comp or not naming.run_hex(run_id):
         raise RuntimeError("GCP pause requires a competition and a valid run ID")
+    team_names = {row["name"] for row in document.resources("team_box")
+                  if row.get("name")}
     failures, paused = [], []
     for info in compute.instances(creds):
+        if info["name"] not in team_names:
+            continue
         if not naming.owned(info, comp, run_id) or info.get("status") != "RUNNING":
             continue
         try:
@@ -468,7 +472,7 @@ def pause_estate(document, *, log=print):
         except Exception as e:                               # noqa: BLE001
             failures.append(f"{info['name']}: {e}")
     if failures:
-        raise RuntimeError("could not pause every VM: " + "; ".join(failures))
+        raise RuntimeError("could not pause every team box: " + "; ".join(failures))
     return paused
 
 

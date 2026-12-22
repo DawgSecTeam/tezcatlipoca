@@ -29,6 +29,7 @@ def phase8_seed(ctx):
                 ctx.comp_dir, ctx.teams, ctx.boxes, ctx.tf_ctx, ctx.name,
                 admin_password=ctx.admin_password, scoring_password=ctx.scoring_password,
                 inject_password=ctx.inject_password, box_creds=ctx.box_creds,
+                box_password=ctx.box_password,
                 extra_credlists=({"domain": ctx.domain_creds} if ctx.domain_creds else None))
         if fresh is False:
             ctx.state["event_conf_repushed"] = True

@@ -53,21 +53,31 @@ class QuotientSensor:
         return [{"id": t["ID"], "name": t.get("Name", t.get("Identifier"))}
                 for t in self._get("/api/teams")]
 
-    def team_service_map(self):
-        """Quotient's Last10Rounds are newest-first: rounds[0] is the latest scored round."""
+    def team_service_rounds(self):
+        """Per-service scored-round history (newest first) as [(epoch, up)]."""
         out = {}
         for team in self.teams():
             services = self._get(f"/api/services/{team['id']}") or []
-            status = {}
+            rows = {}
             for service in services:
                 name = service.get("ServiceName", "?")
-                rounds = service.get("Last10Rounds") or []
-                first = rounds[0] if rounds else None
-                checks = (first.get("Checks") if isinstance(first, dict) else None) or []
-                if checks:               # unscored services are simply absent
-                    status[name] = all(_check_passed(c) for c in checks)
-            out[team["name"]] = status
+                history = []
+                for scored in service.get("Last10Rounds") or []:
+                    checks = (scored.get("Checks")
+                              if isinstance(scored, dict) else None) or []
+                    if not checks:
+                        continue
+                    at = parse_ts(str(scored.get("StartTime", ""))[:19])
+                    history.append((at, all(_check_passed(c) for c in checks)))
+                if history:
+                    rows[name] = history
+            out[team["name"]] = rows
         return out
+
+    def team_service_map(self):
+        """Quotient's Last10Rounds are newest-first: rounds[0] is the latest scored round."""
+        return {team: {name: rows[0][1] for name, rows in services.items()}
+                for team, services in self.team_service_rounds().items()}
 
 
 class Sensors:
@@ -81,6 +91,7 @@ class Sensors:
         self.enabled = bool(sensors_cfg.get("quotient_enabled", True))
         self.poll_timeout = float(sensors_cfg.get("poll_timeout_sec", 10))
         self.last_map = {}
+        self.last_rounds = {}
         self.last_poll_at = None
         self.last_error = None
         self._client = client
@@ -106,7 +117,15 @@ class Sensors:
         if client is None:
             return None
         try:
-            mapping = client.team_service_map()
+            rounds = getattr(client, "team_service_rounds", None)
+            if rounds is not None:
+                history = rounds()
+                mapping = {team: {name: rows[0][1] for name, rows in services.items()}
+                           for team, services in history.items()}
+                self.last_rounds = history
+            else:
+                mapping = client.team_service_map()
+                self.last_rounds = {}
         except TlalocError:
             raise
         except Exception as exc:                 # network/JSON/HTTP
@@ -178,6 +197,9 @@ class Sensors:
 
     def team_service_map(self):
         return dict(self.last_map)
+
+    def team_service_rounds(self):
+        return dict(self.last_rounds)
 
     def counts(self):
         """(up, down) per team, or {} when the mirror is stale: a stale count can never

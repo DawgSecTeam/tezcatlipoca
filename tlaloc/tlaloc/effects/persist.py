@@ -8,8 +8,8 @@ from .base import Effect, Result, can_root, register
 AUTO_ORDER_LINUX = ("systemd_unit", "profile", "sshd_dropin", "cron", "cron_reaper",
                     "timer", "user_cron", "keys", "suid", "preload", "immu",
                     "timestomp", "logwipe", "decoy")
-AUTO_ORDER_WINDOWS = ("scheduled_task", "defrun", "service", "wmisub", "hide",
-                      "logwipe", "timestomp", "decoy")
+AUTO_ORDER_WINDOWS = ("scheduled_task", "local_user", "smb_share", "service",
+                      "defrun", "wmisub", "hide", "logwipe", "timestomp", "decoy")
 
 
 def _handler(windows):

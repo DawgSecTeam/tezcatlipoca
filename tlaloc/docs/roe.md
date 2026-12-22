@@ -41,8 +41,8 @@ red:
       - {name: hard,    at_pct: 0.72, modes: [stop, stop_mask, block_port], boxes_per_team: 2}
       - {name: brutal,  at_pct: 0.86, modes: [stop, stop_mask, block_port, stop_rename_config],
         boxes_per_team: 4, unrecoverable: true}
-  caps:    {max_down: 5, min_standing: 1, grace_min: 10}
-  windows: {endgame_teardown: 15, lockout: 3}
+  caps:    {max_down: 5, min_standing: 1, grace_min: 10}   # legacy; no longer gates takedowns
+  windows: {endgame_teardown: 15, burn_down: 10, lockout: 3}
   budget:  {extra_pressure_max: 2, improvise_rounds: 2, improvise_commands: 6}
 ```
 
@@ -60,9 +60,11 @@ red:
   `block_port` is unlocked. `policy.allowed_impact_modes()` feeds
   `takedown.check()`; a mechanism above the tier is a `PolicyError`, so neither
   the model nor a hand-built candidate can jump the ladder.
-- **`boxes_per_team`** widens the blast radius (`max_down_now()` is the max of
-  `caps.max_down` and the tier's value): one box, then pairs, then a quarter of
-  the board.
+- **Takedown gate is per target service.** A service is eligible only when the
+  scoreboard shows it UP for at least 3 consecutive rounds and red has not taken
+  it down inside its last 3 rounds. There is no team-level cap, standing floor,
+  breadth requirement, or other-service uptime check. `boxes_per_team` remains
+  tier metadata for the packet/digest; it does not limit takedowns.
 - **`pause_after_restore_min`** shifts the ladder clock back when blue restored
   something inside the window — the packet's mercy rule, implemented statelessly
   (the tier is re-derived from the shifted clock, so a restart resumes exactly).
@@ -70,17 +72,22 @@ red:
   credential rotation, lockout). Otherwise that family unlocks in the second half
   (`progress >= 0.5`). The tag on the effect is the single definition; there is
   no mode list to keep in sync.
-- **Caps**: `max_down` is concurrent DOWN per team; `min_standing` is the floor of
-  standing services per team (red eases off at the floor); `grace_min` is the
-  discovery window when the ladder is off.
+- **Caps are legacy config**: `max_down`, `min_standing`, `impact_cap_per_team`
+  and `grace_min` are still accepted and validated so existing Compfiles load;
+  only `grace_min` (the opening discovery window when the ladder is off) has
+  policy effect. The old team-level gates were replaced by the per-service rule.
 - **Windows** are minutes before the end: `endgame_teardown` is the final window
-  (in it, the pacing gates are SUSPENDED — every mechanism legal, no per-team
-  cap, a faster cadence), `lockout` is when the `lockout` effect is legal.
+  (in it, the pacing gates are SUSPENDED — every mechanism legal, a faster
+  cadence), `burn_down` is the destructive sweep window (last 10 min by default:
+  every up scored service and scored port is attempted with the strongest
+  unlocked mechanism, ignoring the 3-round rule and retry caps), `lockout` is
+  when the `lockout` effect is legal.
 - **`budget`** bounds improvisation: how many extra pressure actions a cycle may
   take, and how much LLM-authored improvisation is allowed.
 
 ## The final window is not a separate component
 
 The final window is a policy block: the same loop, registry, gate and router run
-full-board takedowns at `run.endgame_cycle_min` cadence, and the engine's
-`red-verdict` proves the damage afterwards.
+full-board takedowns at `run.endgame_cycle_min` cadence; in `burn_down` the
+cycle's pressure budget is raised to every remaining scored-service/port
+candidate. The engine's `red-verdict` proves the damage afterwards.

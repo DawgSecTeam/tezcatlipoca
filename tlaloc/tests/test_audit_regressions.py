@@ -1,4 +1,4 @@
-"""Regression tests for tlaloc ROE gates, at_min ladder tiers, and in-flight min_standing caps."""
+"""Regression tests for tlaloc ROE gates and at_min ladder tiers."""
 
 import copy
 
@@ -39,21 +39,6 @@ def test_ladder_supports_at_min_and_at_pct(tmp_path):
     assert pol.ladder()["name"] == "t50pct"
 
 
-def test_can_impact_tracks_in_flight_takedowns_within_one_cycle(tmp_path):
-    ctx, pol = _policy(tmp_path, elapsed_min=20.0)
-    pol.red["caps"]["min_standing"] = 2
-    pol.red["caps"]["max_down"] = 0
-    box = ctx.intel.boxes()[0]
-    team = box["team"]
-    pol.update_counts({team: (3, 0)})
-    ok1, _ = pol.can_impact(team)
-    assert ok1 is True
-    pol.note_cycle_impact(box["ip"], "nginx")
-    ok2, reason = pol.can_impact(team)
-    assert ok2 is False
-    assert "standing" in reason
-
-
 def test_gate_blocks_network_broadcast_and_platform_gateways():
     cfg_pve = copy.deepcopy(DEFAULTS)
     cfg_pve["run"]["gateway_octets"] = [1]
@@ -85,29 +70,6 @@ def test_gate_blocks_critical_path_destructive_commands_and_carriage_returns():
         with pytest.raises(GuardrailError):
             gate.ensure_command(bad)
     gate.ensure_command("systemctl stop nginx")
-
-
-def test_a_cap_decision_fails_closed_without_a_fresh_scoreboard(tmp_path):
-    """F-043: no counts means the ROE floors are unenforceable — refuse the impact."""
-    ctx, pol = _policy(tmp_path, elapsed_min=20.0)
-    pol.update_counts({})           # the scoreboard never answered
-    ok, why = pol.can_impact("Blue1")
-    assert ok is False and "scoreboard" in why
-
-
-def test_the_per_team_impact_cap_counts_landed_impacts(tmp_path):
-    """F-043: §4.2's `impact_cap_per_team` is enforced as a per-team landed-impact cap."""
-    ctx, pol = _policy(tmp_path, elapsed_min=20.0)
-    pol.red["caps"]["impact_cap_per_team"] = 2
-    box = ctx.intel.boxes()[0]
-    team = box["team"]
-    pol.update_counts({team: (6, 0)})
-    assert pol.can_impact(team)[0] is True
-    ctx.world.add_impact(box["ip"], "nginx", "stop", team=team)
-    assert pol.can_impact(team)[0] is True
-    ctx.world.add_impact(box["ip"], "mysql", "stop", team=team)
-    ok, why = pol.can_impact(team)
-    assert ok is False and "impact cap" in why
 
 
 def test_stale_scoreboard_counts_are_refused_not_silently_used(tmp_path):

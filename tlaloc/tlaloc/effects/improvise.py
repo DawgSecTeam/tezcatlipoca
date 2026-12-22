@@ -334,10 +334,6 @@ class Improvise(Effect):
             if service:
                 impact = {"ip": ip, "service": service, "mode": MODE,
                           "detail": f"authored command: {command[:120]}"}
-                # the in-cycle ledger must see this landed impact like any other
-                policy = getattr(ctx, "policy", None)
-                if policy is not None:
-                    policy.note_cycle_impact(ip, service)
             else:
                 ctx.log.emit("improvise_impact_unattributed", ip=ip,
                              command=command[:120],

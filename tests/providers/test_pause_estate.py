@@ -30,6 +30,7 @@ class PauseEstate(unittest.TestCase):
             {"vmid": 3, "name": "stopped", "status": "stopped", "tags": tags},
             {"vmid": 4, "name": "template", "status": "running", "template": 1,
              "tags": tags},
+            {"vmid": 5, "name": "engine", "status": "running", "tags": tags},
         ]
 
         def api(method, path, **kwargs):
@@ -38,6 +39,7 @@ class PauseEstate(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             document = self._document(tmp)
+            document.record("team_box", "n", "ours", vmid=1)
             with mock.patch("infra.client.proxmox_api", side_effect=api), \
                     mock.patch("teardown.machinery.recorded_nodes", return_value={"n"}), \
                     mock.patch("multinode.placement_record.read_placement", return_value=None), \
@@ -56,9 +58,12 @@ class PauseEstate(unittest.TestCase):
              "labels": naming.labels("demo", "run-fffffff")},
             {"name": "stopped", "status": "TERMINATED",
              "labels": naming.labels("demo", "run-abc12345")},
+            {"name": "engine", "status": "RUNNING",
+             "labels": naming.labels("demo", "run-abc12345")},
         ]
         with tempfile.TemporaryDirectory() as tmp:
             document = self._document(tmp)
+            document.record("team_box", "z", "ours", vmid=0)
             with mock.patch.object(gcp_pipeline.compute, "session", return_value=creds), \
                     mock.patch.object(gcp_pipeline.compute, "instances", return_value=infos), \
                     mock.patch.object(gcp_pipeline.instance_ops, "suspend",

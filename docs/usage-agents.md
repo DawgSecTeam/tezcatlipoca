@@ -131,7 +131,7 @@ Selection (AND-combined; none = every box; no match is a hard error): `--teams 2
 - `rollback-base` and `rebuild` rerun the AD chain for selected boxes with a `domain_roles.json` role (a pre-nakon disk undoes promotion/joins). The stale ADDS done-marker is cleared first. If the chain can't run, `tz-ready` is not retaken.
 - `nakon deploy --only` scopes to the selected machines; content comes from the bundle built from the full list, so partial and full redeploys plant identical sets.
 
-Prerequisites: `tz-base`/`tz-ready` snapshots (a snapshot-capable datastore; thick LVM has only `reconfigure`/`rebuild`; missing snapshots are listed up front). Reads `teams.json`, `boxes.json`, `nakon-config.json` (regenerated if missing) and the original `box_password`/`box_creds` from state; they must match Quotient's `linux.credlist`.
+Prerequisites: `tz-base`/`tz-ready` snapshots (a snapshot-capable datastore; thick LVM has only `reconfigure`/`rebuild`; missing snapshots are listed up front). Reads `teams.json`, `boxes.json`, `nakon-config.json` (regenerated if missing) and the original `box_password`/`box_creds` from state; they must match the Linux boxes' `<box>.credlist` files in Quotient (the legacy `linux.credlist` alias carries the same set).
 
 Every mode except `reconfigure` discards the team's changes to the box and confirms unless `--yes`. Dry-run first.
 

@@ -95,9 +95,9 @@ One submodule per concern; **tests patch the owning module** (`infra.client.prox
   and (for a packet comp) the packet gates must have run and passed; a missing/SKIP/waived gate
   refuses the freeze by name (verify exit 3) with no override.
 - **Lifecycle order**: freeze and end hold red first and prove it inactive before the engine is
-  paused; end then suspends every VM carrying the run's full ownership set. The `ending` marker
-  makes the VM-pause step retryable without the scoring API, and `ended` is written only after the
-  whole range is paused; `resume` refuses a finished event; the event start time (T0) is persisted
+  paused; end then suspends every team box (the engine, red01 and goldens stay up). The `ending`
+  marker makes the team-box-pause step retryable without the scoring API, and `ended` is written
+  only after every team box is paused; `resume` refuses a finished event; the event start time (T0) is persisted
   once and inject windows are resolved from it, never from the clock.
 - **State and secrets**: every state write is lock-serialized and merged; `write_text_atomic` fsyncs
   and applies the documented mode after the rename; a missing lock fails loudly; a declined deploy
@@ -144,7 +144,7 @@ Nakon is a subprocess with `cwd = NAKON_DIR`. Patch a name on the module whose f
 - Post-Docker: Docker sets `FORWARD` to DROP and wipes rules, so forwarding and isolation are re-asserted immediately, plus `AllowTcpForwarding yes` + sshd reload.
 - `install_range_healthcheck()`: logs failures only. The API probe is not `curl -f`: `/api/login` is POST-only, so GET's 405 still proves liveness; only curl `000` is down. Checks containers, API, isolation DROP, NAT MASQUERADE.
 - `ensure_nat_forwarding()`: nakon swallows apt failures, so a dropped MASQUERADE makes services silently not install. Covers the gap before `range-firewall.timer` exists (phase 3, redeploy). Only boxes→internet needs NAT; engine→box scoring routes directly. Idempotent (`-C … || -I/-A`).
-- `push_event_conf()` takes the per-run passwords and the `box_creds` given to `fix_services_on_boxes()`. **`box_creds` has deliberately no defaults**: a mismatch or stale fallback silently scores healthy boxes as down. Credlist lands at `/opt/quotient/config/credlists/linux.credlist`; Quotient restarts afterward.
+- `push_event_conf()` takes the per-run passwords and the `box_creds` given to `fix_services_on_boxes()`. **`box_creds` has deliberately no defaults**: a mismatch or stale fallback silently scores healthy boxes as down. Event.conf declares one `<box>.credlist` per box (Linux: the box credlist accounts; Windows: Administrator plus its `local-user-win` accounts, excluding out-of-scope decoys) so each box has its own PCR category; a legacy `linux.credlist` alias is still written for `read_event_conf`. Quotient restarts afterward.
 
 ## common/windows_ops.py
 
@@ -351,8 +351,8 @@ Local-files → Markdown. The packet is the same for every team (real credential
 - `build_event_conf()`: IPs are `192.168._.<last_octet>`. `StartPaused = true`; `Delay 60`/`Jitter 10`/`Points 5`. The `inject` account is emitted whenever an inject password is supplied (INJECTAUTH routes accept `admin` and `inject`). Check identity is `<box>-<Display>`; duplicates are a config-load error, so same-type pins need distinct Displays (a collision is a generate-time `SystemExit`, never a silent drop). Dict pins merge `PIN_CHECK_OVERRIDES` over the base config. `expected_service_names()` shares pin resolution with verify. `CredlistSettings` is emitted only when a check needs it.
 - `_SERVICE_TO_CHECK` keys and fields must match Quotient's Go struct TOML tags (the check-type key on `Box` is case-sensitive; fields are case-insensitive). A box accumulates checks (apache + bind → Web + Dns); vulns and unknown names are skipped with a warning. By family:
   - **Web**: `Url` is a required array of `{Path, Status}`. **Dns**: `Record` is a required array of `{Kind, Domain, Answer}`.
-  - **Ssh**, **Smtp**, **Imap**: `CredLists` required (`smtp.go` always calls `getCreds`; Imap's triggers the mailbox-list check).
-  - **Ftp**: authenticates against `linux.credlist`; `unauthorized-ftp-server` installs vsftpd with `anonymous_enable=NO`/`local_enable=YES`, so only a local login passes. Windows FTPS answers `534 Policy requires SSL`, so the CDE profile plants it (`plant_only`) and scores :21 with a Tcp check.
+  - **Ssh**, **Smtp**, **Imap**: `CredLists` required (`smtp.go` always calls `getCreds`; Imap's triggers the mailbox-list check). `build_event_conf()` rewrites the default `linux.credlist` to the box's own `<box>.credlist`; an explicit pin `credlist:` override (e.g. `domain`) stays shared and is declared too.
+  - **Ftp**: authenticates against the box's credlist; `unauthorized-ftp-server` installs vsftpd with `anonymous_enable=NO`/`local_enable=YES`, so only a local login passes. Windows FTPS used to answer `534 Policy requires SSL`; the base bootstrap now sets `SslAllow` and basic auth, so a Windows comp can also score `Ftp` against its per-box list, while the CDE profile still plants it (`plant_only`) and scores :21 with a Tcp check.
   - **Sql**: `Kind` must be explicit (`mysql`); authenticates against the DB user table, which `fix_services_on_boxes()` populates from the credlist. Don't drop `CredLists`.
   - **Telnet**: generic `Box.Tcp` (dial and UP on connect) is enough.
   - **Windows** (`Enable WinRM`, `New SMB Share`, `RDP misconfigs`): Quotient has no SMB/RDP/WinRM check (only Web/Dns/Ssh/Ftp/Smtp/Imap/Sql/Tcp), so these use Tcp port-open; `IIS HTTP` is a real Web check (`/` → 200). Keyed by exact catalog config name.

@@ -351,13 +351,13 @@ def _finish_end(comp_dir, state):
         state.pop("ended", None)
         state["engine_unpaused"] = False
         _persist_state(comp_dir, state)
-        print(f"  ERROR: could not pause every VM ({e}) — re-run end to retry.")
+        print(f"  ERROR: could not pause every team box ({e}) — re-run end to retry.")
         return 1
     state["ended"] = True
     state["engine_unpaused"] = False
     state.pop("ending", None)
     _persist_state(comp_dir, state)
-    print("  The competition is over — scoring, red services, and all VMs are paused.")
+    print("  The competition is over — scoring, red services, and the team boxes are paused.")
     return 0
 
 

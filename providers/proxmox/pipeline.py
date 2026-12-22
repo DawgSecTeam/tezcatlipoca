@@ -511,9 +511,13 @@ def pause_estate(document, *, log=print):
         nodes = {config.active().proxmox.node}
     inventory = Inventory(sorted(nodes))
     ownership = Ownership(comp_name, run_id)
+    team_vmids = {row["vmid"] for row in document.resources("team_box")
+                  if row.get("vmid") is not None}
     failures = [f"{node}: {error}" for node, error in inventory.listing_failed()]
     paused = []
     for node, vm in inventory.owned(ownership):
+        if vm.get("vmid") not in team_vmids:
+            continue
         if vm.get("template") or vm.get("status") != "running":
             continue
         try:
@@ -524,7 +528,7 @@ def pause_estate(document, *, log=print):
         except Exception as e:                               # noqa: BLE001
             failures.append(f"{node} vmid {vm['vmid']}: {e}")
     if failures:
-        raise RuntimeError("could not pause every VM: " + "; ".join(failures))
+        raise RuntimeError("could not pause every team box: " + "; ".join(failures))
     return paused
 
 

@@ -40,3 +40,21 @@ def test_evasion_is_idempotent_too(monkeypatch):
     ctx = _Ctx([{"family": "immu", "kind": "artifact"}])
     out = seed._run_evasion(ctx, "192.168.105.4")
     assert out["ok"] is True or "already standing" in out["detail"]
+
+
+def test_windows_seed_plants_a_spread_of_persistence_classes(monkeypatch):
+    from types import SimpleNamespace
+    calls = []
+
+    class WinCtx(_Ctx):
+        def is_windows(self, ip):
+            return True
+
+    def fake_execute(effect, params, ctx, source=None):
+        calls.append(params.get("family"))
+        return SimpleNamespace(ok=True, detail=f"{params.get('family')} ok")
+
+    monkeypatch.setattr(seed, "execute", fake_execute)
+    out = seed._run_stage(WinCtx([]), "192.168.105.3", "persist", "full")
+    assert out["ok"] is True
+    assert calls == ["scheduled_task", "local_user", "smb_share", "service"]

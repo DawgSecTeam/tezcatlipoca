@@ -56,7 +56,7 @@ DEFAULTS = {
         # The observe tier is a recon pass, not a ten-minute no-op: after this
         # long the first stop is legal even while the ladder still says observe.
         "opening_takedown_min": 2,
-        "windows": {"endgame_teardown": 15, "lockout": 3},  # minutes before end
+        "windows": {"endgame_teardown": 15, "burn_down": 10, "lockout": 3},  # minutes before end
         "budget": {"extra_pressure_max": 2, "improvise_rounds": 2,
                    "improvise_commands": 6},
     },

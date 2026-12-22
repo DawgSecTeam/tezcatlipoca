@@ -80,6 +80,7 @@ CONFIG_CONTRACT = (
     "red.ladder.enabled",
     "red.ladder.pause_after_restore_min",
     "red.ladder.tiers",
+    "red.windows.burn_down",
     "red.windows.endgame_teardown",
     "red.windows.lockout",
     "run.blue_ips",

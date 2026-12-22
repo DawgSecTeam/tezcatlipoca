@@ -27,6 +27,10 @@ MODE_RANK = {
 TAKEDOWN_MODES = ("stop", "stop_mask", "stop_rename", "stop_break_config",
                   "stop_rename_config")
 
+# The target service must have been scored UP this many consecutive rounds before red
+# takes it down again — the only takedown gate besides the opening grace.
+MIN_UP_ROUNDS = 3
+
 BASE_SCORE = {  # small integers so a decision frame stays readable
     "reestablish": 90,
     "implant_channel": 70,
@@ -120,6 +124,10 @@ class Policy:
         """Final window: the pacing gates suspend and the SAME loop runs full-board takedowns faster."""
         return self.window_open("endgame_teardown")
 
+    def burn_down_active(self):
+        """Last-minutes burn-down: every scored service is attempted destructively."""
+        return self.window_open("burn_down")
+
     def event_phase(self):
         if self.teardown_active():
             return "endgame"
@@ -197,7 +205,7 @@ class Policy:
 
     def allowed_impact_modes(self):
         """The takedown mechanisms unlocked now — what `takedown.check()` reads."""
-        if self.teardown_active():
+        if self.teardown_active() or self.burn_down_active():
             return list(TAKEDOWN_MODES)
         return [m for m in self.allowed_modes() if m in TAKEDOWN_MODES]
 
@@ -207,7 +215,7 @@ class Policy:
 
     def impact_started(self):
         """Red is inside at T0 but takes nothing down until the opening grace is over."""
-        if self.teardown_active():
+        if self.teardown_active() or self.burn_down_active():
             return True
         tier = self.ladder()
         if tier is not None:
@@ -219,7 +227,7 @@ class Policy:
         return self.elapsed_min() >= float(self.red["caps"].get("grace_min", 10))
 
     def unrecoverable_unlocked(self):
-        if self.teardown_active():
+        if self.teardown_active() or self.burn_down_active():
             return True
         tier = self.ladder()
         if tier is not None and tier.get("unrecoverable"):
@@ -246,60 +254,9 @@ class Policy:
     def update_counts(self, counts):
         self.counts = counts or {}
 
-    def max_down_now(self):
-        """Concurrent services down per team; 0 means NO LIMIT."""
-        caps = self.red.get("caps") or {}
-        return max(0, int(caps.get("max_down", 0)))
-
-    def impact_cap_now(self):
-        """Total landed impacts per team over the event; 0 means NO LIMIT."""
-        caps = self.red.get("caps") or {}
-        return max(0, int(caps.get("impact_cap_per_team", 0) or 0))
-
-    def _team_impact_count(self, team):
-        count = 0
-        for impact in self.world.impacts():
-            holder = impact.get("team") or self.intel.team_of(impact.get("ip"))
-            if holder == team:
-                count += 1
-        return count
-
-    def _note_impact_refused(self, ctx, team, why):
-        """One audit row per (team, reason): the skip must be visible, not silent."""
-        seen = getattr(self, "_refusals_logged", None)
-        if seen is None:
-            seen = self._refusals_logged = set()
-        key = (team, why)
-        if key in seen or ctx is None:
-            return
-        seen.add(key)
-        ctx.log.emit("impact_refused", team=team, reason=why)
-
-    def cap_label(self):
-        cap = self.max_down_now()
-        return "no cap" if cap == 0 else str(cap)
-
-    def note_cycle_impact(self, ip, service=""):
-        """Update in-flight `(up, down)` counts inside a cycle so chained escalations and
-        extra-pressure plays cannot breach `min_standing` or `max_down`."""
-        if not ip:
-            return
-        seen = getattr(self, "_cycle_impacts", None)
-        if seen is None:
-            seen = set()
-            self._cycle_impacts = seen
-        key = (str(ip), _service_key(service) if service else "*")
-        if key in seen:
-            return
-        seen.add(key)
-        team = self.intel.team_of(ip)
-        up, down = self.counts.get(team, (None, None))
-        if up is not None and down is not None:
-            self.counts[team] = (max(0, up - 1), down + 1)
-
     def can_impact(self, team, *, target_key=None):
-        """The per-team pressure check every impact candidate obeys."""
-        if self.teardown_active():
+        """Pacing gate only for impacts; the target service's own uptime is the per-service rule."""
+        if self.teardown_active() or self.burn_down_active():
             return True, "final window — the board goes down"
         if not self.impact_started():
             wait = max(0, int(float(self.red["caps"].get("grace_min", 10))
@@ -309,113 +266,31 @@ class Policy:
                            f"discovery window)")
         if target_key and target_key in getattr(self, "_cycle_impacts", ()):
             return True, "upgrading same service within cycle"
-        up, down = self.counts.get(team, (None, None))
-        if up is None:
-            # The caps are the ROE's availability floor; without live counts they cannot
-            # be enforced, so an impact is refused rather than waved through (fail closed).
-            return False, (f"{team}: no fresh scoreboard counts — refusing an impact the "
-                           f"ROE caps cannot enforce")
-        max_down = self.max_down_now()
-        if max_down and down >= max_down:
-            return False, f"{team} is at max concurrent down ({down}/{max_down})"
-        impact_cap = self.impact_cap_now()
-        if impact_cap:
-            landed = self._team_impact_count(team)
-            if landed >= impact_cap:
-                return False, (f"{team} is at its per-team impact cap "
-                               f"({landed}/{impact_cap})")
-        floor = int((self.red.get("caps") or {}).get("min_standing", 1))
-        if up <= floor:
-            return False, (f"{team} has only {up} standing services (floor {floor}) "
-                           "— ease off")
         return True, "ok"
 
-    def _killed_services(self, team):
-        out = set()
-        for impact in self.world.impacts():
-            ip = impact.get("ip")
-            service = impact.get("target_service") or impact.get("service")
-            if ip and service and self.intel.team_of(ip) == team:
-                out.add(_service_key(service))
-        return out
-
-    def _fresh_pressure_exists(self, team):
-        """Whether any scored (non-misconfig) service red has never hit is still standing."""
-        scored = set()
-        if self.sensors is not None:
-            for tname, status in (self.sensors.team_service_map() or {}).items():
-                if (tname or "").lower() in (team or "").lower():
-                    scored |= {_scored_key(n) for n in status}
-        for box in self.intel.boxes():
-            if box["team"] != team:
-                continue
-            if not can_root(self.world.foothold(box["ip"])):
-                continue
-            for name in self.intel.services_for(box["ip"]):
-                slug = str(name).lower().removesuffix(".service").strip()
-                if slug in ("ssh", "sshd"):
-                    continue
-                if scored and _service_key(name) not in scored:
-                    continue
-                if self._kill_restore(box["ip"], name)[0] is None:
-                    return True
-        return False
-
-    def pressure_floor(self, chosen_effect=None):
-        """Extra takedowns this cycle to reach red's own concurrent-down cap.
-
-        The cap is the gate's threshold too: a run that only ever re-kills one
-        restored service reads max_simultaneous_down 2 against its own 4.
-        """
-        if not self.impact_started():
-            return 0
-        team = self.focus_team()
-        up, down = (self.counts or {}).get(team, (None, None))
-        max_down = self.max_down_now()
-        if up is None or down is None or not max_down:
-            return 0
-        standing = int((self.red.get("caps") or {}).get("min_standing", 1))
-        gap = min(max_down - down, up - standing)
-        if chosen_effect in ("takedown", "block_port"):
-            gap -= 1
-        budget = int((self.red.get("budget") or {}).get("extra_pressure_max", 1))
-        return max(0, min(gap, budget))
-
+    def _last_kill(self, ip, service):
+        kills = [parse_ts(i["at"]) for i in self.world.impacts()
+                 if i.get("ip") == ip
+                 and self._service_matches(i.get("target_service") or i.get("service"), service)]
+        return max(kills) if kills else None
 
     def _service_matches(self, a, b):
         a, b = str(a or "").lower(), str(b or "").lower()
         return bool(a and b) and (a in b or b in a)
 
-    def _kill_restore(self, ip, service):
-        """Blue restores match at box level: scoreboard names never equal the stopped service's name."""
-        kills = [parse_ts(i["at"]) for i in self.world.impacts()
-                 if i.get("ip") == ip
-                 and self._service_matches(i.get("target_service") or i.get("service"), service)]
-        restores = [parse_ts(e["at"]) for e in self.world.blue_events_for(ip=ip)]
-        return (max(kills) if kills else None), (max(restores) if restores else None)
-
-    def pressure_rotation(self, ip, service, down, now=None):
-        now = now or time.time()
-        kill, restore = self._kill_restore(ip, service)
-        rotate_min = float((self.red.get("caps") or {}).get("rotate_min", 20))
-        # Trust the live scoreboard: blue can restore between polls without a recorded restore row.
-        if kill is not None and down:
-            return 0.0, "already down since our own takedown — no new damage to score", True
-        if kill is not None:
-            # A restore is the interaction the gate exists to measure: rank the re-hit
-            # above fresh work (takedown 55 + 40 = 95 > reestablish 90), not merely above
-            # persist.
-            if restore is not None and restore >= kill:
-                return 40.0, (f"blue touched this box {int((now - restore) / 60)}min ago — "
-                              "re-hit to test whether they fixed it or just restarted it"), False
-            return 40.0, ("the scoreboard says it is back up — blue restored it between "
-                          "polls; re-hit to test the fix"), False
-        if down:
-            return 0.0, "the scoreboard already has it down — no new damage to score", True
-        recent = [parse_ts(i["at"]) for i in self.world.impacts()
-                  if i.get("ip") == ip and now - parse_ts(i["at"]) <= rotate_min * 60]
-        penalty = -min(24.0, 6.0 * len(recent))
-        return 6.0 + penalty, "not hit yet this event — rotate pressure here", False
+    def _eligible(self, service):
+        """Per-service takedown rule: the target itself must have been up >= 3 rounds."""
+        if service.get("down") or not service.get("scored"):
+            return False
+        if self.burn_down_active():
+            return True
+        up_rounds = service.get("up_rounds")
+        if up_rounds is not None and up_rounds < MIN_UP_ROUNDS:
+            return False
+        since_kill = service.get("since_kill")
+        if since_kill is not None and since_kill < MIN_UP_ROUNDS:
+            return False
+        return True
 
     def focus_team(self, rotation_min=None):
         """A shuffle bag, not a re-pick: uniform random starves a team of pressure."""
@@ -443,19 +318,16 @@ class Policy:
         """`id` is stable across cycles — the clef criteria key and the decision-log key."""
         out = []
         focus = self.focus_team()
-        counts = self.counts or {}
         for box in self.intel.boxes():
-            ip, team, windows = box["ip"], box["team"], box["windows"]
-            self._candidates_for_box(ctx, out, box, focus, counts)
+            self._candidates_for_box(ctx, out, box, focus)
         out.extend(self._candidates_global(ctx, out))
         # an effect that failed to import must not become a candidate (effects.MISSING_MODULES)
         from . import effects as effects_mod
         registered = set(effects_mod.REGISTRY)
         out = [c for c in out if c["effect"] in registered]
         # The range gate wants four distinct tactics; the pressure loop otherwise
-        # repeats takedown/implant/task only. Only bid for a diversity cycle when
-        # pressure is capped (no takedown on offer) or the second half has room —
-        # otherwise pressure must win and the board never reaches its own cap.
+        # repeats takedown/implant/task only. Bid for a diversity cycle only when no
+        # takedown is on offer or the second half has room — otherwise pressure wins.
         used = set((self.world.meta or {}).get("tactics_used") or [])
         pressure_open = any(c["effect"] == "takedown" for c in out)
         if len(used) < 4 and (not pressure_open or self.progress() >= 0.5):
@@ -475,7 +347,7 @@ class Policy:
         configured = (self.cfg.get("clef") or {}).get("high_stakes_effects")
         return tuple(configured) if configured else HIGH_STAKES
 
-    def _candidates_for_box(self, ctx, out, box, focus, counts):
+    def _candidates_for_box(self, ctx, out, box, focus):
         ip, team = box["ip"], box["team"]
         windows = box["windows"]
         fh = self.world.foothold(ip)
@@ -541,19 +413,13 @@ class Policy:
                                           cost="med", tag=f"replant {ip}"))
 
         if root:
-            up, down = counts.get(team, (None, None))
             ok, why = self.can_impact(team)
-            if not ok and "scoreboard" in why:
-                self._note_impact_refused(ctx, team, why)
             modes = self.allowed_impact_modes()
             strongest = self.strongest_impact_mode()
-            # Prefer fresh services over re-hits until breadth is covered (even when max_down=0).
-            need_breadth = (self._fresh_pressure_exists(team)
-                            and (not self.max_down_now()
-                                 or len(self._killed_services(team)) < self.max_down_now()))
-            if ok and modes and not replant_bid:
-                for service in self._pressure_targets(ctx, ip, up):
-                    if service.get("down") or not service.get("scored"):
+            burn_down = self.burn_down_active()
+            if ok and modes and (not replant_bid or burn_down):
+                for service in self._pressure_targets(ctx, ip):
+                    if not self._eligible(service):
                         continue
                     access = self.access_method(ip)
                     if not access:
@@ -561,39 +427,38 @@ class Policy:
                     mode = strongest or "stop"
                     if access == "c2" and mode in TAKEDOWN_MODES and mode not in ("stop", "stop_mask"):
                         mode = "stop"
-                    rot, why, skip = self.pressure_rotation(ip, service["name"],
-                                                            service.get("down"))
-                    if skip:
-                        continue
-                    kill, _restore = self._kill_restore(ip, service["name"])
-                    if need_breadth and kill is not None:
-                        continue
                     # Stop offering a service after 2 failures; demote after 1.
                     fails = self.world.failure_count("takedown", ip, service["name"])
-                    if fails >= 2:
+                    if fails >= 2 and not burn_down:
                         continue
+                    up_rounds = service.get("up_rounds")
+                    if burn_down:
+                        why = f"{service['name']} — burn-down sweep"
+                    elif up_rounds is not None:
+                        why = (f"{service['name']} has been up {up_rounds} scored "
+                               f"rounds (>= {MIN_UP_ROUNDS})")
+                    else:
+                        why = f"{service['name']} has no scored down round (blind)"
                     out.append(make_candidate(
                         "takedown",
                         {"ip": ip, "service": service["name"], "mode": mode,
                          "access": access},
-                        BASE_SCORE["takedown"] + rot + score_bonus - 20 * fails
-                        + (40 if need_breadth else 0),
-                        ("breadth: " if need_breadth else "")
-                        + f"{service['name']} is a scored service on {ip}; {why}; "
-                        f"mechanism {mode}; via {access}"
+                        BASE_SCORE["takedown"] + score_bonus - 20 * fails,
+                        f"{why}; mechanism {mode}; via {access}"
                         + (f"; {fails} failed attempt(s) — rotate" if fails else ""),
                         cost="low", tag=f"{mode} {service['name']}@{ip}",
                         high_stakes=True))
             elif modes and dead:
                 pass          # re-plant first: a dead box cannot be pressured
             if self.unrecoverable_unlocked():
-                blocked = {i.get("port") for i in self.world.impacts()
-                           if i.get("mode") == "block_port" and i.get("ip") == ip
-                           and i.get("port")}
+                blocked = set() if burn_down else {
+                    i.get("port") for i in self.world.impacts()
+                    if i.get("mode") == "block_port" and i.get("ip") == ip
+                    and i.get("port")}
                 # Stop offering port blocks on a box after 2 transport failures across its ports.
                 pins = self.intel.port_checks_for(ip)
-                if sum(self.world.failure_count("block_port", ip, int(p["port"]))
-                       for p in pins if p.get("port")) >= 2:
+                if not burn_down and sum(self.world.failure_count("block_port", ip, int(p["port"]))
+                                         for p in pins if p.get("port")) >= 2:
                     pins = []
                 for pin in pins:
                     if not pin.get("port"):
@@ -601,7 +466,7 @@ class Policy:
                     if int(pin["port"]) in blocked:
                         continue
                     fails = self.world.failure_count("block_port", ip, int(pin["port"]))
-                    if fails >= 2:
+                    if fails >= 2 and not burn_down:
                         continue
                     out.append(make_candidate(
                         "block_port",
@@ -638,13 +503,20 @@ class Policy:
                                       "never scanned this box",
                                       cost="low", tag=f"recon {ip}"))
 
-    def _pressure_targets(self, ctx, ip, up):
+    def _pressure_targets(self, ctx, ip, up=None):
         services = self.intel.services_for(ip)
+        team = self.intel.team_of(ip) or ""
         team_status = {}
+        team_rounds = {}
         if self.sensors is not None:
             for team_name, status in (self.sensors.team_service_map() or {}).items():
-                if team_name.lower() in (self.intel.team_of(ip) or "").lower():
+                if team_name.lower() in team.lower():
                     team_status = status
+            rounds = getattr(self.sensors, "team_service_rounds", None)
+            if rounds is not None:
+                for team_name, history in (rounds() or {}).items():
+                    if team_name.lower() in team.lower():
+                        team_rounds = history
         out = []
         for name in services:
             slug = str(name)
@@ -654,15 +526,29 @@ class Policy:
                 continue
             key = _service_key(slug)
             state = None
-            for scored_name, is_up in team_status.items():
-                if _scored_key(scored_name) == key:
-                    state = is_up
+            scored_name = None
+            for scored, is_up in team_status.items():
+                if _scored_key(scored) == key:
+                    state, scored_name = is_up, scored
                     break
+            up_rounds = since_kill = None
+            rows = team_rounds.get(scored_name) if scored_name else None
+            if rows:
+                up_rounds = 0
+                for _at, is_up in rows:
+                    if not is_up:
+                        break
+                    up_rounds += 1
+                kill = self._last_kill(ip, slug)
+                if kill is not None:
+                    since_kill = sum(1 for at, _is_up in rows if at > kill)
             out.append({"name": slug,
                         "down": state is False,
                         "up": state is True,
                         # with a scoreboard, only names it scores are takedown targets
-                        "scored": state is not None or not team_status})
+                        "scored": state is not None or not team_status,
+                        "up_rounds": up_rounds,
+                        "since_kill": since_kill})
         return out
 
     def _candidates_global(self, ctx, existing):
@@ -733,6 +619,15 @@ class Policy:
                     f"takedown mechanism {mode!r} is not unlocked at tier "
                     f"{tier.get('name', '?')!r} — allowed: "
                     f"{self.allowed_impact_modes() or 'nothing (observe)'}")
+            service = params.get("service")
+            target = next((t for t in self._pressure_targets(ctx, ip)
+                           if t["name"] == service), None)
+            if target is not None and not self._eligible(target):
+                raise PolicyError(
+                    f"{service} is not eligible: it has not been up "
+                    f"{MIN_UP_ROUNDS} scored rounds since its last takedown "
+                    f"(up_rounds={target.get('up_rounds')}, "
+                    f"since_kill={target.get('since_kill')})")
         if effect == "lockout" and not self.window_open("lockout"):
             raise PolicyError("lockout window is not open")
         return candidate
@@ -774,7 +669,6 @@ class Policy:
         frame = {
             "t": f"{int(self.elapsed_min())}/{int(self.red['duration_min'])}",
             "phase": self.event_phase(),
-            "cap": self.cap_label(),
             "down": sum(d for _, d in self.counts.values() if d is not None),
             "boxes": boxes,
             "more": untouched,
@@ -960,13 +854,12 @@ class Policy:
         if include_pressure:
             questions["pressure_count"] = {
                 "type": "score",
-                "instructions": (f"Extra services to take down this cycle (cap "
-                                 f"{self.cap_label()}/team, tier "
+                "instructions": (f"Extra services to take down this cycle (tier "
                                  f"{(self.ladder() or {}).get('name', 'n/a')})?"
                                  if compact else
                                  f"Additional scored services to take down this cycle "
-                                 f"(cap {self.cap_label()} per team, "
-                                 f"tier {(self.ladder() or {}).get('name', 'n/a')})?"),
+                                 f"(tier "
+                                 f"{(self.ladder() or {}).get('name', 'n/a')})?"),
                 "criteria": ["zero", "one", "two", "three"],
             }
         if include_escalation:

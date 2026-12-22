@@ -455,12 +455,13 @@ def test_a_benign_goal_still_ledgers_the_authored_takedown_command(tmp_path):
     assert ctx.world.impacts()[0]["service"] == "nginx"
 
 
-def test_the_authored_command_obeys_a_fail_closed_cap(tmp_path):
-    """F-043 + F-042: a wired-but-empty scoreboard refuses the takedown command."""
-    ssh = FakeSSH()
+def test_a_missing_scoreboard_does_not_refuse_the_authored_takedown(tmp_path):
+    """Only the target service's own uptime gates a takedown — not team counts."""
+    ssh = FakeSSH().on("systemctl stop nginx", rc=0, out="")
     ctx = rooted(tmp_path, ssh)
+    attach_author(ctx, {"command": "systemctl stop nginx",
+                        "verify": "systemctl is-active nginx"})
     ctx.policy.update_counts({})                    # scoreboard never answered
     result = execute("improvise", {"ip": IP, "goal": "restore momentum",
-                                   "command": "systemctl stop nginx"}, ctx)
-    assert result.ok is False and "scoreboard" in result.detail
-    assert ssh.calls == []
+                                   "service": "nginx"}, ctx)
+    assert result.ok, result.detail

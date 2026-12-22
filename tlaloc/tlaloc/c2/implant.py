@@ -340,10 +340,10 @@ class Planter:
                          if m not in (launcher,)]
             rng.shuffle(redundant)
             redundant = redundant[:rng.choice((1, 2))]
-        remote_dir = f"C:\\ProgramData\\{drawn['stem']}"
+        remote_dir = drawn.get("payload_dir") or f"C:\\ProgramData\\{drawn['stem']}"
         tag = f"-{suffix}" if suffix else ""
         remote = f"{remote_dir}\\{box_id}{tag}.exe"
-        staged = f"C:/ProgramData/{drawn['stem']}/{box_id}{tag}.exe"
+        staged = remote.replace("\\", "/")
         try:
             self._win(ip, fh, f'powershell -NoProfile -Command "New-Item -ItemType '
                               f'Directory -Force -Path \'{remote_dir}\' | Out-Null"')

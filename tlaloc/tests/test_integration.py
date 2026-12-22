@@ -56,6 +56,9 @@ def test_loop_runs_cycles_through_the_gate_and_writes_reports(tmp_path):
     ctx, policy, decider = live_ctx(tmp_path, ssh=ssh)
     ctx.world.add_foothold("192.168.1.10", "ubuntu", "boxpw-1", "root",
                            escalation="sudo")
+    # Pin focus so the takedown stays in the top-8 option set (a random focus team
+    # otherwise pushes it past the model's option cap).
+    policy.focus_team = lambda *a, **k: "Blue1"
     candidates = policy.candidates(ctx)
     takedown = next(c for c in candidates if c["effect"] == "takedown")
     # Choose the takedown by its position, not a fixed letter: the candidate list

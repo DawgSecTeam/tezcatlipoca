@@ -43,7 +43,8 @@ class _Result:
 
 
 def _fake(calls, live_toml, credlists=None, unreadable=()):
-    credlists = credlists if credlists is not None else {"linux.credlist": "analyst,pw\n"}
+    credlists = credlists if credlists is not None else {
+        "win01.credlist": "analyst,pw\n", "linux.credlist": "analyst,pw\n"}
 
     def run(ctx, cmd, step, check=True, timeout=60, capture=False, input=None):
         calls.append((step, cmd, input))
@@ -92,14 +93,15 @@ class DriftGuard(unittest.TestCase):
     def test_identical_conf_and_credlists_touch_nothing(self):
         out, calls, _ = _drift(_desired())
         self.assertIs(out, True)
-        self.assertEqual(_steps(calls), ["read event.conf", "read linux.credlist"])
+        self.assertEqual(_steps(calls), ["read event.conf", "read win01.credlist",
+                                         "read linux.credlist"])
 
     def test_reformatted_but_equal_is_not_drift(self):
         same_but_differently_spaced = _desired().replace("Port = 445", "Port  =  445")
         self.assertNotEqual(same_but_differently_spaced, _desired())
         out, calls, _ = _drift(same_but_differently_spaced)
         self.assertIs(out, True)
-        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(calls), 3)
 
     def test_pin_drift_repushes_and_restarts(self):
         stale = json.loads(json.dumps(  # old pin set: win01 scored on IIS, not SMB
@@ -126,7 +128,8 @@ class DriftGuard(unittest.TestCase):
         self.assertFalse(any(pushed in cmd or blob in cmd for _s, cmd, _i in calls))
 
     def test_a_changed_credlist_is_drift_and_is_repushed(self):
-        out, calls, _ = _drift(_desired(), credlists={"linux.credlist": "analyst,oldpw\n"})
+        out, calls, _ = _drift(_desired(), credlists={
+            "win01.credlist": "analyst,pw\n", "linux.credlist": "analyst,oldpw\n"})
         self.assertIs(out, False)
         steps = _steps(calls)
         self.assertNotIn("push event.conf", steps)       # the pins already match
@@ -149,7 +152,7 @@ class DriftGuard(unittest.TestCase):
 
     def test_unreadable_credlists_refuse(self):
         with self.assertRaises(SystemExit):
-            _drift(_desired(), unreadable=("linux.credlist",))
+            _drift(_desired(), unreadable=("win01.credlist",))
 
     def test_unreadable_box_services_refuses(self):
         calls = []

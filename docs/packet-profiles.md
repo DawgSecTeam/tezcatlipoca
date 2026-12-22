@@ -83,7 +83,7 @@ A `credlist:` key on any pin swaps which credlist file the check authenticates w
 `passwords.json` makes the deploy use the packet's published credentials verbatim instead of random
 mints — that IS the competition. **`verify --packet` requires every published pair to match
 `credentials.txt` exactly.** Domain credlists (`credlists.domain`) are pushed as `<name>.credlist`
-next to `linux.credlist`; if the engine rejects a second credlist, drop the `dual_credit` twins and
+next to the per-box `<box>.credlist` files; if the engine rejects a second credlist, drop the `dual_credit` twins and
 recompile.
 
 - `out_of_scope[]` plants a decoy account on every managed box with a random password

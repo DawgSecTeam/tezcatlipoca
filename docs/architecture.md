@@ -89,7 +89,7 @@ the earlier phases complete (`--force-from-phase` overrides).
    `configure_engine_network` addresses them over SSH. Multi-node: per-satellite jump VMs (pool of 4),
    then `routing_ops` gates engine→jump reachability.
 3. **Prepare engine** — write `.env` before `compose up` (fresh Postgres volume, empty scoring DB every
-   run), push `event.conf`/`linux.credlist`, re-assert NAT.
+   run), push `event.conf` and the per-box `<box>.credlist` files, re-assert NAT.
 4. **Golden set + team-box clone** — full-clone one VM per box type onto the anchor team's subnet at
    `.240+`, plant the golden stage (strict, under the `tz-base` rollback guard), clean cloud-init,
    `qm template` (hash on the template description and in the state document). Then
@@ -239,7 +239,7 @@ Per-run secrets are generated in `deploy()` and written to `competitions/<id>/cr
 `write_text_atomic`; the document is the authoritative source of the box passwords, and `credentials.txt`/`teams.json` are generated handoffs):
 
 - `box_password` — `box_username` login on every box.
-- `box_creds` — `admin`/`user1`/`user2`; must match `linux.credlist` on the engine.
+- `box_creds` — `admin`/`user1`/`user2`; must match each Linux box's `<box>.credlist` on the engine (the legacy `linux.credlist` alias carries the same set).
 - `admin`/`inject`/`postgres`/`redis` — Quotient and internal DB logins, written consistently to `/opt/quotient/.env`.
 
 `estate/config.py` resolves the deploy's process config from `tezcatlipoca.toml` with `TEZ_*` env
@@ -253,7 +253,7 @@ operator-facing key set; dashboard/portal handoff env vars (`TEZ_PAUSE_FILE`, `T
 `TEZ_OPS_*`) are internal handoffs, not config ([internals.md](internals.md#estate)).
 `vendor/nakon/.env` holds vulndb
 credentials. Everything per-run is gitignored:
-`estate-state.json`, `teams.json`, `event.conf`, `linux.credlist`, `credentials.txt`,
+`estate-state.json`, `teams.json`, `event.conf`, per-box `<box>.credlist` files, `credentials.txt`,
 `nakon-config.json`, `.nakon-*.json`, `.deploy-timings.jsonl`, `.postclone-swept`, `logs/`,
 `deploy-*.log`. `boxes.json`, `box_services.json`, `Compfile` are not secret.
 

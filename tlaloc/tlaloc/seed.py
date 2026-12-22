@@ -10,6 +10,8 @@ DEPTH_STAGES = ("access", "escalate", "channel", "persist")
 
 # One evasion touch per box: these families cost blue hunting time, they add no channel.
 EVASION_FAMILIES = ("immu", "timestomp", "logwipe", "preload", "decoy")
+# Windows gets a real spread of persistence classes at T0, not a lone scheduled task.
+WINDOWS_SEED_FAMILIES = ("scheduled_task", "local_user", "smb_share", "service")
 
 
 def plan_for(cfg, world, intel, depth=None, teams=None):
@@ -132,8 +134,25 @@ def _run_stage(ctx, ip, stage, mode, dry_run=False):
                 "detail": result.detail}
     if stage == "persist":
         # Treat already-standing families as success when re-seeding.
-        from .effects.persist import auto_order, standing_families
-        if set(auto_order(ctx.is_windows(ip))) <= standing_families(ctx.world, ip):
+        from .effects.persist import auto_order, families, standing_families
+        windows = ctx.is_windows(ip)
+        standing = standing_families(ctx.world, ip)
+        if windows:
+            target = [f for f in WINDOWS_SEED_FAMILIES if f in families(True)]
+            if set(target) <= standing:
+                return {"stage": stage, "effect": "persist", "ok": True,
+                        "detail": "every persistence family already standing"}
+            details, ok = [], True
+            for family in target:
+                if family in standing:
+                    continue
+                result = execute("persist", {"ip": ip, "family": family},
+                                 ctx, source="seed")
+                details.append(f"{family}: {'ok' if result.ok else result.detail}")
+                ok = ok and result.ok
+            return {"stage": stage, "effect": "persist", "ok": ok,
+                    "detail": "; ".join(details)}
+        if set(auto_order(windows)) <= standing:
             return {"stage": stage, "effect": "persist", "ok": True,
                     "detail": "every persistence family already standing"}
         result = execute("persist", {"ip": ip, "family": "auto"}, ctx, source="seed")

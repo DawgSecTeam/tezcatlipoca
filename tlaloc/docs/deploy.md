@@ -21,6 +21,7 @@ red.duration_min 150
 red.caps.max_down 4
 red.caps.min_standing 1
 red.windows.endgame_teardown 15
+red.windows.burn_down 10
 red.windows.lockout 3
 red.budget.extra_pressure_max 2
 red.clef_url http://203.0.113.30:8080
@@ -41,7 +42,9 @@ red_yaml red.yaml           # a nested block (ladder/tiers) as YAML, if you pref
 `red/tlaloc_ops.validate_red_block()` checks the block at deploy time and the
 deploy REFUSES to plant red when it is invalid (unknown mechanism in a ladder
 tier, unsorted tiers, `min_standing` below 1, a bad `assume_breach`): a
-malformed ROE must fail before T0, not mid-event.
+malformed ROE must fail before T0, not mid-event. The legacy `caps.*` fields
+still validate for compatibility but no longer gate takedowns; the gate is the
+target service's own three-round uptime.
 
 ## The phase-7 sequence
 

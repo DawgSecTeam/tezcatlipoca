@@ -549,9 +549,9 @@ def test_auto_walks_the_order_and_skips_standing_families(tmp_path, pinned_names
     first = execute("persist", {"ip": WIN_IP, "family": "auto"}, ctx)
     assert first.ok and first.data["family"] == "scheduled_task"
     second = execute("persist", {"ip": WIN_IP, "family": "auto"}, ctx)
-    assert second.ok and second.data["family"] == "defrun", second.detail
+    assert second.ok and second.data["family"] == "local_user", second.detail
     standing = {a["family"] for a in ctx.world.artifacts(WIN_IP)}
-    assert {"scheduled_task", "defrun"} <= standing
+    assert {"scheduled_task", "local_user"} <= standing
 
 
 @pytest.mark.parametrize("mode", ["full", "stem", "suffix"])
@@ -660,3 +660,45 @@ def test_timestomp_ignores_non_file_artifact_locations(tmp_path, pinned_names):
     assert result.ok, result.detail
     sent = [decode(c["cmd"]) for c in ssh.calls]
     assert sent and all("registry:" not in s and "service:" not in s for s in sent)
+
+
+def test_local_user_is_an_admin_account_with_a_removal_recipe(tmp_path, pinned_names):
+    ssh = scripted(FakeSSH())
+    ctx = win_ctx(tmp_path, ssh)
+    result = execute("persist", {"ip": WIN_IP, "family": "local_user"}, ctx)
+    assert result.ok, result.detail
+    script = decode(ssh.calls[0]["cmd"])
+    assert "New-LocalUser" in script and "Administrators" in script
+    artifact = ctx.world.artifacts(WIN_IP)[0]
+    assert artifact["kind"] == "persist-local-user"
+    assert artifact["family"] == "local_user"
+    assert "svc-netmeter" in artifact["detail"]
+    assert artifact["check_cmd"] == (
+        "if (Get-LocalUser -Name 'svc-netmeter' -ErrorAction SilentlyContinue) "
+        "{ exit 0 } else { exit 1 }")
+    recipe = ctx.world.restore_table()[0]["recipe"]
+    assert "Remove-LocalUser -Name 'svc-netmeter'" in " ".join(recipe)
+
+
+def test_smb_share_plants_a_share_and_its_backing_directory(tmp_path, pinned_names):
+    ssh = scripted(FakeSSH())
+    ctx = win_ctx(tmp_path, ssh)
+    result = execute("persist", {"ip": WIN_IP, "family": "smb_share"}, ctx)
+    assert result.ok, result.detail
+    script = decode(ssh.calls[0]["cmd"])
+    assert "New-SmbShare" in script
+    artifact = ctx.world.artifacts(WIN_IP)[0]
+    assert artifact["kind"] == "persist-smb-share"
+    assert artifact["family"] == "smb_share"
+    recipe = " ".join(ctx.world.restore_table()[0]["recipe"])
+    assert "Remove-SmbShare" in recipe
+    assert "Move-Item" in recipe
+
+
+def test_windows_payloads_do_not_all_land_in_program_data(tmp_path):
+    from tlaloc.effects import artifactnames as names
+    ctx = make_ctx(tmp_path)
+    dirs = {names.windows_names(ctx.world, rng=ctx.rng, mode="full")["payload_dir"]
+            for _ in range(12)}
+    assert any(not d.lower().startswith("c:\\programdata") for d in dirs), dirs
+    assert all(d.lower().startswith("c:\\") for d in dirs)

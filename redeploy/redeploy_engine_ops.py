@@ -152,6 +152,7 @@ def engine_recovery(name, comp_dir, teams, boxes, state, assume_yes=False):
                         postgres_password=state["postgres_password"],
                         redis_password=state["redis_password"],
                         box_creds=state.get("box_creds") or {},
+                        box_password=state.get("box_password"),
                         extra_credlists=({"domain": state["domain_creds"]}
                                          if state.get("domain_creds") else None))
         ensure_nat_forwarding(ctx)

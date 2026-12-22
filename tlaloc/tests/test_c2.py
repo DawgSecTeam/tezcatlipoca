@@ -624,6 +624,27 @@ def test_task_persistence_launches_through_a_single_instance_stub(tmp_path):
     assert any("-run.cmd" in u for u in info["undo"]), info["undo"]
 
 
+def test_the_sethc_ifeo_change_is_a_registry_write_not_a_file_swap(tmp_path):
+    """Blue reported the sethc change as a File Explorer edit; keep IFEO on the
+    registry (Debugger value), never a copied/replaced sethc.exe file."""
+    import base64
+    _manifest(tmp_path)
+    payload = tmp_path / "dc01.bin"
+    payload.write_bytes(b"MZ")
+    ssh = FakeSSH().on("tasklist", rc=0, out="")
+    ctx = make_ctx(tmp_path / "state", ssh=ssh)
+    ctx.cfg["c2"]["implant_spread"] = "full"
+    ctx.world.add_foothold("192.168.1.20", "Administrator", "pw", "admin", windows=True)
+    Planter(ctx, comp_dir=tmp_path)._install_windows("192.168.1.20", "dc01-1",
+                                                     payload, "http")
+    bodies = [base64.b64decode(c["cmd"].split("-EncodedCommand ")[1].strip())
+              .decode("utf-16-le")
+              for c in ssh.calls if "-EncodedCommand" in (c["cmd"] or "")]
+    assert any("Image File Execution Options\\sethc.exe" in body and "Debugger" in body
+               for body in bodies), "IFEO must be set in the registry"
+    assert not any("sethc.exe" in body and "Copy-Item" in body for body in bodies)
+
+
 def test_the_immediate_start_is_detached_from_the_ssh_session(tmp_path):
     """Children of an OpenSSH session are killed with it. `start /b` was the
     plant's own proof: the process existed while the plant looked and was gone by

@@ -58,20 +58,16 @@ def test_ladder_pause_after_restore_holds_the_clock(tmp_path):
     assert tier["name"] == "observe" and tier["held"] is True
 
 
-def test_impact_grace_and_caps(tmp_path):
+def test_impact_grace_opens_after_the_opening_window(tmp_path):
     ctx, policy = policy_for(tmp_path)
     assert policy.impact_started() is False              # observe tier
     assert policy.can_impact("Blue1")[0] is False
     duration = ctx.cfg["red"]["duration_min"]
     ctx.world.meta["event_start"] = policy._now() - 0.25 * duration * 60
     assert policy.impact_started() is True
-    policy.update_counts({"Blue1": (5, 1)})
+    # team-level service counts no longer gate an impact
+    policy.update_counts({"Blue1": (1, 50)})
     assert policy.can_impact("Blue1")[0] is True
-    policy.update_counts({"Blue1": (5, 6)})              # over the cap
-    assert policy.can_impact("Blue1")[0] is False
-    policy.update_counts({"Blue1": (1, 0)})              # at the standing floor
-    ok, why = policy.can_impact("Blue1")
-    assert ok is False and "floor" in why
 
 
 def test_unrecoverable_unlocks_late_or_at_the_top_tier(tmp_path):
@@ -91,10 +87,6 @@ def test_teardown_window_suspends_the_pacing_gates(tmp_path):
     assert policy.teardown_active() is True
     assert policy.event_phase() == "endgame"
     assert policy.can_impact("Blue1") == (True, "final window — the board goes down")
-    # the cap is whatever the comp/config says (0 = no cap at all)
-    cap = int(ctx.cfg["red"]["caps"]["max_down"])
-    assert policy.max_down_now() == cap
-    assert policy.cap_label() == ("no cap" if cap == 0 else str(cap))
     assert set(policy.allowed_impact_modes()) == {"stop", "stop_mask", "stop_rename",
                                                  "stop_break_config",
                                                  "stop_rename_config"}
@@ -297,54 +289,15 @@ def test_sensors_restore_detection(tmp_path):
     assert diff_restores({"Blue1": {"Web": False}}, {"Blue1": {}}) == []
 
 
-def test_there_is_no_concurrent_down_cap(tmp_path):
-    """Owner directive: red puts down as many services as it can reach."""
+def test_team_level_caps_no_longer_gate_a_takedown(tmp_path):
+    """Owner directive: only the target service's own uptime gates a takedown."""
     ctx, policy = policy_for(tmp_path)
-    ctx.cfg["red"]["caps"]["max_down"] = 0
+    ctx.cfg["red"]["caps"]["max_down"] = 1
+    ctx.cfg["red"]["caps"]["min_standing"] = 5
+    ctx.cfg["red"]["caps"]["impact_cap_per_team"] = 2
     ctx.world.meta["event_start"] = policy._now() - 20 * 60
-    policy.update_counts({"Blue1": (10, 9)})
-    assert policy.max_down_now() == 0
+    policy.update_counts({"Blue1": (1, 9)})
     assert policy.can_impact("Blue1")[0] is True
-
-
-def test_rotation_skips_a_service_that_is_still_down_and_verifies_a_restored_one(tmp_path):
-    ctx, policy = policy_for(tmp_path)
-    ip = "192.168.1.10"
-    ctx.world.add_impact(ip, "nginx", "stop")
-    _, why, skip = policy.pressure_rotation(ip, "nginx", True)
-    assert skip is True and "already down" in why
-    # blue brings the pin back (its label is the scoreboard's, not ours): re-hit it
-    ctx.world.add_blue_event("Blue1", "web01-http", ip=ip)
-    bonus, why, skip = policy.pressure_rotation(ip, "nginx", False)
-    assert skip is False and bonus >= 30 and "blue touched this box" in why
-
-
-def test_rotation_re_hits_a_kill_the_live_scoreboard_says_is_back_up(tmp_path):
-    """The kill is real, no restore row exists (it happened between polls), but the live
-    scoreboard scores the service UP: history must not veto the re-hit."""
-    ctx, policy = policy_for(tmp_path)
-    ip = "192.168.1.10"
-    ctx.world.add_impact(ip, "nginx", "stop")
-    bonus, why, skip = policy.pressure_rotation(ip, "nginx", False)
-    assert skip is False and bonus >= 40 and "back up" in why
-
-
-def test_rotation_matches_the_service_red_aimed_at_not_the_resolved_unit(tmp_path):
-    ctx, policy = policy_for(tmp_path)
-    ip = "192.168.1.10"
-    ctx.world.add_impact(ip, "lighttpd", "stop", target_service="splunk")
-    _, why, skip = policy.pressure_rotation(ip, "splunk", True)
-    assert skip is True and "already down" in why
-
-
-def test_rotation_prefers_an_unhit_service_on_an_unhit_box(tmp_path):
-    ctx, policy = policy_for(tmp_path)
-    hot, cold = "192.168.1.10", "192.168.1.11"
-    ctx.world.add_impact(hot, "nginx", "stop")      # the hot box has been hit
-    b_hot, _, skip_hot = policy.pressure_rotation(hot, "apache", False)
-    b_cold, why, skip_cold = policy.pressure_rotation(cold, "apache", False)
-    assert not skip_hot and not skip_cold
-    assert b_cold > b_hot and "not hit yet" in why
 
 
 def test_a_live_callback_is_found_by_box_id_not_by_ip(tmp_path):
@@ -424,7 +377,7 @@ def test_a_blocked_port_is_not_offered_a_second_block(tmp_path):
     ftp:21 on cde-2026 while the other scored services stayed up."""
     ctx, policy = policy_for(tmp_path)
     duration = ctx.cfg["red"]["duration_min"]
-    ctx.world.meta["event_start"] = policy._now() - (duration - 1) * 60
+    ctx.world.meta["event_start"] = policy._now() - (duration - 20) * 60
     ctx.world.save()
     ip = "192.168.1.10"
     ctx.world.add_foothold(ip, "ubuntu", "boxpw-1", "root", escalation="sudo")
@@ -452,7 +405,7 @@ def test_two_block_port_failures_suppress_the_whole_box(tmp_path):
     ports (six cycles) before this cap."""
     ctx, policy = policy_for(tmp_path)
     duration = ctx.cfg["red"]["duration_min"]
-    ctx.world.meta["event_start"] = policy._now() - (duration - 1) * 60
+    ctx.world.meta["event_start"] = policy._now() - (duration - 20) * 60
     ctx.world.save()
     ip = "192.168.1.10"
     ctx.world.add_foothold(ip, "ubuntu", "boxpw-1", "root", escalation="sudo")
@@ -480,18 +433,6 @@ def test_a_dead_c2_implant_is_not_a_persist_family(tmp_path):
     assert all(c["params"]["family"] != "c2-implant" for c in cands)
 
 
-def test_pressure_floor_fills_reds_own_concurrent_cap(tmp_path):
-    ctx, policy = policy_for(tmp_path)
-    ctx.world.meta["event_start"] = policy._now() - 20 * 60
-    ctx.cfg["red"]["caps"]["max_down"] = 4
-    team = policy.focus_team()
-    policy.update_counts({team: (6, 2)})
-    assert policy.pressure_floor("takedown") == 1
-    assert policy.pressure_floor("recon") == 2
-    policy.update_counts({team: (6, 4)})
-    assert policy.pressure_floor("recon") == 0
-
-
 def test_an_unused_tactic_is_worth_a_cycle(tmp_path):
     ctx, policy = policy_for(tmp_path, hours=0.6)
     ctx.world.meta["event_start"] = policy._now() - policy.duration_sec * 0.6
@@ -502,65 +443,6 @@ def test_an_unused_tactic_is_worth_a_cycle(tmp_path):
     ctx.world.meta["tactics_used"] = ["persist"]
     persist = [c for c in policy.candidates(ctx) if c["effect"] == "persist"]
     assert persist and persist[0]["score"] < 90
-
-
-def test_killed_services_counts_the_aimed_at_service(tmp_path):
-    ctx, policy = policy_for(tmp_path)
-    ctx.world.add_impact("192.168.1.10", "lighttpd", "stop", target_service="splunk")
-    assert "splunk" in policy._killed_services(ctx.intel.team_of("192.168.1.10"))
-
-
-def test_breadth_skips_a_rehit_while_the_concurrent_cap_has_room(tmp_path):
-    from types import SimpleNamespace
-    ctx, policy = policy_for(tmp_path)
-    ctx.world.meta["event_start"] = policy._now() - 20 * 60
-    ctx.world.add_foothold("192.168.1.10", "ubuntu", "boxpw-1", "root",
-                           escalation="sudo")
-    ctx.world.add_impact("192.168.1.10", "nginx", "stop")
-    policy.sensors = None
-    policy.intel = SimpleNamespace(
-        boxes=lambda: [{"ip": "192.168.1.10", "team": "Blue1", "windows": False}],
-        services_for=lambda ip: ["nginx", "mysql"],
-        team_of=lambda ip: "Blue1",
-        box_by_ip=lambda ip: {"box": "web01", "identifier": "105", "ip": ip},
-        teams=lambda: [{"team": "Blue1"}])
-    policy.update_counts({"Blue1": (6, 2)})
-    takes = {c["params"]["service"]: c for c in policy.candidates(ctx)
-             if c["effect"] == "takedown"}
-    assert "nginx" not in takes, takes
-    assert "mysql" in takes and takes["mysql"]["score"] >= 95
-    assert takes["mysql"]["reason"].startswith("breadth:")
-
-
-def test_breadth_still_owed_when_there_is_no_concurrent_cap(tmp_path):
-    # live: cde-2026 run-84c0e45d — breadth was gated on max_down, and the DEFAULTS
-    # max_down is 0 (no cap), so it never fired: the 40-point re-hit bias ran
-    # unopposed, one blue team got taken down 37 times, the other 3.
-    from types import SimpleNamespace
-    ctx, policy = policy_for(tmp_path)
-    ctx.cfg["red"]["caps"]["max_down"] = 0
-    ctx.world.meta["event_start"] = policy._now() - 20 * 60
-    ctx.world.add_foothold("192.168.1.10", "ubuntu", "boxpw-1", "root",
-                           escalation="sudo")
-    ctx.world.add_impact("192.168.1.10", "nginx", "stop")
-    policy.sensors = None
-    policy.intel = SimpleNamespace(
-        boxes=lambda: [{"ip": "192.168.1.10", "team": "Blue1", "windows": False}],
-        services_for=lambda ip: ["nginx", "mysql"],
-        team_of=lambda ip: "Blue1",
-        box_by_ip=lambda ip: {"box": "web01", "identifier": "105", "ip": ip},
-        teams=lambda: [{"team": "Blue1"}])
-    policy.update_counts({"Blue1": (6, 2)})
-    takes = {c["params"]["service"]: c for c in policy.candidates(ctx)
-             if c["effect"] == "takedown"}
-    assert "nginx" not in takes, takes        # re-hit skipped: mysql is still fresh
-    assert "mysql" in takes and takes["mysql"]["score"] >= 95
-    assert takes["mysql"]["reason"].startswith("breadth:")
-    # once NOTHING on the team is fresh, pressure returns — breadth cannot starve it
-    ctx.world.add_impact("192.168.1.10", "mysql", "stop")
-    takes = {c["params"]["service"]: c for c in policy.candidates(ctx)
-             if c["effect"] == "takedown"}
-    assert "nginx" in takes and not takes["nginx"]["reason"].startswith("breadth:")
 
 
 def test_a_box_that_cannot_rotate_credentials_stops_bidding_for_it(tmp_path):
@@ -641,8 +523,11 @@ def _restored_service_ready(tmp_path):
             machine["configurations"] = ["nginx", "nginx-off-by-slash",
                                          "ssh-root-login", "ssh"]
     (comp / "nakon-config.json").write_text(json.dumps(cfg))
+    import time
+    future = [(time.time() + 600 - 60 * i, True) for i in range(10)]
     ctx, policy = policy_for(tmp_path / "state", hours=1.0, comp_dir=str(comp),
-                             sensors=FakeSensors({"Blue1": {"web01-http": True}}))
+                             sensors=FakeSensors({"Blue1": {"web01-http": True}},
+                                                 service_rounds={"Blue1": {"web01-http": future}}))
     policy.update_counts({"Blue1": (5, 0)})
     ip = "192.168.1.10"
     ctx.world.add_foothold(ip, "ubuntu", "boxpw-1", "root", escalation="sudo")
@@ -667,10 +552,71 @@ def test_repeated_restores_keep_offering_the_rehit(tmp_path):
     assert f"takedown:{ip}:nginx" in ids, ids
 
 
-def test_the_old_breadth_rule_skipped_every_rehit(tmp_path):
-    """Repro of the defect: with fresh pressure reported true (as the non-scored
-    catalog names made it), the breadth rule skipped the only restored service."""
-    ctx, policy, ip = _restored_service_ready(tmp_path)
-    policy._fresh_pressure_exists = lambda team: True
-    ids = [c["id"] for c in policy.candidates(ctx) if c["effect"] == "takedown"]
-    assert f"takedown:{ip}:nginx" not in ids
+def test_a_service_up_fewer_than_three_rounds_is_not_offered(tmp_path):
+    import time
+    now = time.time()
+    rounds = [(now - 60 * i, i < 2) for i in range(10)]
+    ctx, policy = policy_for(tmp_path, hours=0.2,
+                             sensors=FakeSensors({"Blue1": {"web01-http": True}},
+                                                 service_rounds={"Blue1": {"web01-http": rounds}}))
+    ip = "192.168.1.10"
+    ctx.world.add_foothold(ip, "ubuntu", "boxpw-1", "root", escalation="sudo")
+    ids = [c["id"] for c in policy.candidates(ctx)]
+    assert f"takedown:{ip}:nginx" not in ids, ids
+
+
+def test_a_service_up_three_rounds_is_offered(tmp_path):
+    import time
+    now = time.time()
+    rounds = [(now - 60 * i, i < 3) for i in range(10)]
+    ctx, policy = policy_for(tmp_path, hours=0.2,
+                             sensors=FakeSensors({"Blue1": {"web01-http": True}},
+                                                 service_rounds={"Blue1": {"web01-http": rounds}}))
+    ip = "192.168.1.10"
+    ctx.world.add_foothold(ip, "ubuntu", "boxpw-1", "root", escalation="sudo")
+    ids = [c["id"] for c in policy.candidates(ctx)]
+    assert f"takedown:{ip}:nginx" in ids, ids
+
+
+def test_takedown_waits_three_rounds_after_reds_own_kill(tmp_path):
+    import time
+    now = time.time()
+    ctx, policy = policy_for(tmp_path, hours=0.2,
+                             sensors=FakeSensors({"Blue1": {"web01-http": True}}))
+    ip = "192.168.1.10"
+    ctx.world.add_foothold(ip, "ubuntu", "boxpw-1", "root", escalation="sudo")
+    ctx.world.add_impact(ip, "nginx", "stop")
+    ctx.world.add_blue_event("Blue1", "web01-http", ip=ip)
+    # the scoreboard never saw a down round (restore was fast), so only red's own
+    # kill record can enforce the wait
+    rounds = [(now - 60 * i, True) for i in range(10)]
+    policy.sensors = FakeSensors({"Blue1": {"web01-http": True}},
+                                 service_rounds={"Blue1": {"web01-http": rounds}})
+    ids = [c["id"] for c in policy.candidates(ctx)]
+    assert f"takedown:{ip}:nginx" not in ids, ids
+    policy.sensors = FakeSensors(
+        {"Blue1": {"web01-http": True}},
+        service_rounds={"Blue1": {"web01-http": [(now + 240 - 60 * i, True)
+                                                  for i in range(10)]}})
+    ids = [c["id"] for c in policy.candidates(ctx)]
+    assert f"takedown:{ip}:nginx" in ids, ids
+
+
+def test_burn_down_offers_every_service_destructively(tmp_path):
+    import time
+    now = time.time()
+    ctx, policy = policy_for(tmp_path, hours=0.2,
+                             sensors=FakeSensors(
+                                 {"Blue1": {"web01-http": True}},
+                                 service_rounds={"Blue1": {"web01-http": [
+                                     (now - 60 * i, False) for i in range(10)]}}))
+    duration = ctx.cfg["red"]["duration_min"]
+    ctx.world.meta["event_start"] = policy._now() - (duration - 5) * 60
+    ctx.world.save()
+    ip = "192.168.1.10"
+    ctx.world.add_foothold(ip, "ubuntu", "boxpw-1", "root", escalation="sudo")
+    assert policy.burn_down_active() is True
+    takes = [c for c in policy.candidates(ctx)
+             if c["effect"] == "takedown" and c["params"]["ip"] == ip]
+    assert takes and takes[0]["params"]["mode"] == "stop_rename_config"
+    assert takes[0]["params"]["service"] == "nginx"

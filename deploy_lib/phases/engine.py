@@ -110,7 +110,7 @@ def phase3_prepare_engine(ctx):
                         inject_password=ctx.inject_password, admin_password=ctx.admin_password,
                         scoring_password=ctx.scoring_password,
                         postgres_password=ctx.postgres_password, redis_password=ctx.redis_password,
-                        box_creds=ctx.box_creds,
+                        box_creds=ctx.box_creds, box_password=ctx.box_password,
                         extra_credlists=({"domain": ctx.domain_creds}
                                          if ctx.domain_creds else None))
 

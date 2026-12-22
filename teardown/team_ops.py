@@ -110,6 +110,7 @@ def _refresh_engine_conf(comp_dir, teams, boxes, state, name, log):
                     postgres_password=state.get("postgres_password"),
                     redis_password=state.get("redis_password"),
                     box_creds=state.get("box_creds") or {},
+                    box_password=state.get("box_password"),
                     extra_credlists=({"domain": state["domain_creds"]}
                                      if state.get("domain_creds") else None))
     log("  event.conf re-pushed without the team (Quotient restarts — scoreboard blips ~1 min)")

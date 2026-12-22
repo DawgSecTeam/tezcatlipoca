@@ -180,11 +180,11 @@ class Loop:
                 executed.append(self._run_candidate(stronger, source=escalate.source))
 
         budget = self.decider.pressure_count(digest, cycle=self.cycle)
-        # The score answer is the model's tempo, but red's own concurrent-down cap
-        # is deterministic: if the cycle's pick plus this budget cannot reach it,
-        # the cap is never tested and the board never shows the pressure.
-        wanted = max(int(budget.answer or 0),
-                     self.policy.pressure_floor((decision.chosen or {}).get("effect")))
+        wanted = int(budget.answer or 0)
+        if self.policy.burn_down_active():
+            # Burn-down: attempt every scored service this cycle, not the model's tempo.
+            wanted = max(wanted, sum(1 for c in candidates
+                                     if c["effect"] in ("takedown", "block_port")))
         landed = 0
         # The budget is a target, not an allocation. A candidate the guardrails
         # refuse — ssh is our own access path — must not absorb it: fall through
@@ -299,10 +299,6 @@ class Loop:
                     "access": candidate["params"].get("access"),
                     "detail": f"unavailable: {exc}"}
         self.recent.append(_short(candidate["effect"], candidate["params"], result))
-        if result.ok and candidate["effect"] in ("takedown", "block_port"):
-            p = candidate.get("params") or {}
-            self.policy.note_cycle_impact(
-                p.get("ip"), p.get("service") or str(p.get("port") or ""))
         return {"id": candidate["id"], "effect": candidate["effect"],
                 "params": candidate["params"], "ok": result.ok,
                 "access": (result.data or {}).get("access")
@@ -481,7 +477,7 @@ class Loop:
 
     def _sleep_seconds(self):
         run = self.ctx.cfg["run"]
-        if self.policy.teardown_active():
+        if self.policy.teardown_active() or self.policy.burn_down_active():
             base = float(run.get("endgame_cycle_min", 1.0)) * 60
         else:
             base = float(run.get("decision_window_min", 4)) * 60

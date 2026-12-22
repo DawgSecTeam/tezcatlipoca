@@ -47,7 +47,7 @@ This document is the **normative contract** future runs, features, and audits ch
    - `tz-ready` (guest + engine snapshots/machine-images) and `prepared-fingerprint.json` are captured **while the clock is stopped and live red loops are disarmed**, guaranteeing a clean, unelapsed restore point regardless of `--hold-start`.
    - After `tz-ready` completes and engine HTTP health is re-verified: `--hold-start` exits paused and disarmed; otherwise (or on `competition-ops.py start`), C2 implants/listeners arm and Quotient + all enabled red engines (`tlaloc`, `c3rberus`) start together.
 5. **Mid-Event Lifecycle & Redeploy Ladder**:
-   - `competition-ops.py` (`start`, `freeze`, `resume`, `end`) transitions Quotient scoring and all active red services (`tlaloc`, `c3rberus`) in lockstep, persisting state transitions atomically at each step. `end` then suspends every VM carrying the run's full ownership set; a paused VM is left untouched on re-run, and `ended` is recorded only after the whole range is paused.
+   - `competition-ops.py` (`start`, `freeze`, `resume`, `end`) transitions Quotient scoring and all active red services (`tlaloc`, `c3rberus`) in lockstep, persisting state transitions atomically at each step. `end` then suspends every team box carrying the run's full ownership set (the engine, red01 and goldens stay up); a paused VM is left untouched on re-run, and `ended` is recorded only after every team box is paused.
    - Redeploy modes (`resync`, `light`, `prepared`, `reset`, `rebuild`, `engine-recovery`) preserve competition credentials (in canonical `credentials.txt` schema) and network enrollments. `redeploy --mode prepared` restores `tz-ready` to a state behaviorally indistinguishable from a fresh held Phase 8 deploy.
 
 ---

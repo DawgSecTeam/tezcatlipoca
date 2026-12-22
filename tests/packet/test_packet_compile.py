@@ -203,10 +203,12 @@ class ScoreOnlyAndCredlistPins(unittest.TestCase):
         self.assertEqual([c["Port"] for c in by_box["ad01"]["Tcp"]], [389, 53])
         ssh = by_box["web01"]["Ssh"]
         self.assertEqual([c["Display"] for c in ssh], ["ssh", "ssh-domain"])
-        self.assertEqual(ssh[0]["CredLists"], ["linux.credlist"])
+        self.assertEqual(ssh[0]["CredLists"], ["web01.credlist"])
         self.assertEqual(ssh[1]["CredLists"], ["domain.credlist"])
         lists = {c["CredlistName"] for c in conf["CredlistSettings"]["Credlist"]}
-        self.assertEqual(lists, {"linux.credlist", "domain.credlist"})
+        self.assertEqual(lists, {"fw01.credlist", "ad01.credlist",
+                                 "web01.credlist", "db01.credlist",
+                                 "domain.credlist"})
 
     def test_score_only_pin_defaults_its_slice_port_and_needs_nothing_else(self):
         # Every slice now carries its own defaults, so a display-only score pin is valid;

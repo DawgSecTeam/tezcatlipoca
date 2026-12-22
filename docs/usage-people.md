@@ -126,7 +126,7 @@ To pin services/misconfigs: [usage-agents.md](usage-agents.md#pinning).
 Prompted after the box picker, saved to `users.json` (absent = the `*_DEFAULT` values in
 `common/utils.py`): the **box login** (the account cloud-init creates and nakon uses) and
 **credlist accounts** — exactly 3, the accounts Quotient's Ssh/Smtp/Imap/Sql/Ftp checks use
-(created by `fix_services_on_boxes()`, written to `linux.credlist`); the first keeps the elevated
+(created by `fix_services_on_boxes()`, written to each Linux box's `<box>.credlist`); the first keeps the elevated
 MySQL grant.
 
 ```json
@@ -167,7 +167,7 @@ python3 redeploy-competition.py --competition <id> --teams 3 --boxes web01 --mod
 | Template not found | Not tagged `template`, or name mismatch |
 | Can't SSH a fresh clone | Broken cloud-init; verify on a scratch clone before tagging |
 | `apt-get` fails on a fresh clone | Racing `unattended-upgrades` for the dpkg lock; the deploy retries (`guests/box_settle_ops.py`) — rerun the phase if it loses |
-| Quotient panics on credlist | A check references a credlist that wasn't staged; `linux.credlist` is pushed with `event.conf`, check `config/credlists/` on the engine |
+| Quotient panics on credlist | A check references a credlist that wasn't staged; per-box `<box>.credlist` files are pushed with `event.conf`, check `config/credlists/` on the engine |
 | nakon has no config on the engine | The driver scps stage configs in phases 4–7; resume at the phase that stages them |
 | nakon MySQL denied/refused | vulndb unreachable from the workstation, or `vendor/nakon/.env` wrong; check `SHOW GRANTS` |
 | nakon can't SSH a box | Still booting, or the template account doesn't match `generate_nakon_config()` |
@@ -176,7 +176,7 @@ python3 redeploy-competition.py --competition <id> --teams 3 --boxes web01 --mod
 | Teams reach each other | `range-firewall.sh` not applied; run `sudo /usr/local/sbin/range-firewall.sh`, check `iptables -L FORWARD -n --line-numbers` for the inter-team `192.168.0.0/16 DROP` |
 | `/tmp` full on a box | Leftovers from a failed deploy; `find /tmp -maxdepth 1 -type f -delete` via the engine |
 | No services / DNS fails before nakon | Cloud-init `dns.servers` is ignored on Debian with static IPs; `fix_dns_on_boxes()` repairs it. Check `/etc/resolv.conf`, `/etc/systemd/resolved.conf.d/upstream.conf`, `getent hosts deb.debian.org` |
-| Services all down | The first check round lands `Delay`+`Jitter` after the summary (`quotient/setup.py`). Otherwise `ss -ltnp` on the box; if listening, compare `/opt/quotient/config/credlists/linux.credlist` with the box's accounts (`Sql` needs a matching database user) |
+| Services all down | The first check round lands `Delay`+`Jitter` after the summary (`quotient/setup.py`). Otherwise `ss -ltnp` on the box; if listening, compare `/opt/quotient/config/credlists/<box>.credlist` with the box's accounts (`Sql` needs a matching database user) |
 | Scoreboard looks off, nothing crashed | `range-healthcheck.timer` logs failures only: `sudo tail -f /var/log/range-healthcheck.log`, or `verify-competition.py` |
 | No `tz-ready` snapshot | Thick LVM, or deployed before snapshots; use `reconfigure` or `rebuild` |
 | `--from-phase 7` worry about reseeding | Phase 8 steps are flag-gated in `estate-state.json`; the INJECTS gate catches duplicates |

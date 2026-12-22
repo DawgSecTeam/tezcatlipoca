@@ -499,8 +499,7 @@ class Decider:
             default = 0
         questions = {"pressure_count": {
             "type": "score",
-            "instructions": (f"Additional scored services to take down this cycle "
-                             f"(cap {self.policy.max_down_now()} per team)?"),
+            "instructions": ("Additional scored services to take down this cycle?"),
             "criteria": ["zero", "one", "two", "three"]}}
         try:
             payload = self.clef.ask(digest, questions)

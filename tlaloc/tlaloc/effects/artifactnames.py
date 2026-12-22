@@ -135,7 +135,19 @@ def _labels_for(world, pool, roles, mode, rng):
 LINUX_ROLES = ("unit", "timer", "decoy", "cron", "reaper", "clean", "user",
                "keyid", "profile", "hider", "bait")
 
-WINDOWS_ROLES = ("run_value", "task", "log_task", "user", "service", "wmi", "decoy")
+WINDOWS_ROLES = ("run_value", "task", "log_task", "user", "service", "wmi", "decoy",
+                 "share")
+
+# Where spawned Windows payloads/scripts live. One fixed folder (ProgramData) is a
+# free IOC for blue; the plant draws a different root per box/plant.
+WIN_PAYLOAD_ROOTS = [
+    "C:\\ProgramData",
+    "C:\\Program Files",
+    "C:\\Program Files (x86)",
+    "C:\\Windows\\Temp",
+    "C:\\Users\\Public",
+    "C:\\Windows\\System32\\spool\\drivers\\color",
+]
 
 
 def linux_names(world, rng=None, mode=MODE_FULL):
@@ -180,7 +192,8 @@ def linux_names(world, rng=None, mode=MODE_FULL):
 def windows_names(world, rng=None, mode=MODE_FULL):
     rng = rng or random
     labels = _labels_for(world, WIN_STEMS, len(WINDOWS_ROLES), mode, rng)
-    run_value, task, log_task, user, service, wmi, decoy = labels
+    run_value, task, log_task, user, service, wmi, decoy, share = labels
+    payload_dir = f"{rng.choice(WIN_PAYLOAD_ROOTS)}\\{labels[0].split('-')[0]}"
     return {
         "stem": labels[0].split("-")[0],
         "mode": mode,
@@ -189,10 +202,12 @@ def windows_names(world, rng=None, mode=MODE_FULL):
         "log_task": title(log_task),
         "user": f"svc-{user}",
         "service": title(service),
-        "script": f"C:\\Windows\\System32\\{run_value}.cmd",
+        "payload_dir": payload_dir,
+        "script": f"{payload_dir}\\{run_value}.cmd",
         "wmi": title(wmi),
         "decoy_service": title(decoy),
-        "decoy_script": f"C:\\Windows\\System32\\{decoy}.cmd",
+        "decoy_script": f"{payload_dir}\\{decoy}.cmd",
+        "share": title(share),
     }
 
 
