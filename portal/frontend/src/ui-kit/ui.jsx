@@ -146,8 +146,6 @@ export function FilterPills({ options, value, onChange, 'aria-label': ariaLabel 
   )
 }
 
-// ── theme (system / light / dark) ────────────────────────────────────────────────────────
-
 const THEME_KEY = 'tez-theme'
 const THEME_EVENT = 'tez-theme-change'
 const THEME_ORDER = ['system', 'light', 'dark']
@@ -161,7 +159,7 @@ export function getThemePref() {
   try {
     const v = localStorage.getItem(THEME_KEY)
     if (v === 'light' || v === 'dark') return v
-  } catch { /* storage blocked */ }
+  } catch {}
   return 'system'
 }
 
@@ -173,7 +171,7 @@ export function applyTheme(pref) {
   try {
     if (normalized === 'system') localStorage.removeItem(THEME_KEY)
     else localStorage.setItem(THEME_KEY, normalized)
-  } catch { /* storage blocked */ }
+  } catch {}
   window.dispatchEvent(new CustomEvent(THEME_EVENT, { detail: normalized }))
   return normalized
 }

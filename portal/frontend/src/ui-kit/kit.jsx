@@ -1,9 +1,6 @@
-// Shared UX plumbing: icons, toasts, themed confirm, breadcrumbs, small inputs and formatters.
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Button, Modal } from './ui'
-
-// ── icons (1.6px strokes on a 20px grid, currentColor) ────────────────────────────────────
 
 const PATHS = {
   overview: 'M3 4.5h6v5H3zM11 4.5h6v3h-6zM11 9.5h6v6h-6zM3 11.5h6v4H3z',
@@ -55,8 +52,6 @@ export function Logo({ className = 'h-6 w-6' }) {
   )
 }
 
-// ── toasts ────────────────────────────────────────────────────────────────────────────────
-
 const ToastCtx = createContext(() => {})
 export const useToast = () => useContext(ToastCtx)
 
@@ -82,8 +77,6 @@ export function ToastProvider({ children }) {
   )
 }
 
-// ── themed confirm (replaces window.confirm) ──────────────────────────────────────────────
-
 const ConfirmCtx = createContext(async () => false)
 export const useConfirm = () => useContext(ConfirmCtx)
 
@@ -106,8 +99,6 @@ export function ConfirmProvider({ children }) {
     </ConfirmCtx.Provider>
   )
 }
-
-// ── navigation + layout bits ──────────────────────────────────────────────────────────────
 
 export function Crumbs({ items }) {
   return (
@@ -211,12 +202,11 @@ export function useSlashFocus(ref) {
 export const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 export const saveKey = isMac ? '⌘S' : 'Ctrl S'
 
-// Plain HTTP on a LAN address lacks navigator.clipboard; fall back to selection copy.
 export async function copyText(text) {
   const value = String(text ?? '')
   if (!value) return false
   if (navigator.clipboard?.writeText) {
-    try { await navigator.clipboard.writeText(value); return true } catch { /* fall back */ }
+    try { await navigator.clipboard.writeText(value); return true } catch {}
   }
   const active = document.activeElement
   const area = document.createElement('textarea')
@@ -234,8 +224,6 @@ export async function copyText(text) {
     active?.focus?.()
   }
 }
-
-// ── formatters ────────────────────────────────────────────────────────────────────────────
 
 export const toMs = (t) =>
   t == null || t === '' ? null
@@ -279,7 +267,6 @@ export const fmtOffset = (m) => {
 
 export function timeAgo(epochSeconds) {
   if (!epochSeconds) return ''
-  // Go zero-value timestamps arrive as 0001-01-01; clamp pre-2000 values as unset.
   if (epochSeconds < 946684800) return 'never'
   const s = Date.now() / 1000 - epochSeconds
   if (s < 60) return 'just now'
