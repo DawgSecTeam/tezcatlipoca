@@ -1,13 +1,14 @@
 import contextlib
 import os
+import tempfile
 from pathlib import Path
 
 
 def write_text_atomic(path, text, mode=0o600):
     path = Path(path)
-    tmp_path = path.with_name(path.name + ".tmp")
-    fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+    fd, tmp_path = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
     try:
+        os.fchmod(fd, mode)
         with os.fdopen(fd, "w") as fh:
             fh.write(text)
             fh.flush()
@@ -17,8 +18,6 @@ def write_text_atomic(path, text, mode=0o600):
             os.unlink(tmp_path)
         raise
     os.replace(tmp_path, path)
-    # os.open only sets a mode when it CREATES the tmp; a leftover 0644 tmp would otherwise publish the target 0644.
-    os.chmod(path, mode)
     with contextlib.suppress(OSError):
         dir_fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
         try:

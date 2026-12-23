@@ -13,11 +13,10 @@ def check_datastore_headroom(node, datastore, boxes, num_teams, label="", node_n
     # The storage LIST zeroes/omits free on some pools; the per-store STATUS avail is the authoritative number
     free = proxmox_api("GET", f"/nodes/{node}/storage/{datastore}/status")["data"].get("avail")
     if free is None:
-        print(f"  WARNING: could not read free space on datastore '{datastore}' — "
-              f"headroom unchecked" if not label else
-              f"  Preflight{label}: WARNING could not read free space on "
-              f"'{datastore}' — headroom unchecked")
-        return
+        raise SystemExit(
+            f"  ERROR: cannot read free space on datastore '{datastore}' — "
+            f"headroom cannot be verified. Fix the storage status endpoint."
+            + (f" (preflight{label})" if label else ""))
     free_gb = free / 1024 ** 3
     team_gb = num_teams * sum(b.get("disk_gb") or 40 for b in boxes)
     # Full-clone artifacts on the SAME datastore that are not thin (one golden per box type, the engine template, the engine, red01); omitting them let a small range pass the gate and fill the pool mid-deploy
@@ -98,7 +97,7 @@ def tagged_templates(vms):
     tagged = set()
     by_name = {}
     for vm in vms:
-        if vm.get("template") == 1 and "template" in (vm.get("tags") or "").split(";"):
+        if vm.get("template") == 1 and "template" in re.split(r"[;,]", vm.get("tags") or ""):
             tagged.add(vm.get("name"))
             by_name.setdefault(vm.get("name"), []).append(vm)
     return tagged, by_name

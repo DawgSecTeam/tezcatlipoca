@@ -39,6 +39,10 @@ def _scp_files(ssh, remote, dest_dir, timeout=120):
             try:
                 proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
             except subprocess.TimeoutExpired:
+                # Clean up any partial files from this timed-out attempt
+                for p in dest_dir.iterdir():
+                    if p.is_file() and before.get(p.name) != (p.stat().st_mtime_ns, p.stat().st_size):
+                        p.unlink(missing_ok=True)
                 last_error = f"scp timed out after {timeout}s"
                 continue
             changed = [p for p in dest_dir.iterdir() if p.is_file()

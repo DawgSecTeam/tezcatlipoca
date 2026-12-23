@@ -1,4 +1,5 @@
 import os
+import shlex
 import subprocess
 import threading
 
@@ -50,7 +51,7 @@ def plan_sync(src_rec, dst_rec, template_name):
     vmid = find_template_vmid(src_rec, template_name)
     newid = pick_destination_vmid(dst_rec)
     dump = f"vzdump {vmid} --stdout --compress zstd"
-    restore = f"qmrestore - {newid} --storage {dst_rec.datastore}"
+    restore = f"qmrestore - {newid} --storage {shlex.quote(dst_rec.datastore)}"
     return {
         "src": src_rec.name, "dst": dst_rec.name,
         "src_vmid": vmid, "dst_vmid": newid,

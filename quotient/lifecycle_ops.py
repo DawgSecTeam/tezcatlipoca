@@ -9,6 +9,7 @@ import requests
 from config.injects_config import injects_fingerprint, load_injects
 from estate import state as estate_state
 from estate.engine_setup import engine_ctx
+from estate.state import _state_lock
 from quotient.event_capture import end_event, login_scoring
 from quotient.setup import create_injects
 
@@ -198,10 +199,26 @@ def _start_c3rberus(comp_dir, state, label="START"):
 
 
 def cmd_start(args, comp_dir):
+    # Hold the state lock for the entire read-modify-write cycle so a concurrent
+    # cmd_end cannot load the same pre-start state and overwrite our flags on persist.
+    with _state_lock(Path(comp_dir)):
+        return _cmd_start_locked(args, comp_dir)
+
+
+def _cmd_start_locked(args, comp_dir):
     state = load_state(comp_dir)
     base_url = engine_base(args, comp_dir)
     password = scoring_password(args, state, comp_dir)
     session = login(base_url, password)
+    try:
+        return _cmd_start_body(args, comp_dir, state, base_url, password, session)
+    finally:
+        close = getattr(session, "close", None)
+        if close:
+            close()
+
+
+def _cmd_start_body(args, comp_dir, state, base_url, password, session):
     eng = engine_status(session, base_url)
     rc = 0
 
@@ -283,6 +300,11 @@ def _apply_engine_pause(session, base_url, pause):
 
 
 def cmd_freeze(args, comp_dir, pause):
+    with _state_lock(Path(comp_dir)):
+        return _cmd_freeze_locked(args, comp_dir, pause)
+
+
+def _cmd_freeze_locked(args, comp_dir, pause):
     state = load_state(comp_dir)
     if not pause and (state.get("ended") or state.get("ending")):
         print("  ERROR: this event is recorded as ended — resume would re-arm scoring and red "
@@ -337,6 +359,13 @@ def _finish_end(comp_dir, state):
 
 
 def cmd_end(args, comp_dir):
+    # Same state-lock discipline as cmd_start: the read-modify-write cycle must be
+    # serialized against concurrent lifecycle operations.
+    with _state_lock(Path(comp_dir)):
+        return _cmd_end_locked(args, comp_dir)
+
+
+def _cmd_end_locked(args, comp_dir):
     state = load_state(comp_dir)
     if state.get("ending") or state.get("ended"):
         return _finish_end(comp_dir, state)

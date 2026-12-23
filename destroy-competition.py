@@ -244,10 +244,15 @@ def main():
               "no run id and no recorded resource.")
         print("  Nothing was destroyed; the run's slot reservations are released.")
         return
-    teams = json.loads((comp_dir / "teams.json").read_text()) \
-        if (comp_dir / "teams.json").exists() else {}
-    boxes = json.loads((comp_dir / "boxes.json").read_text()) \
-        if (comp_dir / "boxes.json").exists() else []
+    try:
+        teams = json.loads((comp_dir / "teams.json").read_text()) \
+            if (comp_dir / "teams.json").exists() else {}
+        boxes = json.loads((comp_dir / "boxes.json").read_text()) \
+            if (comp_dir / "boxes.json").exists() else []
+    except (json.JSONDecodeError, OSError) as e:
+        print(f"\n  REFUSED — state files are corrupt: {e}")
+        print("  Restore from backup or inspect before teardown.")
+        sys.exit(1)
     if missing:
         print(f"  NOTE: {comp_dir} has no {', '.join(missing)} — this workspace never "
               f"finished generating its range; tearing down by recorded resources and "

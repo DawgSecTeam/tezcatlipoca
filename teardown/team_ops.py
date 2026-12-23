@@ -118,13 +118,16 @@ def _refresh_portal_config(comp_dir, team_key, log):
     if team_key not in (config.get("teams") or {}):
         return "team not in portal.json"
     config["teams"].pop(team_key)
-    config_path.write_text(json.dumps(config, indent=2) + "\n")
     b64 = base64.b64encode(json.dumps(config, indent=2).encode()).decode()
+    # Push to the engine FIRST; only update the local file after the push succeeds.
+    # Writing local-first meant a failed push left the local file already updated,
+    # so the next run saw the team absent and returned early without retrying.
     _run_engine_cmd(_engine_ctx(estate_state.load_flat(comp_dir)),
                     f"echo '{b64}' | base64 -d | sudo tee /opt/tez-portal/portal.json >/dev/null && "
                     f"sudo chmod 600 /opt/tez-portal/portal.json && "
                     f"cd /opt/tez-portal && sudo docker compose restart portal",
                     timeout=180, step="portal config refresh")
+    config_path.write_text(json.dumps(config, indent=2) + "\n")
     return "portal.json re-pushed without the team"
 
 

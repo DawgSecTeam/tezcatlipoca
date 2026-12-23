@@ -581,14 +581,17 @@ def setup_remote_access(ctx):
     push_remote_access_firewall(ctx.tf_ctx, ctx.engine_mgmt_ip, local_ids, satellite_ids,
                                 platform=platform)
     write_text_atomic(out_dir / "enrollment.md",
-                      enrollment_markdown(comp_id, env["TEZ_HEADSCALE_URL"], entries))
+                      enrollment_markdown(comp_id, env["TEZ_HEADSCALE_URL"], entries),
+                      mode=0o600)
     print(f"  Remote access ready: {len(entries)} shared team keys.")
 
 
 def teardown_remote_access(comp_dir, state=None):
     if state is None:
         state = estate_state.load_flat(comp_dir)
-    ra = (state or {}).get("remote_access") or {}
+    ra = (state or {}).get("remote_access")
+    if not isinstance(ra, dict):
+        ra = {}
     if not ra.get("enabled"):
         return []
     policy_key = ra.get("policy_key")
