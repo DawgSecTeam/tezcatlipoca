@@ -1,5 +1,3 @@
-"""(team, box) target abstraction: vmid arithmetic, enumeration, the frozen roster."""
-
 def vm_id_for(identifier, box_index):
     return 200 + int(identifier) * 10 + box_index
 
@@ -12,7 +10,6 @@ def box_index(boxes, box_name):
 
 
 def persist_targets(comp_dir, targets, boxes):
-# Freeze (team,box)->vmid at deploy so later tools don't recompute it from boxes.json order.
     from estate import state
     document = state.EstateState.load(comp_dir)
     document.section("roster").update({
@@ -24,8 +21,6 @@ def persist_targets(comp_dir, targets, boxes):
                 "box_name": t["box_name"],
                 "vmid": t["vmid"],
                 "ip": t["ip"],
-                # The hosting node is frozen too: a multi-node range's box is only reachable
-                # through the host it lives on, and re-deriving it needs the placement.
                 "node": t.get("node") or "",
                 "slot": t.get("slot") or 0,
             }
@@ -44,15 +39,13 @@ def frozen_roster(comp_dir):
 
 
 def target_nodes(comp_dir):
-    """The hosting node of every frozen (team, box), for callers that have no target dict."""
     data = frozen_roster(comp_dir) or {"targets": {}}
     return {(t["team_key"], t["box_name"]): (t.get("node") or "")
             for t in data["targets"].values()}
 
 
 def load_targets(comp_dir, teams, boxes):
-# Refuses when boxes.json was reordered since deploy: vmid is positional, so a reorder
-# silently retargets a different VM.
+# Refuses a boxes.json reorder: vmid is positional, so a reorder silently retargets a different VM.
     from estate import config, state
     doc = state.EstateState.load(comp_dir).data
     placement = doc.get("placement")
@@ -65,8 +58,7 @@ def load_targets(comp_dir, teams, boxes):
                                  platform=platform)
     current = [b["name"] for b in boxes]
     frozen_order = data.get("box_order") or []
-    # Append-only is safe (vmid is positional, added boxes land after every frozen index); a
-    # reorder or a removal must refuse.
+    # Append-only is safe (vmid is positional); a reorder or a removal must refuse.
     if current[:len(frozen_order)] != frozen_order:
         raise SystemExit(
             f"  ERROR: boxes.json box order changed since deploy (was {frozen_order}, "
@@ -80,8 +72,7 @@ def load_targets(comp_dir, teams, boxes):
         f = frozen.get(t["vm_name"])
         if f is not None:
             t = {**t, "vmid": f["vmid"], "ip": f.get("ip", t["ip"]),
-                 # Dropping these sent every satellite box's snapshot/guest-agent call to the
-                 # engine's host.
+                 # Frozen node/slot win: dropping them sent satellite boxes' agent calls to the engine's host.
                  "node": f.get("node") or t["node"],
                  "slot": f.get("slot", t["slot"])}
         result.append(t)
@@ -100,7 +91,6 @@ def has_in_path_firewall(ctx):
 
 
 def box_ip(identifier, box, platform=""):
-    # Delegate to provider because GCP reserves .1 for the fabric and .2 for the engine, shifting the box band.
     import providers
     resolved = platform if platform in providers.KNOWN else providers.PROXMOX
     return providers.resolve(resolved).box_ip(identifier, box["last_octet"])
@@ -111,7 +101,6 @@ def enumerate_targets(teams, boxes, placement=None, default_node=None, platform=
     team_slot = placement.get("team_slots") if placement else None
 
     def _pve_node(name):
-        # Placement keys are nodes.json NAMES; the API path needs the PVE hostname inside that record.
         rec = (placement or {}).get("nodes", {}).get(name)
         return rec["node"] if rec else name
 

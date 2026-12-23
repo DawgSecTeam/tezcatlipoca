@@ -1,7 +1,3 @@
-"""Frozen-gate machinery: per-box payload_hash selectivity, golden_freeze_gate
-(config drift refuses naming fields; code drift warns), and engine hash input classes. Pure
-functions; no API calls."""
-
 import contextlib
 import io
 import json
@@ -100,8 +96,7 @@ class EngineHashInputTests(unittest.TestCase):
         self.assertEqual(drift["code"], ["bootstrap_scoring_engine"])
 
     def test_comments_and_docstrings_are_stripped_from_the_hash(self):
-        # The hash exists to catch changes that alter the disk; a prose edit must not rebuild
-        # a 40 GB template for an hour.
+        # The hash exists to catch changes that alter the disk; a prose edit must not rebuild a 40 GB template.
         normalized = template_freeze._normalized_source(_prose_only)
         self.assertNotIn("#", normalized)
         self.assertNotIn("A docstring", normalized)

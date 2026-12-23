@@ -1,11 +1,4 @@
-"""reestablish — the eviction-recovery port: key, then password, then channel.
-
-The order is the mechanism (a key survives the password rotation that evicted us;
-the channel is the last door) and the honesty is the other half: every mechanism
-ends in a real login, a re-arm that did not verify is still recorded as the
-mutation it was (``installed=True``), and with no live channel this effect says
-so instead of re-implementing the implant.
-"""
+"""Recovery order is the mechanism — key (survives password rotation), then password, then channel; an unverified re-arm is still recorded (installed=True)."""
 
 import time
 
@@ -31,7 +24,6 @@ def _ctx(tmp_path, ssh, cfg=None, **over):
 
 
 def _keypair(tmp_path):
-    """The reentry key pair the persist sshkey family leaves on red01."""
     key = tmp_path / "red_key"
     key.write_text("PRIVATE-KEY", encoding="utf-8")
     (tmp_path / "red_key.pub").write_text(PUB + "\n", encoding="utf-8")
@@ -39,7 +31,6 @@ def _keypair(tmp_path):
 
 
 def _silent_intel():
-    """nakon with every credential fact taken away (an honest empty intel)."""
     from tlaloc.intel.nakon import NakonIntel
 
     class Silent(NakonIntel):
@@ -58,8 +49,6 @@ def _silent_intel():
     return Silent(FIXTURE)
 
 
-# --- planning --------------------------------------------------------------------
-
 def test_dry_run_plans_without_touching_the_box(tmp_path):
     ssh = FakeSSH()
     ctx = make_ctx(tmp_path, comp_dir=FIXTURE, ssh=ssh, dry_run=True, compfile=False)
@@ -74,8 +63,6 @@ def test_account_order_starts_with_the_boxes_own_account(tmp_path):
     assert account_order(ctx, IP)[0] == "ubuntu"
     assert account_order(ctx, WIN_IP)[0] == "Administrator"
 
-
-# --- mechanism 1: the key --------------------------------------------------------
 
 def test_the_planted_key_comes_back_first(tmp_path):
     key = _keypair(tmp_path)
@@ -142,15 +129,12 @@ def test_a_held_password_comes_back_over_ssh(tmp_path):
     assert foothold["user"] == "analyst" and foothold["password"] == "Analyst1!"
 
 
-# --- mechanism 3: the live channel is the last resort -----------------------------
-
 def test_the_live_channel_re_arms_the_key_as_the_last_resort(tmp_path):
     key = _keypair(tmp_path)
     ssh = FakeSSH()
     ssh.reentry_key = str(key)
     c2 = FakeC2({"web01-1": {"seen_at": time.time(), "agent": "poseidon"}})
-    # every SSH attempt before the re-arm fails; the verification that follows it
-    # succeeds — which is the only thing that makes this a foothold.
+    # Every SSH attempt before the re-arm fails; the verification after it succeeds — the only thing that makes this a foothold.
     ssh.on(lambda call: not c2.tasks, rc="raise")
     ssh.on(lambda call: bool(c2.tasks), rc=0, out="ubuntu\n")
     ctx = _ctx(tmp_path, ssh, c2=c2)
@@ -183,7 +167,7 @@ def test_the_live_channel_re_arms_the_key_as_the_last_resort(tmp_path):
 
 def test_a_rearm_that_does_not_verify_is_still_recorded(tmp_path):
     key = _keypair(tmp_path)
-    ssh = FakeSSH().on("id -un", rc="raise")         # attempts and verification alike
+    ssh = FakeSSH().on("id -un", rc="raise")
     ssh.reentry_key = str(key)
     c2 = FakeC2({"web01-1": {"seen_at": time.time(), "agent": "poseidon"}})
     ctx = _ctx(tmp_path, ssh, c2=c2)
@@ -202,7 +186,7 @@ def test_a_rearm_that_does_not_verify_is_still_recorded(tmp_path):
 
 def test_windows_rearm_uses_the_admin_key_list(tmp_path):
     key = _keypair(tmp_path)
-    ssh = FakeSSH().on("whoami", rc="raise")         # the Windows probe, start to finish
+    ssh = FakeSSH().on("whoami", rc="raise")
     ssh.reentry_key = str(key)
     c2 = FakeC2({"dc01-1": {"seen_at": time.time(), "agent": "apollo"}})
     ctx = _ctx(tmp_path, ssh, c2=c2)
@@ -219,11 +203,9 @@ def test_windows_rearm_uses_the_admin_key_list(tmp_path):
     assert ctx.world.artifacts(WIN_IP)[0]["paths"] == [path]
 
 
-# --- give-up paths ----------------------------------------------------------------
-
 def test_without_a_live_channel_this_names_implant_channel(tmp_path):
     ssh = FakeSSH().on("id -un", rc="raise")
-    ctx = _ctx(tmp_path, ssh, c2=FakeC2({}))         # configured, but no callback
+    ctx = _ctx(tmp_path, ssh, c2=FakeC2({}))
     result = execute("reestablish", {"ip": IP}, ctx)
     assert result.ok is False
     assert "implant_channel" in result.detail
@@ -247,7 +229,7 @@ def test_a_stale_callback_is_not_a_live_channel(tmp_path):
 
 def test_check_rejects_a_box_with_no_recovery_material(tmp_path):
     ssh = FakeSSH()
-    ctx = _ctx(tmp_path, ssh)                        # no C2, no key, no creds
+    ctx = _ctx(tmp_path, ssh)
     ctx.intel = _silent_intel()
     result = execute("reestablish", {"ip": IP}, ctx)
     assert result.ok is False
@@ -264,7 +246,7 @@ def test_too_many_failures_switch_the_box_off(tmp_path):
     assert ctx.world.failure_count("reestablish", IP) == 3
 
     ssh = FakeSSH().on("id -un", rc=0, out="ubuntu\n")
-    ctx = _ctx(tmp_path, ssh, cfg=cfg)               # same state dir
+    ctx = _ctx(tmp_path, ssh, cfg=cfg)
     result = execute("reestablish", {"ip": IP}, ctx)
     assert result.ok is False and "precondition" in result.detail
     assert ssh.calls == []

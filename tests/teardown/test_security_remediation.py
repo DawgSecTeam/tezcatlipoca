@@ -1,19 +1,3 @@
-"""Regression tests for the 2026-12-11 security assessment's teardown findings.
-
-- F-059: a tagless clone-marker-only VM of this competition survives teardown but the clean
-  verdict counted tags only, so the CLI exited 0 "verified clean".
-- F-062: the clone marker was matched as a bare substring, so competition `X` claimed
-  interrupted clones of prefix-sibling `X-…`.
-- F-063: the verified node scope followed the profile's CURRENT node, not the deploy's
-  recorded one, so a cross-node profile copy exited 0 with the range intact.
-- F-064: orphan reclaim dispatched before the frozen state was read and was not freeze-aware
-  anywhere, so `--allow-templates` could destroy a frozen run's templates.
-- F-082: the clean verdict never listed bridges and the unrecorded-bridge sweep only visited
-  the active node, so a bridge created just before a crash survived exit 0.
-
-Offline: the Proxmox API, the provider surface and the dashboard are all faked.
-"""
-
 import importlib.util
 import os
 import sys
@@ -51,8 +35,6 @@ def vm(vmid, name, tags="", status="stopped", template=None):
 
 
 class FakePVE:
-    """VMs, configs and bridges per node; the config GET is the only way a marker is visible."""
-
     def __init__(self, nodes=None, cfgs=None, networks=None, listing_fails=(),
                  bridge_fails=()):
         self.nodes = {k: [dict(v) for v in vs] for k, vs in (nodes or {}).items()}
@@ -83,7 +65,6 @@ class FakePVE:
 
 
 def marked(vmid, name, comp=COMP, **cfg):
-    """A tagless VM whose description carries `comp`'s clone marker (the crash window)."""
     return vm(vmid, name), {vmid: {"description": clone_marker(comp), **cfg}}
 
 
@@ -124,8 +105,6 @@ def clean_report(comp_dir, fake, nodes=None, full=True):
 
 
 class MarkerMatchingIsTokenExact(unittest.TestCase):
-    """F-062: `X` must never claim a prefix-sibling `X-…`'s interrupted clone."""
-
     def test_prefix_sibling_slug_is_not_this_competitions_marker(self):
         self.assertFalse(marker_in_description(clone_marker("range-2026"), "range"))
         self.assertTrue(marker_in_description(clone_marker("range-2026"), "range-2026"))
@@ -163,8 +142,6 @@ class MarkerMatchingIsTokenExact(unittest.TestCase):
 
 
 class MarkerOnlyCloneFailsTheCleanVerdict(unittest.TestCase):
-    """F-059: the tag-only sweep/clean check must see the clone-marker crash window."""
-
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -195,8 +172,7 @@ class MarkerOnlyCloneFailsTheCleanVerdict(unittest.TestCase):
                         report.problems)
 
     def test_a_tag_only_sweep_still_does_not_destroy_a_marker_only_vm(self):
-        # The marker names the competition, never the run: the clean check reports it, the
-        # run-scoped sweep (safety rail) never claims it.
+        # The marker names the competition, never the run: the clean check reports it, the run-scoped sweep never claims it.
         tagged, cfg = marked(9, "half-clone")
         fake = FakePVE(nodes={"n": [tagged]}, cfgs=cfg)
         with mock.patch.object(machinery, "proxmox_api", fake), \
@@ -206,8 +182,6 @@ class MarkerOnlyCloneFailsTheCleanVerdict(unittest.TestCase):
 
 
 class RecordedNodeIsTheVerifiedScope(unittest.TestCase):
-    """F-063: teardown follows the deploy's recorded node(s), never the profile's current one."""
-
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -291,8 +265,6 @@ class RecordedNodeIsTheVerifiedScope(unittest.TestCase):
 
 
 class FrozenStateRefusesOrphanReclaim(unittest.TestCase):
-    """F-064: the frozen lock applies to orphan reclaim, from any visible comps root."""
-
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -357,7 +329,6 @@ class FrozenStateRefusesOrphanReclaim(unittest.TestCase):
             self._reclaim([self.root], allow_templates=True)
 
     def test_team_only_reclaim_of_a_frozen_competition_is_still_allowed(self):
-        # §5.3: only destroying the verified templates is frozen; the range itself may go.
         self._frozen(self.root, COMP, OTHER_RUN)
         result = self._reclaim([self.root], allow_templates=False)
         self.assertEqual(result["remaining"], [])
@@ -469,8 +440,6 @@ class OrphanCliPassesTheFrozenIntent(unittest.TestCase):
 
 
 class BridgesArePartOfTheCleanVerdict(unittest.TestCase):
-    """F-082: an owned bridge left by the create crash window must fail the verdict."""
-
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -533,7 +502,6 @@ class BridgesArePartOfTheCleanVerdict(unittest.TestCase):
                     mock.patch.object(destroy, "node_bridges", side_effect=node_bridges), \
                     mock.patch.object(destroy, "destroy_bridge_if_exists",
                                       return_value=True):
-                # the ambient/active node is pve; the satellite is part of the recorded placement
                 destroy.destroy_estate(document, nodes={"pve"}, log=lambda *a: None)
         self.assertIn("pve3", looked_at)
 

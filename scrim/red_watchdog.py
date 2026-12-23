@@ -1,5 +1,3 @@
-"""Mid-event red-loop watchdog: restart tlaloc if inactive or world.json goes stale, preserving event_start."""
-
 import subprocess
 import time
 
@@ -8,7 +6,7 @@ from scrim import core
 from scrim.core import log
 
 CHECK_EVERY_S = 300
-STALE_AFTER_S = 900      # cycles are minute-scale; 15 min of silence is a hang
+STALE_AFTER_S = 900
 
 
 def _ssh(args, cmd, timeout):
@@ -19,10 +17,8 @@ def _ssh(args, cmd, timeout):
                           timeout=timeout, check=False)
 
 
+# The platform's liveness is its own: a down unit stops IOC checks without touching tlaloc's world.json.
 def _c3rberus_once(args):
-    """The platform's liveness is its OWN: the backend answers /docs and the scheduler
-    re-fires; a down unit silently stops IOC checks without touching tlaloc's world.json,
-    so the tlaloc probe above would never see it. Restart the units that are down."""
     from pathlib import Path
     from common.comp_paths import resolve_comp_dir
     from red import c3rberus_ops
@@ -41,7 +37,7 @@ def _c3rberus_once(args):
     down = [u for u, s in zip(("c3rberus-backend.service", "c3rberus-sliver.service"),
                               lines[:2]) if s != "active"]
     if not down:
-        return False                                           # units up, docs probe raced
+        return False
     log(f"RED WATCHDOG: c3rberus units down {down} — restarting")
     for u in down:
         _ssh(args, f"sudo -n systemctl restart {u}", timeout=120, check=False)
@@ -49,7 +45,6 @@ def _c3rberus_once(args):
 
 
 def check_once(args):
-    """One probe; returns True only when the loop was restarted (caller counts it)."""
     from scrim import red_link
     _c3rberus_once(args)
     unit = red_link.red_unit(args)
@@ -62,14 +57,14 @@ def check_once(args):
         return False
     lines = (r.stdout or "").split()
     if len(lines) < 2:
-        return False                       # ssh flaked; next tick will judge
+        return False
     state, age = lines[0], lines[1]
     try:
         age_s = int(age)
     except ValueError:
         age_s = -1
     if state == "active" and (age_s < 0 or age_s < STALE_AFTER_S):
-        return False                       # alive, or no state file to judge yet
+        return False
     log(f"RED WATCHDOG: unit {state}, world.json age {age_s}s — restarting {unit} "
         f"(event clock preserved)")
     try:
@@ -84,8 +79,6 @@ def check_once(args):
 
 
 def watch_loop(args, stop):
-    """Thread body alongside the scoreboard monitor; one restart per stall, checked
-    every CHECK_EVERY_S."""
     while not stop.wait(CHECK_EVERY_S):
         try:
             if check_once(args):

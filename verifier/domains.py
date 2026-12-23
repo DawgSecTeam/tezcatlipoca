@@ -1,5 +1,3 @@
-"""AD domain gate: DC serving the team domain, valid unique DomainSIDs, every member joined."""
-
 import json
 import shlex
 
@@ -45,16 +43,14 @@ def _kv(out):
 
 
 def _valid_domain_sid(sid):
-# S-1-5-21-<a>-<b>-<c> — a DOMAIN SID has exactly three sub-authorities and no
-#     trailing RID (an 8-part value is an account SID, not a domain SID).
+# S-1-5-21-<a>-<b>-<c> — a DOMAIN SID has exactly three sub-authorities and no trailing RID (an 8-part value is an account SID, not a domain SID).
     parts = (sid or "").split("-")
     return (len(parts) == 7 and sid.startswith("S-1-5-21-")
             and all(p.isdigit() for p in parts[3:]))
 
 
 def _member_trusted(job, kv, pcs_by_team):
-# True/False/None: does the team's DC hold a machine account for this member? False = self-reported
-#     joined but the DC holds no account (a dead trust, never a pass).
+# True/False/None: does the team's DC hold a machine account for this member? False = self-reported joined but the DC holds no account (a dead trust, never a pass).
     if job["role"] != "member" or not pcs_by_team:
         return None
     accounts = pcs_by_team.get(job["team_key"])
@@ -67,8 +63,6 @@ def _member_trusted(job, kv, pcs_by_team):
 
 
 def check_domains(comp_dir, teams, boxes, ctx=None):
-# Domain gate: per team the DC answers Get-ADDomain with a valid DomainSID and svc-support exists,
-#     and every member box is joined; DomainSIDs must be unique across teams (SKIP without domain_roles.json).
     roles_path = comp_dir / "domain_roles.json"
     if not roles_path.exists():
         print("  SKIP  — no domain_roles.json")
@@ -90,7 +84,6 @@ def check_domains(comp_dir, teams, boxes, ctx=None):
               + " (expected 'dc' or 'member')")
         return gate_fail("domains", "domain_roles.json has invalid role values")
     default_node = config.active().proxmox.node
-    # Box TYPES (boxes.json order = vmid order), not verify's per-team nakon machines.
     try:
         boxes = json.loads((comp_dir / "boxes.json").read_text())
     except (OSError, ValueError) as e:
@@ -120,8 +113,7 @@ def check_domains(comp_dir, teams, boxes, ctx=None):
     acct_label = ", ".join(expected_accts)
     from common.targets import load_targets, target_nodes
     box_nodes = target_nodes(comp_dir)
-    # The deploy's persisted plan, not last_octet: a platform whose box band is offset (gcp's
-    # engine owns each subnet's .2) has boxes one host later than boxes.json says.
+    # The deploy's persisted plan, not last_octet: a platform whose box band is offset (gcp's engine owns each subnet's .2) has boxes one host later than boxes.json says.
     platform = (estate_state.read_flat(comp_dir) or {}).get("platform") or "proxmox"
     box_ips = ({(t["team_key"], t["box_name"]): t["ip"]
                 for t in load_targets(comp_dir, teams, boxes)}
@@ -129,9 +121,6 @@ def check_domains(comp_dir, teams, boxes, ctx=None):
     ok = True
     domain_sids, machine_sids = {}, {}
 
-    # Work units in the serial loop's exact order (sorted teams, then `roles` order). Bounded by
-    # MAX_CONCURRENCY (8), not the per-box VM-work bound of 4: these are guest-agent calls on
-    # per-VM virtio-serial channels, not Proxmox tasks.
     jobs = []
     for team_key, team in sorted(teams.items()):
         ident = team["identifier"]
@@ -142,16 +131,13 @@ def check_domains(comp_dir, teams, boxes, ctx=None):
                 "name": name, "role": role,
                 "vmid": vm_id_for(ident, idx[name]),
                 "windows": is_windows_template(boxes[idx[name]].get("template") or ""),
-                # Satellite teams' VMs live on satellite hosts; the guest-agent channel is
-                # node-scoped, so a Windows probe on the engine's node always fails.
+                # Satellite teams' VMs live on satellite hosts; the guest-agent channel is node-scoped, so a Windows probe on the engine's node always fails.
                 "node": box_nodes.get((team_key, name)) or default_node,
             })
 
     def _probe(job):
-    # Returns an outcome instead of printing; the main thread aggregates in serial order.
         team_key, name = job["team_key"], job["name"]
         ident, domain = job["ident"], job["domain"]
-        # real comps always carry last_octet; the older verify fixtures do not
         ip = (box_ips.get((team_key, name))
               or f"192.168.{ident}.{boxes[idx[name]].get('last_octet', 0)}")
         box_user = (ctx or {}).get("box_username") or BOX_USERNAME_DEFAULT
@@ -163,7 +149,6 @@ def check_domains(comp_dir, teams, boxes, ctx=None):
                 timeout=timeout, user=box_user)
 
         if job["windows"]:
-            # gcp has no PVE guest agent: the deploy key over sshd is the box's channel.
             if gcp:
                 try:
                     r = ssh_windows(ctx, ip, win_ps, user=box_user, timeout=120)
@@ -201,8 +186,7 @@ def check_domains(comp_dir, teams, boxes, ctx=None):
                                                   timeout=60)
             return {"kv": _kv(out), "err": err or "", "info": [], "fail": ""}
         except Exception as agent_err:
-            # The PVE agent channel has a per-instance exec breaker that can stay tripped; Linux
-            # boxes are still reachable over gateway SSH — fall back before failing the gate.
+            # The PVE agent channel has a per-instance exec breaker that can stay tripped; Linux boxes are still reachable over gateway SSH — fall back before failing the gate.
             try:
                 kv = _kv(_ssh(realm_cmd, timeout=60).stdout)
                 if kv.get("JOINED") is None:
@@ -219,8 +203,6 @@ def check_domains(comp_dir, teams, boxes, ctx=None):
 
     probe_results = run_concurrent(jobs, _probe, max_workers=MAX_CONCURRENCY)
 
-    # DC-side trust map: a member can self-report joined while the DC's re-promoted AD holds NO
-    # machine account for it; the member-side probe cannot see that.
     pcs_by_team = {}
     for job, outcome in zip(jobs, probe_results):
         kv = outcome.get("kv") if isinstance(outcome, dict) else None

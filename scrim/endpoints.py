@@ -3,7 +3,6 @@ import os
 from scrim import llm_endpoints
 
 
-# per-team endpoint attrs come from --blue{N}-base-url/--blue{N}-model; shared fallback
 def blue_ep(args, n):
     base = getattr(args, f"blue{n}_base_url", None)
     if base:
@@ -12,18 +11,7 @@ def blue_ep(args, n):
 
 
 def api_key(base_url=None, local=None):
-    """The API key for an endpoint — resolved from the table, never invented.
-
-    A base_url naming a table entry that declares a key env MUST have that key in the
-    environment: a missing `TEZ_LITELLM_API_KEY` (the club gateway, and the local gateway that
-    also serves qwen) or `DEEPSEEK_API_KEY` raises here instead of degrading to the literal
-    "local" (which reached blue as a 401 on every cycle, and red as a bogus bearer token — an
-    "empty room" that looked like a working defense).
-
-    No base_url, or a host that is not in the table (operator-side llama.cpp / a tailnet LLM
-    host), uses `TEZ_SCRIM_API_KEY`, then `OPENROUTER_API_KEY`, then the literal "local" (a
-    local llama.cpp ignores whatever it is sent).
-    """
+    """Resolved from the table, never invented: a declared key env that is unset raises (degrading to "local" caused silent 401s)."""
     ep = llm_endpoints.lookup(base_url) if base_url else None
     if ep and ep.key_env:
         key = (os.environ.get(ep.key_env) or "").strip()
@@ -44,12 +32,10 @@ def api_key(base_url=None, local=None):
 
 
 def provider_key(base_url):
-    """The provider name blue's opencode.jsonc declares: the table's, else the local one."""
     return llm_endpoints.provider_name(base_url)
 
 
 def key_env_name(base_url):
-    """Env var blue must export for this endpoint; "" means operator-side (it has no key)."""
     return llm_endpoints.key_env(base_url)
 
 

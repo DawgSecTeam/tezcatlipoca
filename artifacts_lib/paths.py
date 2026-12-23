@@ -1,5 +1,3 @@
-"""Where a test folder lives and what it is called."""
-
 import json
 import time
 from pathlib import Path
@@ -13,13 +11,11 @@ _KEY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 
 
 def valid_test_key(key):
-    """A test-folder key is one path component (no separators, no `..`, no absolute path)."""
     return bool(key) and ".." not in str(key) and _KEY_RE.fullmatch(str(key)) is not None
 
 
 def artifacts_root(comp_dir):
-    # Gitignored deliberately: harvested reports quote flags and credentials. Never
-    # publish one into git — record recommendations in docs/known-issues.md instead.
+    # gitignored deliberately: harvested reports quote flags and credentials; never publish one into git — record recommendations in docs/known-issues.md instead
     return Path(comp_dir) / DIRNAME
 
 
@@ -34,7 +30,6 @@ def run_id_from_state(comp_dir):
 
 
 def next_run_key(comp_dir, run_id=None):
-    # Each harness run gets its own folder: one run's evidence never sits next to another's.
     base = test_key(comp_dir, run_id)
     if not (test_dir(comp_dir, base) / MANIFEST_NAME).exists():
         return base
@@ -57,8 +52,6 @@ def run_folders(comp_dir):
 
 
 def latest_run_key(comp_dir, run_id=None):
-    # Teardown knows the run id, not which folder the harness minted, so resolve
-    # from the folders; fall back to the base key.
     comp_dir = Path(comp_dir)
     want = run_id if run_id is not None else run_id_from_state(comp_dir)
     for d in run_folders(comp_dir):
@@ -72,8 +65,7 @@ def latest_run_key(comp_dir, run_id=None):
 
 
 def test_key(comp_dir, run_id=None, *, now=None):
-    # Teardown re-runs until clean, so the key must be stable per deploy: the untagged
-    # fallback comes from state mtime, which destroy never writes and deploy/resume does.
+    # teardown re-runs until clean, so the key must be stable per deploy: the untagged fallback comes from state mtime, which destroy never writes and deploy/resume does
     comp_dir = Path(comp_dir)
     run_id = run_id or run_id_from_state(comp_dir)
     if run_id:
@@ -86,7 +78,6 @@ def test_key(comp_dir, run_id=None, *, now=None):
         except OSError:
             continue
     if stamp is None:
-        # No deploy ever wrote state: comp_dir mtime, still stable across teardown re-runs.
         try:
             stamp = comp_dir.stat().st_mtime
         except OSError:
@@ -97,7 +88,6 @@ def test_key(comp_dir, run_id=None, *, now=None):
 
 
 def comp_name(comp_dir):
-# The Compfile's own `<id>` (line 1) when present — it can differ from the dir name.
     try:
         first = (Path(comp_dir) / "Compfile").read_text().splitlines()[0]
     except (OSError, IndexError):

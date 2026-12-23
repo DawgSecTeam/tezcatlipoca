@@ -1,6 +1,3 @@
-"""In-path firewall gate: after phase 5's cutover each team's traffic must still ride its
-firewall (the probes here are OS-agnostic)."""
-
 import json
 import subprocess
 
@@ -37,8 +34,6 @@ def _team_problems(ctx, tid):
 
 
 def check_firewall_in_path(ctx, comp_dir, teams):
-# GateResult: SKIP without an in_path firewall; FAIL on any per-team drift; SKIP when the engine
-#     can't be reached (an unrun check is not a pass).
     try:
         boxes = json.loads((comp_dir / "boxes.json").read_text())
     except (OSError, ValueError):

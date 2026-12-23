@@ -1,5 +1,3 @@
-"""Sliver C2: transport matrix, callback attribution and the client contract."""
-
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -78,7 +76,6 @@ def test_each_transport_keeps_its_own_callback_row_on_one_box():
     c = SliverClient(_cfg(), channel=FakeRpc(rows), now=lambda: 1001)
     assert set(c.callbacks_by_name()) == {
         "web01-150-mtls", "web01-150-http", "web01-150-dns"}
-    # the per-box view stays one freshest channel; the per-name view proves coverage
     assert c.callbacks()["web01-150"]["transport"] == "dns"
 
 
@@ -153,7 +150,6 @@ def test_the_payload_matrix_covers_every_transport_and_builds_beacons(tmp_path):
                if entry["transport"] in ("named-pipe", "tcp-pivot")
                or entry["kind"] == "beacon")
     assert any(entry["plant"] is True for entry in entries)
-    # One file per entry, and the payload bytes never ride the JSON manifest.
     for entry in entries:
         assert (Path(tmp_path) / entry["file"]).exists()
         assert "data" not in entry
@@ -173,7 +169,6 @@ def test_parallel_prep_splits_jobs_across_build_servers(tmp_path):
                           c2_builders=[main, extra])
     manifest = {"boxes": {}}
     cli._prep_sliver(ctx, main, Path(tmp_path), manifest, ["mtls"])
-    # 2 boxes x (session + beacon), split round-robin across the two servers
     assert len(manifest["boxes"]) == 4
     assert main.builds and extra.builds
     assert all(build[1] == "mtls" for build in main.builds + extra.builds)
@@ -198,9 +193,8 @@ def test_wg_builds_are_pinned_to_the_main_server(tmp_path):
     assert len(manifest["boxes"]) == 2
 
 
+# Transport validation is per-engine — Mythic's defaults are not Sliver's.
 def test_mythic_transports_are_validated_against_mythics_list():
-    """The Mythic prep command defaults to `http,webhook`; validating that against
-    Sliver's TRANSPORTS rejected the engine's own default before it could build."""
     import pytest
     from tlaloc import cli
     from tlaloc.errors import ConfigError
@@ -226,10 +220,8 @@ def test_release_listeners_gives_up_only_the_transport_jobs():
     assert calls == [("GetJobs", None), ("KillJob", 7)]
 
 
+# Build-only servers share the server database — reclaim the ports first or implants check in where nothing reads them.
 def test_the_main_server_reclaims_the_listeners_before_reconciling(monkeypatch):
-    """Build-only servers share the server database, so after a reboot one of them can
-    restore the persisted listeners before the main daemon does — and the implants that dial
-    it check in where nothing reads them. Reconciling has to take the ports back first."""
     from tlaloc.c2 import sliver as sl
 
     class Builder:
@@ -258,8 +250,6 @@ def test_the_main_server_reclaims_the_listeners_before_reconciling(monkeypatch):
     assert result["released"] == ["mtls"]
 
 def test_a_build_server_that_cannot_be_read_is_reported_not_logged(monkeypatch):
-    # The release path used to call `self.log(...)`, an EventLog object rather than a function:
-    # the first reset that hit a down build server died there instead of reconciling.
     from tlaloc.c2 import sliver as sl
 
     def boom(cfg, spec, log=None):
@@ -278,8 +268,7 @@ def test_a_build_server_that_cannot_be_read_is_reported_not_logged(monkeypatch):
 
 
 def test_the_callback_host_follows_the_platforms_engine_octet(tmp_path):
-    # gcp's fabric owns each subnet's .1; the engine — which DNATs callbacks to red01 — sits at
-    # .2. A matrix frozen against .1 dialled the VPC gateway and every check-in was lost.
+    # gcp's fabric owns each subnet's .1; the engine (DNATs callbacks to red01) sits at .2
     import types
     from tlaloc import cli
     from tlaloc.c2 import sliver as sliver_client

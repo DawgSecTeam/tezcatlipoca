@@ -20,18 +20,8 @@ RUNTIME_FILES = {
 }
 
 
+# Name the other ranges sharing this node; never refuse on their account — the loud listing traces a mid-event drop to the peer.
 def check_co_tenancy(args, comp):
-    """Name the other ranges sharing this node; never refuse the event on their account.
-
-    Concurrent ranges are a supported configuration, and the hazard that once justified a
-    refusal does not reproduce: two foreign ranges held 216h and 56h uptimes across three of
-    this node's deploys and teardowns, each of which applies the node's network config, and
-    lost nothing. The listing stays loud so that a range genuinely dropped mid-event can be
-    traced to the peer that did it. Per-run isolation does the real work (distinct vmids,
-    team identifiers and bridges, all preflight-gated), not a refusal here.
-    """
-    # A gcp range shares a project/zone, not a PVE node's bridges: the node-scoped check
-    # has no meaning there (and the cluster query cannot answer).
     try:
         if (core.read_state(comp) or {}).get("platform") == "gcp":
             log("co-tenancy check skipped (gcp range — no shared PVE node)")
@@ -74,7 +64,6 @@ def check_co_tenancy(args, comp):
 
 def stage_author(args):
     src = Path(args.from_template or DEFAULT_TEMPLATE)
-    # a bare NAME is a competition under the comps root, not cwd-relative
     if not src.is_absolute() and not src.is_dir():
         src = comps_root() / src
     if not src.is_dir():
@@ -134,7 +123,6 @@ def creds_from_files(comp):
 
 
 def set_red_clock(args):
-    # red's pushed clock is this run's event window; the deploy child inherits the env.
     minutes = getattr(args, "duration_min", None)
     if minutes:
         os.environ["TEZ_TLALOC_DURATION_MIN"] = str(int(minutes))
@@ -142,13 +130,7 @@ def set_red_clock(args):
 
 def stage_deploy(args, comp):
     set_red_clock(args)
-    # --comp-dir is the whole point of the dashboard's per-run workspace: the comp lives OUTSIDE
-    # the engine tree there, so a bare `--competition <dir name>` resolved under the comps root,
-    # found nothing, and scaffolded a NEW competition called "comp" instead of reusing this one
-    # (interactive prompt → EOFError). `--competition` carries the
-    # run's real comp id when the caller gave one (the workspace dir is just "comp").
     name = getattr(args, "competition", None) or comp.name
-    # Hold red during deploy so it only starts at T0 via start_red_director.
     cmd = [core.local_python(), "-u", "create-competition.py", "--competition", name,
            "--comp-dir", str(comp), "--teams", str(args.teams), "--yes", "--hold-start"]
     if getattr(args, "nodes", None):
@@ -165,13 +147,10 @@ def stage_deploy(args, comp):
             cmd += [flag, str(value)]
     if estate_state.read_flat(comp) is not None and args.resume:
         cmd += ["--from-phase", str(args.resume)]
-        # without the pass-through the harness accepted --force-resume while the deploy refused anyway
         if args.force_resume:
             cmd += ["--force-from-phase"]
     r = procs.run(cmd, cwd=core.REPO, timeout=6 * 3600, check=False)
     if args.run_dir:
-        # ALWAYS, success included: the deploy's phase log and template-reuse decisions live only
-        # here; stderr too — the phase-4 checkpoint SystemExit and phase-3 ssh timeout print only there
         (Path(args.run_dir) / "deploy.log").write_text(
             (r.stdout or "") + "\n=== STDERR ===\n" + (r.stderr or ""))
     for line in (r.stdout or "").splitlines()[-15:]:

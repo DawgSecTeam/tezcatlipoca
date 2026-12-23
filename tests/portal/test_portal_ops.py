@@ -1,5 +1,3 @@
-"""Portal deploy side (portal_ops): portal.json, private origin, bundle, phase-8 hook."""
-
 import contextlib
 import io
 import sys
@@ -53,7 +51,7 @@ class BuildConfig(unittest.TestCase):
     def test_boxes_per_team_with_os_and_firewall(self):
         cfg = _config()
         boxes = {b["name"]: b for b in cfg["teams"]["team1"]["boxes"]}
-        self.assertEqual(sorted(boxes), ["dc01", "fw01", "web01"])  # appliance left out
+        self.assertEqual(sorted(boxes), ["dc01", "fw01", "web01"])
         self.assertEqual(boxes["dc01"]["os"], "windows")
         self.assertEqual(boxes["web01"]["os"], "linux")
         self.assertTrue(boxes["fw01"]["firewall"])
@@ -65,8 +63,7 @@ class BuildConfig(unittest.TestCase):
     def test_a_node_without_a_token_is_omitted(self):
         cfg = _config(tokens={})
         self.assertEqual(cfg["nodes"], {})
-        self.assertEqual(len(cfg["teams"]["team1"]["boxes"]), 3)  # still listed
-
+        self.assertEqual(len(cfg["teams"]["team1"]["boxes"]), 3)
 
 
 def _probe_config(nodes=("pve-a", "pve-b")):
@@ -82,7 +79,7 @@ class ProbeArgs(unittest.TestCase):
         args = portal_ops.check_args("probe", PROBE_TEAMS, "admin", _probe_config())
         self.assertEqual({s["node"] for s in args["node_samples"]}, {"pve-a", "pve-b"})
         self.assertEqual(args["missing_nodes"], [])
-        self.assertEqual(len(args["relay_targets"]), 2)  # default 1: per-node pass unchanged
+        self.assertEqual(len(args["relay_targets"]), 2)
 
     def test_a_node_without_a_box_is_reported_not_skipped(self):
         args = portal_ops.check_args("probe", PROBE_TEAMS, "admin",
@@ -115,7 +112,6 @@ class Bundle(unittest.TestCase):
         self.assertEqual(members[".env"].mode, 0o600)
         self.assertEqual(members["portal.json"].mode, 0o600)
         self.assertEqual(members["portal-auth.conf"].mode, 0o600)
-        # Source only: the image runs `npm ci` + `vite build` itself.
         self.assertFalse(any("node_modules" in n or "/dist/" in n or "__pycache__" in n
                              for n in members))
 
@@ -131,8 +127,7 @@ def test_private_origin_gets_its_own_secret():
 # deploy_portal is opt-in and must never fail the deploy
 class DeployHook(unittest.TestCase):
     def setUp(self):
-        # Phase 8 fingerprints the restore point it just took; that is not what the hook is under
-        # test for, and the probes reach the hypervisor.
+        # Phase 8 fingerprints the restore point itself; not under test here and the probes reach the hypervisor
         self.enterContext(patch("deploy_lib.phases._snapshots.record_fingerprint"))
 
     def _ctx(self, d, compfile):
@@ -176,7 +171,7 @@ class DeployHook(unittest.TestCase):
         class Ctx:
             from_phase, comp_dir, scoring_ip = 1, Path("/nonexistent"), "10.0.0.9"
             teams, admin_password, injects = {}, "a", []
-            boxes, box_creds = [], {}  # falsy: the event.conf drift branch is not under test here
+            boxes, box_creds = [], {}
             all_targets, engine_vmid, node = [], 1000, "pve"
             state = {"seeded": True, "engine_unpaused": True}
 

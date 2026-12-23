@@ -1,6 +1,3 @@
-"""Comp-dir resolution: the comps farm is symlinks into a data dir, but scaffolding must never
-be written through a link, and a relative root must not depend on the caller's cwd."""
-
 import sys
 import tempfile
 import unittest

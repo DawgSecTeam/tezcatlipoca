@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""test-artifacts.py — read, inspect and repair per-run test artifact folders."""
 
 import argparse
 import sys

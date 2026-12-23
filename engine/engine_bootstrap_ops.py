@@ -1,5 +1,3 @@
-"""Scoring-engine bootstrap: Quotient clone/install, firewall + healthcheck, .env push."""
-
 import base64
 import re
 import shlex
@@ -17,7 +15,6 @@ from estate import config
 
 
 def _clone_quotient_cmd(quotient_ref):
-# A 40-hex commit can't be `git clone --branch`ed, so it goes through fetch + checkout.
     url = "https://github.com/dbaseqp/Quotient.git"
     ref = (quotient_ref or "").strip()
     if re.fullmatch(r"[0-9a-f]{40}", ref):
@@ -38,8 +35,7 @@ def _clone_quotient_cmd(quotient_ref):
             f"2>/dev/null || (cd /opt/quotient && sudo git submodule update --init --recursive)")
 
 
-# Upstream is unpushable, so every clone gets the inject-detail fix re-applied here. The
-# anchors are exact strings: a miss fails the build loudly rather than ship the bug.
+# Upstream is unpushable, so every clone gets the inject-detail fix re-applied; exact anchors fail the build loudly on a miss.
 _QUOTIENT_INJECTS_PY = r'''
 import pathlib, sys
 path = pathlib.Path(sys.argv[1])
@@ -75,24 +71,17 @@ def _patch_quotient_injects_cmd():
 
 
 def bootstrap_scoring_engine(ctx, postgres_password, redis_password, quotient_ref=None):
-    # Grow the root to the disk we sized before the packages/Docker/Quotient build.
     from guests.root_disk_ops import grow_root_command
     from common.utils import ctx_platform, dns_fix_cmd
     _run_engine_cmd(ctx, grow_root_command(), check=False, timeout=120,
                     step="grow engine root filesystem")
-    # Override baked-in 8.8.8.8 resolver so apt/git work on networks that filter public DNS.
     _run_engine_cmd(ctx, dns_fix_cmd(ctx_platform(ctx)), timeout=60, step="fix engine DNS")
-    # A flapping uplink makes apt give up inside one connection timeout; retries turn a blip
-    # into a slower step instead of a dead deploy (same symptom as the compose build).
     _run_engine_cmd(ctx, "printf 'Acquire::Retries \"5\";\\nAcquire::http::Timeout \"30\";"
                          "\\nAcquire::https::Timeout \"30\";\\n' | "
                          "sudo tee /etc/apt/apt.conf.d/99flaky-uplink >/dev/null",
                     timeout=30, step="apt retry policy")
     _retry_over_flaky_uplink(ctx, (
-        # unattended-upgrades holds the dpkg/archives locks past Lock::Timeout and re-fires
-        # mid-upgrade; stopping the units alone let apt-daily-upgrade spawn apt-get between
-        # the stop and our upgrade. So mask the units, kill their cgroups, poll until every
-        # lock is free, then upgrade before install.
+        # Mask and kill unattended-upgrades and poll until every dpkg/apt lock is free: stopping the units alone let apt-daily-upgrade spawn apt-get mid-upgrade.
         "sudo systemctl mask --now unattended-upgrades.service apt-daily.service "
         "apt-daily-upgrade.service apt-daily.timer apt-daily-upgrade.timer 2>/dev/null; "
         "sudo systemctl kill --kill-whom=all unattended-upgrades.service "
@@ -106,20 +95,15 @@ def bootstrap_scoring_engine(ctx, postgres_password, redis_password, quotient_re
         "sudo rm -f /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/cache/apt/archives/lock 2>/dev/null; "
         "sudo dpkg --configure -a 2>/dev/null; "
         "sudo DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 -f install -y 2>/dev/null; "
-        # Retry apt on transient connection resets mid-download.
         "ok=0; for i in 1 2 3; do "
         "  if sudo DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 update && "
         "     sudo DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 upgrade -y && "
         "     sudo DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 install -y --fix-missing "
-        # python3-paramiko is what the remote nakon deploy imports; baked in so a deploy
-        # never pip-installs into the engine's system python.
         "       docker.io git curl python3-pip python3-paramiko apt-cacher-ng; "
         "  then ok=1; break; fi; sleep 15; "
         "done; test \"$ok\" = 1"
     ), timeout=1800, step="install engine packages")
 
-    # apt-cacher-ng defaults to port 3142 on all interfaces; the boxes' gateway is the
-    # engine's team-NIC address, so no listener change is needed.
     print("  Enabling apt-cacher-ng (package mirror cache for team boxes)...")
     _run_engine_cmd(ctx, (
         "printf 'PassThroughPattern: ^(bugs\\\\.debian\\\\.org|changelogs\\\\.ubuntu\\\\.com):443$\\n' "
@@ -131,14 +115,11 @@ def bootstrap_scoring_engine(ctx, postgres_password, redis_password, quotient_re
     ), check=False, timeout=60, step="enable apt-cacher-ng")
 
     print("  Installing Docker Compose v2 plugin...")
-    # Write key with curl -o (not piped into tee) so a mid-download reset fails instead of leaving an empty key.
     _retry_over_flaky_uplink(ctx, (
         "set -e; "
-        # Skip if already present in the template to avoid unnecessary CDN fetches.
         "if sudo docker compose version >/dev/null 2>&1 && command -v growpart >/dev/null 2>&1; then "
         "  echo '  docker compose v2 already present'; exit 0; "
         "fi; "
-        # Prefer the distro archive package over Docker's CDN, which resets intermittently.
         "if sudo DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 install -y "
         "--fix-missing docker-compose-v2 >/dev/null 2>&1 && "
         "   sudo docker compose version >/dev/null 2>&1; then "
@@ -154,7 +135,6 @@ def bootstrap_scoring_engine(ctx, postgres_password, redis_password, quotient_re
         "echo \"deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] "
         "https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo \"$VERSION_CODENAME\") stable\" "
         "| sudo tee /etc/apt/sources.list.d/docker.list > /dev/null && "
-        # cloud-guest-utils provides growpart so the root fs expands into the 40 GB engine disk.
         "sudo apt-get update && sudo apt-get install -y docker-compose-plugin cloud-guest-utils"
     ), timeout=600, step="install docker compose v2 plugin")
 
@@ -177,7 +157,6 @@ def bootstrap_scoring_engine(ctx, postgres_password, redis_password, quotient_re
     push_quotient_env(ctx, postgres_password, redis_password)
 
     print("  Building Quotient Docker images...")
-    # Retry over flaky uplinks; only the first attempt passes --no-cache so retries reuse finished layers.
     _retry_over_flaky_uplink(ctx, "cd /opt/quotient && sudo docker compose build",
                              step="compose build", timeout=1800, first_flags=" --no-cache")
 
@@ -195,14 +174,6 @@ def _engine_mgmt_cidr(ctx):
 
 
 def range_firewall_rules(ctx=None):
-    """The engine's forwarding/ingress policy, one shell text used both immediately and by the timer.
-
-    Four classes of leak are closed here, all asserted again by the healthcheck: team-to-team
-    (existing), team-to-management/tailnet forwarding, blue-to-red (the red segment is an island
-    too, and the red-segment rules' own timer must not be its only drop), and source spoofing (a
-    team box sourcing the red segment). Ingress is a dedicated chain so Docker's own INPUT rules
-    stay intact.
-    """
     mgmt = _engine_mgmt_cidr(ctx)
     return (
         "iptables -P FORWARD ACCEPT\n"
@@ -213,8 +184,7 @@ def range_firewall_rules(ctx=None):
         "iptables -I FORWARD 1 -s 192.168.0.0/16 -d 10.0.0.0/8 -j DROP\n"
         "iptables -C FORWARD -s 192.168.0.0/16 -d 100.64.0.0/10 -j DROP 2>/dev/null || "
         "iptables -I FORWARD 1 -s 192.168.0.0/16 -d 100.64.0.0/10 -j DROP\n"
-        # Blue -> red is dropped here as well as in the red chain: that chain is rebuilt
-        # by red01's own 30s timer, and a dead/absent red timer must not reopen it.
+        # Blue -> red is dropped here as well as in the red chain: a dead/absent red01 timer must not reopen it.
         f"iptables -C FORWARD -s 192.168.0.0/16 -d {RED_SEGMENT_SUBNET} -j DROP 2>/dev/null || "
         f"iptables -I FORWARD 1 -s 192.168.0.0/16 -d {RED_SEGMENT_SUBNET} -j DROP\n"
         # A team box must not source the red segment: the kernel's loose rp_filter=2 allows it.
@@ -238,9 +208,6 @@ def range_firewall_rules(ctx=None):
 
 
 def _install_firewall_and_healthcheck(ctx):
-    # gcp: the fabric drops egress whose source the NIC does not own, so Quotient's
-    # containerized checks need their team-bound egress masked as the engine (live
-    # gcp-acc21: every SMTP check timed out with :25 reachable from the engine host).
     gcp_egress = gcp_docker_egress_pair((ctx or {}).get("platform") or "proxmox")
     print("  Restoring network forwarding rules after Docker start...")
     acng_guard = (
@@ -263,8 +230,6 @@ def _install_firewall_and_healthcheck(ctx):
     immediate_b64 = base64.b64encode(immediate_script.encode()).decode()
     _run_engine_cmd(ctx, (
             f"echo '{immediate_b64}' | base64 -d | sudo bash && "
-            # MaxSessions 64 for the operator's ControlMaster multiplexing: every per-box
-            # ProxyCommand shares one engine connection and the default 10 throttles it.
             "sudo sed -i -e 's/^#*AllowTcpForwarding.*/AllowTcpForwarding yes/' "
             "-e 's/^#*MaxSessions.*/MaxSessions 64/' "
             "-e 's/^#*MaxStartups.*/MaxStartups 30:30:100/' /etc/ssh/sshd_config && "

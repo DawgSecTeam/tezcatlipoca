@@ -16,7 +16,6 @@ LINUX_STEMS = [
     "udev", "rsyslogd", "logrotate", "systemd-tmpfiles", "dbus-broker", "cups",
 ]
 
-# Invented stems only: none may collide with a real Microsoft service.
 WIN_STEMS = [
     "hvdiag", "csreport", "wmitrace", "devnode", "pwrshift", "sysvault",
     "regpoll", "shdwcopy", "netshield", "perfhub", "winsvc", "drvstore",
@@ -37,8 +36,7 @@ SUFFIX_POOL = [
 ]
 SUFFIX_SET = set(SUFFIX_POOL)
 
-# Accounts are svc-<label>: no pool word may collide with a credlist name
-# (svc-backup must stay rotatable) or appear as filler in a description or path.
+# Accounts are svc-<label>: no pool word may collide with a credlist name (svc-backup must stay rotatable) or appear as filler in a description or path.
 STEMS = set(LINUX_STEMS) | set(WIN_STEMS)
 ACCOUNT_LABELS = STEMS | SUFFIX_SET
 
@@ -52,8 +50,7 @@ def mode_from_cfg(cfg):
 
 
 def is_planted_account(user):
-    """A planted svc-* account, never a credlist one; a stem may itself contain
-    a hyphen, so every split of the label is checked."""
+    """A planted svc-* account, never a credlist one; a stem may contain a hyphen, so every split of the label is checked."""
     user = (user or "").strip()
     if not user.startswith("svc-"):
         return False
@@ -130,16 +127,13 @@ def _labels_for(world, pool, roles, mode, rng):
     return [f"{stem}-{s}" for s in _draw_suffixes(world, roles, rng)]
 
 
-# Roles share namespaces (three files in /etc/cron.d, three units in one):
-# every draw must give each role a DISTINCT label.
 LINUX_ROLES = ("unit", "timer", "decoy", "cron", "reaper", "clean", "user",
                "keyid", "profile", "hider", "bait")
 
 WINDOWS_ROLES = ("run_value", "task", "log_task", "user", "service", "wmi", "decoy",
                  "share")
 
-# Where spawned Windows payloads/scripts live. One fixed folder (ProgramData) is a
-# free IOC for blue; the plant draws a different root per box/plant.
+# Where spawned Windows payloads/scripts live: one fixed folder (ProgramData) is a free IOC for blue, so the plant draws a different root per box/plant.
 WIN_PAYLOAD_ROOTS = [
     "C:\\ProgramData",
     "C:\\Program Files",
@@ -175,8 +169,6 @@ def linux_names(world, rng=None, mode=MODE_FULL):
         "log_cleanup": f"/etc/cron.d/{clean}",
         "decoy_unit": f"{decoy}.service",
         "decoy_path": f"/opt/{decoy}/{decoy}.sh",
-        # hider and bait carry distinct labels: a box wearing both persist
-        # families must not have one plant overwrite the other's directory.
         "hider_dir": f"/usr/lib/.{hider}",
         "hider_so": f"/usr/lib/.{hider}/lib{hider}.so",
         "hider_conf": f"/etc/.{hider}.conf",
@@ -211,14 +203,12 @@ def windows_names(world, rng=None, mode=MODE_FULL):
     }
 
 
-# Port-block names are drawn per activation so the undo recipe names THIS
-# block's table/rule — a second block on one box cannot collide with the first.
+# Port-block names are drawn per activation so the undo recipe names THIS block's table/rule — a second block on one box cannot collide with the first.
 BLOCK_ROLES_LINUX = ("table", "chain")
 BLOCK_ROLES_WINDOWS = ("rule",)
 
 
 def _nft_safe(word):
-    """nft identifiers are [A-Za-z0-9_]; a hyphenated stem is a syntax error."""
     return re.sub(r"[^A-Za-z0-9_]", "_", word or "")
 
 

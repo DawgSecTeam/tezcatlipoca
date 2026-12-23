@@ -1,5 +1,3 @@
-"""Jump isolation content: team->management is dropped and source spoofing is refused."""
-
 import sys
 import unittest
 from pathlib import Path
@@ -23,7 +21,6 @@ class JumpIsolationTest(unittest.TestCase):
                           self.rules)
 
     def test_management_lan_has_no_forward_accept_to_a_team(self):
-        # Only the TCPMSS clamp may reference mgmt->team; there must be no ACCEPT for it.
         for line in self.rules.splitlines():
             if "-A FORWARD" in line and "ACCEPT" in line and "192.168.10" in line:
                 self.assertNotIn("-s 10.0.0.0/24", line, line)

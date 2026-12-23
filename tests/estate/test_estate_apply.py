@@ -1,5 +1,3 @@
-"""estate.apply: the estate component's creators, against a fake Proxmox API."""
-
 import re
 import sys
 import tempfile
@@ -18,13 +16,11 @@ NODE = "pve"
 
 
 class FakePVE:
-    """A Proxmox API stand-in: VM list, network list, VM configs, and call capture."""
 
     def __init__(self, vms=None, networks=None, configs=None, cluster_guests=None):
         self.vms = vms or []
         self.networks = networks or []
         self.configs = configs or {}
-        # Everything /cluster/resources sees: LXC containers and sibling-node guests too.
         self.cluster_guests = cluster_guests or []
         self.calls = []
 
@@ -56,7 +52,6 @@ class FakePVE:
         if tail == "clone" and method == "POST":
             self.vms.append({"vmid": data["newid"], "name": data["name"], "status": "stopped",
                              "tags": ""})
-            # A clone inherits the source's disk; model one so sizing is exercised.
             self.configs[data["newid"]] = {
                 "description": data.get("description") or "",
                 "scsi0": f"hdd:vm-{data['newid']}-disk-0,size=10G",
@@ -83,7 +78,6 @@ class FakePVE:
         raise AssertionError(f"unexpected call {method} {path}")
 
     def config_write(self, vmid):
-        """The config PUTs applied to vmid, merged in order."""
         merged = {}
         for method, path, data in self.calls:
             if method == "PUT" and path.endswith(f"/qemu/{vmid}/config"):
@@ -107,9 +101,7 @@ class Base(unittest.TestCase):
         self.state = EstateState.load(Path(self.tmp.name))
         self.ownership = Ownership("scrim-one", "run-abc123")
         self.fake = FakePVE()
-        # Each module binds proxmox_api into its own namespace, so patching infra.client
-        # alone would leave estate.apply / infra.lifecycle / infra.ownership calling the
-        # real API (docs/tests.md § Patching).
+        # Each module binds proxmox_api into its own namespace; patch every binding or the real API gets called.
         for owner in (estate_apply, ownership_ops, lifecycle, client):
             patcher = mock.patch.object(owner, "proxmox_api", side_effect=self.fake)
             patcher.start()
@@ -121,20 +113,14 @@ class Bridges(Base):
         created = estate_apply.create_bridge(self.state, NODE, "vmbr120", comment="team 120")
         self.assertTrue(created)
         post = [c for c in self.fake.calls if c[0] == "POST" and c[1].endswith("/network")]
-        # No bridge_ports: PVE's parameter is the port LIST and it resolves every entry as
-        # an existing interface, so "none" (the file spelling) 500s with "unable to find
-        # bridge port 'none'" on real hardware caught live. An empty
-        # list is expressed by omitting the key.
+        # No bridge_ports key: PVE resolves every entry as an existing interface, so "none" 500s; omitting the key is the empty list.
         self.assertNotIn("bridge_ports", post[0][2])
         self.assertEqual(post[0][2]["iface"], "vmbr120")
-        # POST stages, PUT applies — a VM must not be attached to a staged bridge.
         self.assertIn(("PUT", f"/nodes/{NODE}/network", None), self.fake.calls)
         recorded = self.state.resources(kind="bridge")
         self.assertEqual([r["name"] for r in recorded], ["vmbr120"])
 
     def test_adopts_a_bridge_its_own_competition_made_under_an_earlier_run(self):
-        # The retry after a failed deploy meets this competition's bridge from the run that
-        # died; refusing it made destroy-everything the only way forward.
         self.fake.networks.append({"iface": "vmbr120", "type": "bridge",
                                    "comments": "tezcatlipoca comp-scrim-one run-older"})
         created = estate_apply.create_bridge(self.state, NODE, "vmbr120",
@@ -175,8 +161,6 @@ class Engine(Base):
         self.assertIn("run-abc123", config["tags"])
 
     def test_the_management_nic_uses_the_resolved_bridge(self):
-        # An estate whose management L2 is not vmbr0 (the cyber range's is vmbr100) used to
-        # get VMs attached to vmbr0 — a bridge the node may not even have.
         self._create(mgmt_bridge="vmbr100")
         config = self.fake.config_write(1300)
         self.assertEqual(config["net0"], "virtio,bridge=vmbr100")
@@ -184,8 +168,6 @@ class Engine(Base):
 
 
     def test_the_red_segment_nic_appends_after_the_transits(self):
-        # The private red bridge is the range's own L2: without it red01's segment gateway
-        # (10.200.0.1) is ambiguous with every other range's on the shared management L2.
         self._create(transit_identifiers=["120"], red_bridge="vmbrRabc12345")
         config = self.fake.config_write(1300)
         self.assertEqual(config["net4"], "virtio,bridge=vmbrRabc12345")
@@ -232,8 +214,6 @@ class TeamBox(Base):
 
 
     def test_a_container_holding_the_vmid_refuses_before_the_gc(self):
-        # F-060 residual: LXC containers and sibling-node guests share the vmid
-        # namespace and the storage pools; their volumes are never collected.
         self.fake.cluster_guests.append({"vmid": 1401, "node": "other",
                                          "type": "lxc", "name": "someone-elses-ct"})
         with self.assertRaises(Refusal) as caught:
@@ -269,8 +249,7 @@ class Idempotency(Base):
                                      ssh_public_key="ssh-ed25519 AAAA")
         self.assertEqual([c for c in self.fake.calls if c[1].endswith("/clone")], [])
         self.assertEqual(self.state.resources(kind="team_box")[0]["vmid"], 1401)
-        # Adoption still starts the VM: a run that died after the config PUT must not
-        # resume onto a stopped box.
+        # Adoption still starts the VM: a run that died after the config PUT must not resume onto a stopped box.
         self.assertTrue([c for c in self.fake.calls
                          if c[1] == f"/nodes/{NODE}/qemu/1401/status/start"])
 

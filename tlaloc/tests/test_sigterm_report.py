@@ -1,5 +1,3 @@
-"""SIGTERM ends tlaloc's loop promptly and writes report.md before exiting."""
-
 import os
 import signal
 import threading

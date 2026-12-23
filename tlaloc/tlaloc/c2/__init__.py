@@ -1,5 +1,3 @@
-"""C2 abstraction: Sliver by default (Mythic remains selectable), one interface for everything above it."""
-
 from ..errors import C2Error
 from .mythic import DEFAULT_TRANSPORTS, MythicClient  # noqa: F401
 from .sliver import (DEFAULT_PORTS, PIVOT_TRANSPORTS, TRANSPORTS, FakeSliver,
@@ -11,4 +9,4 @@ __all__ = ["SliverClient", "MythicClient", "C2Error", "DEFAULT_TRANSPORTS",
 
 
 class FakeMythic(FakeSliver):
-    """Backwards-compatible alias: the old in-memory stand-in is the same shape."""
+    pass

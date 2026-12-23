@@ -8,16 +8,12 @@ from scrim.core import log
 from scrim.runfiles import ALERTS_FILENAME
 
 
-# Consecutive from-red01 LLM probe failures before the harness tries to rescue red.
-# MONITOR_INTERVAL (300s) per tick: one blip must not trigger a restart that drops a
-# tunnel red is mid-decision on, but silence this long is already the dress-rehearsal
-# failure mode (an event ran red-LLM-less because a dead `ssh -R` went unnoticed).
+# Consecutive probe failures before rescue: one blip must not drop a tunnel red is mid-decision on.
 RED_LLM_FAIL_THRESHOLD = 3
 
 
 
 
-# endpoint -> {"since": first_failure_ts|None, "failures": int, "restarted": bool}
 _llm_watch = {}
 
 
@@ -25,9 +21,6 @@ def alerts_path(run_dir):
     return Path(run_dir) / "evidence" / ALERTS_FILENAME
 
 
-# durable because a lone log() line was the entire record of red spending an event
-# LLM-less (dress rehearsal): stdout scrolls away and the post-hoc report never reads
-# it; alerts land in the run dir where the report can count and print them
 def write_alert(run_dir, kind, detail, **fields):
     path = alerts_path(run_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -39,9 +32,7 @@ def write_alert(run_dir, kind, detail, **fields):
     return rec
 
 
-# only a run with a managed reverse tunnel is rescuable here: with a direct (openrouter)
-# endpoint the path is red01's own egress, there is nothing local to respawn — say so
-# instead of pretending to have acted
+# Only a managed reverse tunnel is rescuable; a direct endpoint is red01's own egress — say so.
 def restart_red_llm_tunnel(args):
     tunnel = getattr(args, "red_tunnel", None)
     if not hasattr(tunnel, "restart"):
@@ -54,9 +45,6 @@ def restart_red_llm_tunnel(args):
     return f"reverse tunnel respawned (red01 localhost:{tunnel.remote_port})"
 
 
-# per-endpoint hysteresis: a single blip only logs, RED_LLM_FAIL_THRESHOLD consecutive
-# failures trigger ONE tunnel restart + a durable alert, and recovery clears the episode
-# so a later outage can be rescued again
 def red_llm_watch(args, t_plus):
     url = red_link.red_llm_url(args)
     st = _llm_watch.setdefault(url, {"since": None, "failures": 0, "restarted": False})

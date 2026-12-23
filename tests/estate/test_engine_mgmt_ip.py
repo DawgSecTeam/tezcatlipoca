@@ -1,5 +1,3 @@
-"""The engine mgmt-IP preflight."""
-
 import io
 import contextlib
 import os
@@ -35,7 +33,6 @@ class _Cluster:
 
 def _gate(vms, api, ip, engine_vmid=2400, node="proxmox", ours_tags=None, explicit=None,
           auto=False):
-    # A previous test may have activated a per-node override on the process config.
     from estate import config
     config.reset()
     env = dict(os.environ)
@@ -77,8 +74,6 @@ class UnverifiableIsNotFree(unittest.TestCase):
 
 
 class EngineIpSelection(unittest.TestCase):
-# The engine band's unattended selector mirrors red01's: lowest address nobody answers or
-# claims, and NO selection at all while a running guest cannot be asked.
 
     def setUp(self):
         from estate import config
@@ -123,8 +118,7 @@ class EngineIpSelection(unittest.TestCase):
 
 
 class AutoSelectedIsNotAnOperatorPin(unittest.TestCase):
-# An auto-selected address was proven free when chosen, but it is not an operator pin:
-# an incomplete gate scan must still refuse it.
+# An auto-selected address is not an operator pin: an incomplete gate scan must still refuse it.
 
     def test_auto_selected_ip_is_refused_when_a_guest_is_unverifiable(self):
         vms = [_vm(1100, "pve", "quotient-engine")]
@@ -142,7 +136,6 @@ class AutoSelectedIsNotAnOperatorPin(unittest.TestCase):
 
 
 class SelfCollisionsAreNotForeign(unittest.TestCase):
-    # Regression guard: a retry meets its own leftovers, which phase 1 recycles.
 
     def test_our_own_engine_vmid_is_skipped(self):
         vms = [_vm(2400, "proxmox", "engine")]
@@ -156,10 +149,7 @@ class SelfCollisionsAreNotForeign(unittest.TestCase):
         self.assertIn("is free", out)
 
     def test_a_failed_builds_template_leftover_is_not_a_squatter(self):
-        # The engine-template slot's build VM boots on the planned mgmt IP and phase 2 reclaims
-        # it; counting it as a squatter made one failed build refuse every later deploy with
-        # "pick another TEZ_ENGINE_MGMT_IP" while check_collisions offered it as reclaimable.
-        # An unconverted clone wears the base image's tags — no comp tag of ours.
+        # The template-slot build VM boots on the planned mgmt IP and phase 2 reclaims it — not a squatter; an unconverted clone wears only the base image's tags.
         vms = [_vm(2540, "proxmox", "engine-template", tags="tezcatlipoca")]
         out = _gate(vms, _Cluster({2540: ["10.0.0.250"]}), "10.0.0.250",
                     ours_tags={"tezcatlipoca", "comp-ours"})

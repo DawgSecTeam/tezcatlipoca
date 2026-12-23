@@ -1,5 +1,3 @@
-"""A pause request holds a deploy at a phase boundary until the request file is deleted."""
-
 import json
 import os
 import sys
@@ -17,8 +15,6 @@ from deploy_lib import pause, runner  # noqa: E402
 
 
 class StubCtx:
-    """The sequencer's whole view of a DeployContext: state, checkpoints, the phase list."""
-
     def __init__(self, comp_dir, from_phase=1, state=None):
         self.comp_dir = comp_dir
         self.comp_name = comp_dir.name
@@ -66,8 +62,6 @@ class PauseAtBoundary(unittest.TestCase):
             os.environ["TEZ_PAUSE_FILE"] = self._env
 
     def _held(self, phases, ctx, body):
-        """Run the pipeline on a thread under the stub phases and always join it before the
-        patches come off: a parked thread left alive would wake up on the REAL phases."""
         with dpatch("PHASES", tuple(phases)), dpatch("connect_estate"):
             thread = threading.Thread(target=runner.run_pipeline, args=(ctx,))
             thread.start()
@@ -93,7 +87,7 @@ class PauseAtBoundary(unittest.TestCase):
 
         def phase2(ctx):
             calls.append(("phase", 2))
-            self.request.touch()          # the operator asks while phase 2 is running
+            self.request.touch()
 
         phases[1] = phase2
         ctx = StubCtx(self.comp_dir)
@@ -103,7 +97,7 @@ class PauseAtBoundary(unittest.TestCase):
             ran_at_hold.append([c[1] for c in calls if c[0] == "phase"])
 
         self._held(phases, ctx, body)
-        self.assertEqual(ran_at_hold, [[1, 2]])          # nothing past the boundary ran
+        self.assertEqual(ran_at_hold, [[1, 2]])
         self.assertEqual([c[1] for c in calls if c[0] == "phase"], list(range(1, 9)))
         self.assertNotIn("paused_after_phase", ctx.state)
         self.assertNotIn("paused_after_phase", _on_disk(ctx))
@@ -113,7 +107,7 @@ class PauseAtBoundary(unittest.TestCase):
 
     def test_an_unset_control_path_is_a_no_op_for_manual_deploys(self):
         os.environ.pop("TEZ_PAUSE_FILE", None)
-        self.request.touch()                              # a stray file must not hold a hand-run
+        self.request.touch()
         ctx = StubCtx(self.comp_dir)
         pause.pause_at_boundary(ctx, 3)
         self.assertNotIn("paused_after_phase", ctx.state)

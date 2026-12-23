@@ -1,5 +1,3 @@
-"""Fail-loud routing convergence gate; the static routes themselves are written by the team-NIC netplan step from satellite_routes."""
-
 import time
 
 from common.ssh_ops import ssh_on_gateway

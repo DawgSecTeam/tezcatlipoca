@@ -1,5 +1,3 @@
-"""task_channel — run one command through the C2 channel."""
-
 from ..errors import PolicyError
 from .base import Effect, Result, register
 
@@ -81,16 +79,13 @@ class TaskChannel(Effect):
                              f"{outcome.get('detail') or 'task completed'}"),
                         data={"task_id": outcome.get("task_id"), "output": output,
                               "intent": intent, "box_id": box_id},
-                        # installed= means the task ran, not that it succeeded: a failed
-                        # task can still have touched the box, so it is never gated on ok.
+                        # installed= means the task ran, not that it succeeded: a failed task can still have touched the box, so it is never gated on ok.
                         installed=bool(outcome.get("task_id")))
-        # service= is only the claim: impact records only when the task succeeded
-        # AND the classifier says takedown.
+        # service= is only the claim: impact records only when the task succeeded AND the classifier says takedown.
         if ok and intent == "takedown" and params.get("service"):
             result.impact = {"ip": ip, "service": params["service"], "mode": "c2_task",
                              "detail": f"via C2: {command[:120]}"}
-        # A C2 command's mutations are not derivable from the box, so the recipe
-        # names the exact text that ran.
+        # A C2 command's mutations are not derivable from the box, so the recipe names the exact text that ran.
         if outcome.get("task_id"):
             result.restore = {"recipe": _undo_recipe(ctx, ip, command, params, ok, intent),
                               "secrets": None}

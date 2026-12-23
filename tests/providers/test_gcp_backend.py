@@ -1,7 +1,3 @@
-"""GCP provider backend: naming, image resolution, the network stack, restore points,
-teardown ownership verdicts and the preflight refusals — all against an in-memory
-compute API (no network, no mocks of internals beyond the gapi seam)."""
-
 import json
 import sys
 import tempfile
@@ -19,8 +15,6 @@ from providers.gcp.naming import LABEL_RANGE, LABEL_ROLE, LABEL_UNIT
 
 
 class FakeGcp:
-    """A synchronous, in-memory compute API: network/subnet/instance/image/address
-    collections with label filtering on list, and operations that answer DONE."""
 
     def __init__(self, project="t-proj", region="us-central1", zone="us-central1-a"):
         self.project, self.region, self.zone = project, region, zone
@@ -33,7 +27,6 @@ class FakeGcp:
         self.machine_image_quota = 100
         self.calls = []
 
-    # --- fake plumbing ---
     def _op(self):
         return {"status": "DONE", "selfLink": f"https://fake/{len(self.calls)}"}
 
@@ -45,7 +38,7 @@ class FakeGcp:
         params = params or {}
         p = path.split("compute/v1/", 1)[-1]
         ours = f"projects/{self.project}/"
-        if p.startswith(ours):              # our project's paths go bare (regions/…, global/…)
+        if p.startswith(ours):
             p = p[len(ours):]
         if method == "GET":
             return self._get(p, params)
@@ -140,7 +133,7 @@ class FakeGcp:
         if p == "global/firewalls":
             self.firewalls[data["name"]] = {"name": data["name"], **data}
             return self._op()
-        if p.startswith("global/firewalls/"):     # the converge PATCH per rule
+        if p.startswith("global/firewalls/"):
             name = p.rsplit("/", 1)[-1]
             self.firewalls[name] = {"name": name, **data}
             return self._op()
@@ -228,7 +221,6 @@ class FakeGcp:
                 out.append(info)
         return out
 
-    # --- helper seeds ---
     def add_instance(self, name, comp, run="", role=None, unit=None, status="RUNNING"):
         self.instances[name] = {
             "name": name, "status": status,
@@ -272,8 +264,7 @@ class GcpBase(unittest.TestCase):
         self.fake.add_image("ubuntu-2404-noble-amd64-v20261105", "", None)
         self.fake.images["ubuntu-2404-noble-amd64-v20261105"]["family"] = \
             "ubuntu-2404-lts-amd64"
-        # every module that binds gapi calls the fake through ITS own binding; gapi_all
-        # lives in client and resolves gapi there, so the client binding is patched too
+        # Every module binds gapi through its own binding; client resolves gapi there, so patch that binding too
         from providers.gcp import client as gcp_client
         for module in (compute, image_ops, instance_ops, network_ops, preflight, gcp_client):
             patcher = patch.object(module, "gapi", self.fake)
@@ -304,7 +295,7 @@ class ResolveBaseTest(GcpBase):
         self.assertIn("gcp.image_map", str(caught.exception))
 
     def test_family_resolves_to_newest_live_image(self):
-        self.fake.add_image("ubuntu-2404-lts-amd64-and-more-v20261101", "", None)  # older
+        self.fake.add_image("ubuntu-2404-lts-amd64-and-more-v20261101", "", None)
         self.fake.images["ubuntu-2404-lts-amd64-and-more-v20261101"] = {
             "name": "ubuntu-2404-lts-amd64-and-more-v20261101", "status": "READY",
             "labels": {}, "family": "ubuntu-2404-lts-amd64"}
@@ -332,14 +323,11 @@ class EnsureNetworkTest(GcpBase):
             "tz-c1-0e6474eb-net-mgmt", "tz-c1-0e6474eb-net-red",
             "tz-c1-0e6474eb-net-t101", "tz-c1-0e6474eb-net-t102"])
         self.assertIn("tz-c1-0e6474eb-fw-mgmt", self.fake.firewalls)
-        # red's ops rule: tlaloc stages over red01's EPHEMERAL public IP (SSH only,
-        # same operator sources as the engine's mgmt rule).
         self.assertIn("tz-c1-0e6474eb-fw-red-mgmt", self.fake.firewalls)
         self.assertEqual(self.fake.firewalls["tz-c1-0e6474eb-fw-red-mgmt"]["allowed"],
                          [{"IPProtocol": "tcp", "ports": ["22"]}])
         self.assertEqual(self.fake.firewalls["tz-c1-0e6474eb-fw-red-mgmt"]["targetTags"],
                          ["tz-red01"])
-        # no static reservation: the engine takes its EPHEMERAL address at create
         self.assertEqual(net["engine_public_ip"], "")
         self.assertEqual([r["name"] for r in document.resources("network")], [net["vpc"]])
 
@@ -355,10 +343,6 @@ class EnsureNetworkTest(GcpBase):
                          "the second pass must not create anything new")
 
     def test_the_engines_red_address_may_reach_red01_for_c2_callbacks(self):
-        # The callback path is box -> engine (DNAT) -> red01, and on gcp the engine SNATs
-        # it to its own red address; the reply cannot return through the engine because
-        # the fabric delivers subnet traffic directly. Without this allow, red01's
-        # default-deny dropped every check-in (live 2026-11-29: 6/6 boxes, no channel).
         document = _Document()
         network_ops.ensure_network(document, comp_name="c1", run_id="run-0e6474eb",
                                    team_identifiers=["101", "102"], red=True,
@@ -380,11 +364,6 @@ class EnsureNetworkTest(GcpBase):
 
 
 class EngineRouteTest(GcpBase):
-    """The via-engine default is a TEAM-tag route: scored boxes (no external IPs) route
-    through the engine; red01 — an ops box with its own 1:1 NAT — escapes it and rides
-    the VPC's implied internet route. Scoped in, its replies left through the engine,
-    whose MASQUERADE covers team subnets only, and every dial to red01's public IP
-    timed out (live, gcp-acc17)."""
 
     def _ensure(self, teams=("101",)):
         network_ops.ensure_engine_route(
@@ -421,7 +400,6 @@ class EngineRouteTest(GcpBase):
 
 
 class _Document:
-    """estate.state.EstateState against a tmp comp dir (the real document, no fake)."""
 
     def __init__(self, comp_dir=None):
         self._tmp = tempfile.TemporaryDirectory()
@@ -430,7 +408,6 @@ class _Document:
         self.document = state.EstateState.load(self._root)
         self.document.load = self.document.save
 
-    # estate-state API surface used by the network/teardown ops
     def record(self, *args, **kwargs):
         self.document.record(*args, **kwargs)
 
@@ -465,7 +442,6 @@ class RestorePointsTest(GcpBase):
         self.assertIn("tz-c1-0e6474eb-team1-web01-tz-base", self.fake.machine_images)
         self.assertEqual(self.fake.instances["tz-c1-0e6474eb-team1-web01"]["status"],
                          "RUNNING")
-        # the machine image carries this run's labels
         marks = pipeline.restore_points_list(self._ctx(), {"vm_name": "team1-web01",
                                                            "vmid": 1010})
         self.assertEqual(marks, {"tz-base"})
@@ -488,9 +464,6 @@ class DestroyEstateTest(GcpBase):
         return doc
 
     def test_an_unrecorded_labeled_instance_is_swept_before_the_network_tier(self):
-        # A crash between create and record leaves a live, labeled, INVISIBLE-to-the-
-        # inventory machine; its subnet refuses to die while it stands, and the
-        # machinery's sweep only ran after the estate step had already failed.
         comp, run = "c1", "run-0e6474eb"
         self.fake.add_instance("tz-c1-0e6474eb-loose-box", comp, run, unit=1234)
         self.fake.networks["tz-c1-0e6474eb"] = {
@@ -504,9 +477,6 @@ class DestroyEstateTest(GcpBase):
         self.assertTrue(any("swept instance tz-c1-0e6474eb-loose-box" in ln for ln in lines))
 
     def test_an_unrecorded_labeled_golden_image_is_swept_on_a_full_teardown(self):
-        # The build labels every golden image; a run whose document never recorded them
-        # leaked six of them past --full and the estate refused to verify clean (live
-        # 2026-11-29, scrim-one-gcp).
         comp, run = "c1", "run-0e6474eb"
         from common.constants import GOLDEN_TAG
         self.fake.add_image("tz-c1-0e6474eb-golden-web01-img", comp, run, GOLDEN_TAG)
@@ -519,8 +489,7 @@ class DestroyEstateTest(GcpBase):
         self.assertTrue(any("swept image" in ln and "golden" in ln for ln in lines))
 
     def test_an_orphan_boot_disk_is_swept_and_an_attached_one_is_left(self):
-        # A machine-image recreate leaves the previous boot disk behind under a suffixed
-        # name; ownership labels (A1) gate deletion so unlabeled/foreign disks are never swept.
+        # A recreate leaves the previous boot disk under a suffixed name; ownership labels gate deletion so foreign disks are never swept
         comp, run = "c1", "run-0e6474eb"
         self.fake.add_disk("tz-c1-0e6474eb-quotient-engine-phzf")
         self.fake.disks["tz-c1-0e6474eb-quotient-engine-phzf"]["labels"] = naming.labels(comp, run)
@@ -544,8 +513,7 @@ class DestroyEstateTest(GcpBase):
         self.assertTrue(any("still carries this run's labels" in p for p in problems))
 
     def test_a_network_delete_sweeps_this_runs_firewalls_first(self):
-        # GCP refuses to delete a network a firewall still references (live, gcp-acc's
-        # teardown stalled on fw-fw-t101-to-engine with everything else already gone).
+        # GCP refuses to delete a network a firewall still references, so this run's firewalls go first
         vpc = "tz-c1-0e6474eb"
         self.fake.networks[vpc] = {
             "name": vpc,
@@ -611,8 +579,6 @@ class DestroyEstateTest(GcpBase):
         self.fake.add_instance("tz-c1-0e6474eb-team1-web01", comp, run, unit=1010)
         doc = self._document_with_range(comp, run)
         summary = pipeline.destroy_estate(doc.document, full=False, log=lambda *_: None)
-        # kept, with a reason — teardown's step reads `r['reason']` off every entry, so a
-        # bare row fails the whole estate step with KeyError (live 2026-11-29).
         self.assertEqual([r["kind"] for r in summary["kept"]], ["engine_template"])
         self.assertTrue(all(r.get("reason") for r in summary["kept"]), summary["kept"])
         self.assertEqual(summary["skipped"], [])
@@ -648,8 +614,6 @@ class PreflightTest(GcpBase):
             preflight.run_capacity_preflight(self._ctx(boxes, {"team1": {"identifier": 101}}),
                                              Path(self.tmp.name), from_phase=1)
         text = str(caught.exception)
-        # Windows rides the startup-script boot channel — a windows box alone is not
-        # a matrix refusal (only the appliance tiers are).
         self.assertNotIn("w1", text)
         self.assertIn("f1", text)
         self.assertIn("u1", text)
@@ -668,8 +632,7 @@ class PreflightTest(GcpBase):
                                          Path(self.tmp.name), from_phase=1)
 
     def test_leftover_range_of_this_comp_refuses(self):
-        # A6: disjoint concurrent run_ids coexist, but an instance with no run label or
-        # colliding with our VPC prefix is refused.
+        # An instance with no run label or colliding with our VPC prefix is refused
         boxes = [{"name": "web01", "template": "base-ubuntu24.04-fix", "cpu": 1,
                   "memory_mb": 1024}]
         self.fake.add_instance("tz-c1-0e6474eb-team1-web01", "c1", "", unit=1010)
@@ -701,7 +664,6 @@ class PreflightTest(GcpBase):
             preflight._quota_gate({}, ctx)
 
     def _mixed_lineup(self):
-        # scrim-one-gcp's box sizes: 13 vCPUs across six boxes.
         return [{"name": "dc01", "template": "base-ubuntu24.04-fix", "cpu": 4,
                  "memory_mb": 6144},
                 {"name": "win02", "template": "base-ubuntu24.04-fix", "cpu": 4,
@@ -716,9 +678,6 @@ class PreflightTest(GcpBase):
                  "memory_mb": 4096}]
 
     def test_e2_family_quota_is_checked_at_the_peak_not_the_conservative_sum(self):
-        # The regional CPUS count (33 here) over-counts transient builds; the e2 family
-        # quota that creation actually bills against only hits 21 (13 boxes + engine 4 +
-        # red01 4). A 24-vCPU project must pass, or a real lineup is refused for nothing.
         self.fake.region_quotas["E2_CPUS"] = 24
         (Path(self.tmp.name) / "Compfile").write_text("name c1\nremote_access 0\n")
         preflight.run_capacity_preflight(
@@ -752,7 +711,6 @@ class HashLabelTest(GcpBase):
         stored = self.fake.images["tz-c1-0e6474eb-engine-img"]["labels"][image_ops.HASH_LABEL]
         self.assertEqual(len(stored), 63)
         self.assertEqual(stored, image_ops.hash_value(digest))
-        # the reuse compare goes through the same clamp, so stamps match expectations
         self.assertEqual(image_ops.image_hash(self.fake.images["tz-c1-0e6474eb-engine-img"]),
                          image_ops.hash_value(digest))
 
@@ -789,17 +747,13 @@ class ReclaimOursRefuseOthersTest(GcpBase):
         boxes = [{"name": "web01", "template": "base-ubuntu24.04-fix", "cpu": 1,
                   "memory_mb": 1024}]
         (Path(self.tmp.name) / "Compfile").write_text("name c1\nremote_access 0\n")
-        # our own crash leftover (state's run id), another comp's machine standing
         self.fake.add_instance("tz-c1-abc123-mine", "c1", "run-abc123", role="golden-build", unit=1010)
         self.fake.add_instance("tz-c2-42424-a-live", "c2", "run-00042424", unit=1030)
-        # run_capacity_preflight gates BEFORE the mint: ctx.run_id is empty, the
-        # persisted previous_state carries it
         self.assertEqual(
             preflight._leftover_gate({}, self._ctx(run="", prior={"run_id": "run-abc123"})),
             ["instance tz-c1-abc123-mine (run abc123)"])
 
     def test_the_leftover_gate_refuses_a_standing_range_of_another_run(self):
-        # A6: disjoint concurrent run_ids of the same competition coexist cleanly on GCP.
         self.fake.add_instance("tz-c1-abcd1234-live", "c1", "run-abcd1234", unit=1030)
         self.assertEqual(preflight._leftover_gate({}, self._ctx(run="run-9999")), [])
 
@@ -821,26 +775,21 @@ class CreateEngineTest(GcpBase):
         engine = "tz-c1-0e6474eb-quotient-engine"
         info = self.fake.instances[engine]
         nics = info["networkInterfaces"]
-        # NIC order is create order: mgmt (ephemeral public), team interface (.2 — the
-        # VCP owns .1), red interface (.2)
         self.assertEqual(len(nics), 3)
         self.assertEqual(nics[0]["networkIP"], network_ops.MGMT_ENGINE_IP)
         self.assertTrue(nics[0]["accessConfigs"][0].get("natIP"))
         self.assertEqual(nics[1]["networkIP"], "192.168.101.2")
         self.assertEqual(nics[2]["networkIP"], "10.200.0.2")
-        # the range's router: forwarding enabled, and the VPC default route lands here
         self.assertTrue(info["canIpForward"])
         route = self.fake.routes[f"tz-c1-0e6474eb-route-engine"]
         self.assertEqual(route["destRange"], "0.0.0.0/0")
         self.assertEqual(route["priority"], 900)
         self.assertIn("tz-c1-0e6474eb-quotient-engine", route["nextHopInstance"])
-        # ... while the ENGINE'S OWN egress rides a higher-priority TAGGED WAN route
-        # (next-hop instances are NOT exempt from their own routes)
+        # Next-hop instances are NOT exempt from their own routes — the engine's egress rides a tagged WAN route
         wan = self.fake.routes[f"tz-c1-0e6474eb-route-engine-wan"]
         self.assertEqual(wan["priority"], 800)
         self.assertEqual(wan["tags"], ["tz-engine"])
         self.assertIn("default-internet-gateway", wan["nextHopGateway"])
-        # the realized ephemeral address is the run's recorded mgmt identity
         self.assertEqual(ctx.engine_mgmt_ip, nics[0]["accessConfigs"][0]["natIP"])
         self.assertEqual(doc.document.data["identity"]["engine_mgmt_ip"],
                          ctx.engine_mgmt_ip)
@@ -849,28 +798,18 @@ class CreateEngineTest(GcpBase):
 
 class Red01UserDataTest(GcpBase):
     def test_team_and_transit_nets_route_via_the_red_segment(self):
-        # DHCP leaves red01 with no route for nets it does not sit on: without this
-        # pair the seed's dials left through the mgmt NIC (src 10.224.0.20) and
-        # fw-red-to-t<id> refused every one (live, gcp-acc19).
         data = pipeline._red01_user_data("KEY pub")
         self.assertIn("to: 192.168.0.0/16", data)
         self.assertIn("to: 172.31.0.0/16", data)
         self.assertEqual(data.count(f"via: {RED_SEGMENT_GW}"), 2)
         self.assertIn("netplan, apply", data)
-        # a real sudoers rule — `ALL:(ALL)` is a parse error cloud-init copies verbatim
         self.assertIn("sudo: ALL=(ALL) NOPASSWD:ALL", data)
-        # the fabric's second NIC must not gate the guest's boot (a stop/start hung it)
         self.assertIn("optional: true", data)
-        # the red-segment address arrives via DHCP (this file takes the NIC over from the
-        # image's wildcard); the routes point at the SUBNET gateway — the engine detour for
-        # red01's team traffic is a VPC nextHopInstance route, because a guest cannot use a
-        # peer as an on-link next hop
+        # Routes point at the SUBNET gateway: a guest cannot use a peer as an on-link next hop
         self.assertIn("dhcp4: true", data)
         self.assertNotIn("on-link: true", data)
-        # netplan 1.1.2 ignores `optional:`; the drop-in is what keeps wait-online off ens5
         self.assertIn("10-netplan-ens5.network.d/override.conf", data)
         self.assertIn("RequiredForOnline=no", data)
-        # the stock image bakes none of tlaloc's deps (the seed died on paramiko)
         self.assertIn("python3-paramiko", data)
         self.assertIn("python3-requests", data)
 
@@ -880,9 +819,6 @@ class TeamAddressTest(unittest.TestCase):
         from estate.engine_setup import netplan_yaml
         gcp = netplan_yaml(["101"], red_segment={"subnet": "10.200.0.0/24",
                                                  "gw": "10.200.0.2"}, platform="gcp")
-        # GCE leaves the box's NIC without an on-link route to its own subnet
-        # (VPC routes cross subnets on the fabric), so the engine writes /32s
-        # plus explicit per-subnet routes via itself.
         self.assertIn('192.168.101.2/32', gcp)
         self.assertIn('10.200.0.2/32', gcp)
         self.assertIn('to: 192.168.101.0/24', gcp)
@@ -908,30 +844,21 @@ class WindowsBootChannelTest(unittest.TestCase):
     def test_startup_script_carries_the_proxmox_bootstrap_contract(self):
         script = pipeline.windows_startup_script(("Web-Scripting-Tools",), "S3cretPW")
         self.assertIn('net user Administrator "S3cretPW"', script)
-        # defender: the uninstall AND the realtime scanners (they quarantine red's
-        # payloads on sight even while the uninstall pends a restart)
         self.assertIn("Uninstall-WindowsFeature -Name Windows-Defender", script)
         self.assertIn("DisableRealtimeMonitoring", script)
         self.assertIn("sc.exe config WinDefend start= disabled", script)
-        # RDP: the scored 3389 dial and every blue admin's mstsc
         self.assertIn("fDenyTSConnections -Value 0", script)
         self.assertIn("RemoteDesktop-UserMode-In-TCP", script)
-        # firewall profiles on BEFORE the sshd rule lands
         self.assertLess(script.index("Set-NetFirewallProfile"),
                         script.index("New-NetFirewallRule"))
-        # the marker is written before, and only when nothing pends a restart
         self.assertLess(script.rindex("Restart-Computer"), script.index("New-Item $marker"))
-        # the feature block retries the transient sharing violation and reads RestartNeeded
         self.assertIn("0x80070020", script)
         self.assertIn("RestartNeeded", script)
-        # The metadata header is `Metadata-Flavor` (hyphen). The old `MetadataFlavor`
-        # spelling got 403, so no user/key was created while sshd still came up and the
-        # marker was written — a box that answered the banner and refused every key.
+        # The metadata header is Metadata-Flavor (hyphen); the unhyphenated spelling gets 403
         self.assertIn("'Metadata-Flavor' = 'Google'", script)
         self.assertNotIn("MetadataFlavor", script)
         self.assertIn("ssh-keys metadata unavailable", script)
-        # A failed key sync must abort before the marker, or the next boot's guard
-        # suppresses the retry.
+        # A failed key sync must abort before the marker, or the next boot's guard suppresses the retry
         self.assertIn("ssh-key sync failed", script)
         self.assertIn("BUILTIN\\Administrators", script)
 
@@ -939,15 +866,10 @@ class WindowsBootChannelTest(unittest.TestCase):
         script = pipeline.windows_startup_script((), "pw")
         self.assertNotIn("Install-WindowsFeature", script)
         self.assertNotIn("Restart-Computer", script)
-        # the old empty-features shape emitted `if () {} else {}` — a PowerShell PARSE
-        # error that left the whole script (password, sshd, marker) unrun
         self.assertNotIn("if ()", script)
         self.assertIn("if (Test-Path $marker)", script)
 
     def test_bootstrap_waits_for_the_marker_through_the_gateway(self):
-        # The wait rides the engine gateway: team boxes carry no external IP on gcp and
-        # no firewall rule admits the operator to a team tag — the old direct-socket
-        # probe could never leave the driver host.
         import subprocess
         import types
         calls = []
@@ -972,9 +894,6 @@ class WindowsBootChannelTest(unittest.TestCase):
         self.assertEqual(calls[0][2], "boxuser")
 
     def test_a_silent_sysprep_hop_is_not_a_failure(self):
-        # A fresh clone's sshd accepts the TCP hop and then says nothing while specialize
-        # runs, so ssh raises TimeoutExpired — the wait's own subject, not a deploy failure
-        # (live 2026-11-29, scrim-one-gcp team1-win02).
         import subprocess
         import types
         hops = []
@@ -1027,16 +946,11 @@ class ConvergeRuleTest(GcpBase):
 
     def test_the_api_url_shape_of_the_network_is_not_drift(self):
         self._ensure()
-        # The API returns firewall.network as the FULL url where the profile carries
-        # the short project path; equality against it PATCHed every rule on every
-        # ensure_network pass (two per deploy).
         for fw in self.fake.firewalls.values():
             fw["network"] = (f"https://www.googleapis.com/compute/v1/"
                              f"projects/{self.fake.project}/{fw['network']}")
         before = len(self.fake.calls)
         self._ensure()
-        # the router's NAT PATCH is the adopt path on every pass; only FIREWALL
-        # patches would mean the url shape read as drift
         self.assertEqual(
             [c for c in self.fake.calls[before:]
              if c[0] == "PATCH" and "firewalls" in c[1]], [])
@@ -1073,7 +987,6 @@ class ServiceAccountTest(GcpBase):
         self.assertEqual(post["serviceAccounts"][0]["email"], account)
 
     def test_the_guest_scope_is_least_privilege_by_default(self):
-        # F-088: the old body attached the maximal cloud-platform scope unconditionally.
         account = "windows-guest@t-proj.iam.gserviceaccount.com"
         self.config.activate({"gcp.windows_service_account": account})
         creds = {"client_email": "sa@t-proj.iam.gserviceaccount.com", "project_id": "t-proj"}
@@ -1169,8 +1082,7 @@ class ResumeIdentityTest(GcpBase):
         identity.assert_called_once()
 
     def test_multi_node_flags_are_refused_by_name_on_gcp(self):
-        # F-090: silently deploying single-zone when a topology was requested is not
-        # fail-closed; the refusal names the flag(s).
+        # Silently deploying single-zone when a topology was requested is not fail-closed
         from deploy_lib.context import DeployContext
         from deploy_lib.placement import apply_engine_placement
         comp = Path(self.tmp.name)
@@ -1207,9 +1119,6 @@ class ResumeIdentityTest(GcpBase):
 
 class UnbootedGoldenTest(GcpBase):
     def test_a_dc_golden_is_cut_straight_from_the_base(self):
-        # domain_roles.json marks the box dc: the golden stays UNBOOTED (no instance,
-        # no plant) — the base image cut directly, so each team's clone specializes
-        # its own SID and the pre-domain stage promotes per team.
         import hashlib
         import types
         comp = Path(self.tmp.name)
@@ -1236,13 +1145,6 @@ class UnbootedGoldenTest(GcpBase):
 
 
 class LinuxGoldenPasswordTest(GcpBase):
-    """The golden's box user needs a PASSWORD before the plant.
-
-    nakon authenticates by password, and cloud-init's `plain_text_passwd` only applies to a
-    user cloud-init CREATES — the base images already carry box_username, so its shadow entry
-    stayed `*` and the plant died with "Authentication failed" (live 2026-11-29, scrim-one-gcp
-    web01). The proxmox golden flow sets it with chpasswd; gcp's did not.
-    """
 
     def test_the_golden_resets_the_box_password_before_the_plant(self):
         import hashlib
@@ -1282,8 +1184,6 @@ class LinuxGoldenPasswordTest(GcpBase):
                                        "tz-c1-0e6474eb-golden-web01", {"web01": {}},
                                        lambda *_: None)
         self.assertIn(("echo 'medic:S3cretPW' | sudo chpasswd", "medic"), ssh_commands)
-        # the clean hop must name the comp's box user too, and tolerate a base without
-        # cloud-init (the default 'ubuntu' does not exist on debian13-lite)
         clean = [c for c in ssh_commands if "cloud-init clean" in c[0]]
         self.assertEqual(clean[0][1], "medic")
         self.assertIn("command -v cloud-init", clean[0][0])
@@ -1291,8 +1191,6 @@ class LinuxGoldenPasswordTest(GcpBase):
 
 class MachineImageMarkTest(GcpBase):
     def test_a_replant_refreshes_the_mark_rather_than_409ing(self):
-        # GCE refuses a duplicate machine image name; the second win02 re-plant died there
-        # (live 2026-11-29) with the adopted instance's first tz-base mark still present.
         self.fake.machine_images["tz-c1-0e6474eb-golden-win02-tz-base"] = {
             "name": "tz-c1-0e6474eb-golden-win02-tz-base",
             "labels": naming.labels("c1", "run-0e6474eb")}
@@ -1310,9 +1208,6 @@ class MachineImageMarkTest(GcpBase):
 
 
 class TeardownOwnershipProofTest(GcpBase):
-    """--teams-only must sweep the team boxes and keep only TEMPLATE roles, and the
-    cleanliness verdict must come from the label listing (the PVE inventory lists PVE
-    guests, so on gcp it proved nothing — live 2026-11-29, scrim-one-gcp)."""
 
     def _ownership(self):
         from infra.ownership import Ownership
@@ -1343,9 +1238,6 @@ class TeardownOwnershipProofTest(GcpBase):
 
 
 class TeamBoxInventoryTest(GcpBase):
-    """Every team box must reach the state document: ctx.document() loads afresh on each
-    call, so records written to throwaway handles vanished and a `--from-phase 6` resume
-    refused with "no team boxes at all are recorded" (live 2026-11-29, scrim-one-gcp)."""
 
     def test_created_and_adopted_boxes_are_both_recorded(self):
         import types
@@ -1374,9 +1266,6 @@ class TeamBoxInventoryTest(GcpBase):
 
 class Red01DepsTest(GcpBase):
     def test_gcp_red01_installs_the_c2_dependencies_over_ssh(self):
-        # The proxmox path uses the guest agent; gcp has none, so red01 shipped without
-        # python3-protobuf/grpcio and c2-prep died on "No module named 'google'" (live
-        # 2026-11-29, scrim-one-gcp).
         calls = []
 
         class _P:
@@ -1409,9 +1298,6 @@ class RestorePointRollbackTest(RestorePointsTest):
         self.assertIn(name, self.fake.instances)
 
     def test_a_point_restores_by_recreating_the_instance(self):
-        # A machine image cannot be restored in place: the spec is read off the live
-        # instance, the instance is replaced from the image, and GCE re-assigns the
-        # ephemeral address.
         inst = self.fake.add_instance("tz-c1-0e6474eb-team1-web01", "c1", "run-0e6474eb",
                                       role="team_box", unit=1010)
         inst["machineType"] = ("https://compute.googleapis.com/compute/v1/projects/t-proj/"
@@ -1436,8 +1322,6 @@ class RestorePointRollbackTest(RestorePointsTest):
         self.assertIsNotNone(created)
         post = [c for c in self.fake.calls if c[0] == "POST"
                 and c[1].endswith("zones/us-central1-a/instances")][-1][2]
-        # An instance-level source: inside disks[].initializeParams the API drops the field
-        # and then refuses the boot disk ("Boot disk must have a source specified").
         self.assertTrue(post["sourceMachineImage"]
                         .endswith("global/machineImages/tz-c1-0e6474eb-team1-web01-tz-ready"))
         self.assertNotIn("disks", post)
@@ -1476,8 +1360,6 @@ class RollbackAddressRecordingTest(GcpBase):
         return inst
 
     def test_red01s_recreate_records_red01_and_never_the_engine(self):
-        # Both red01 and the engine carry a public address; recording red01's in the engine
-        # field sent the rest of a reset to red01 instead of the engine.
         from estate import state as estate_state
         comp = self._range()
         self._public_instance("tz-c1-0e6474eb-tlaloc-red01", "red01", 1660)
@@ -1504,8 +1386,6 @@ class RollbackAddressRecordingTest(GcpBase):
 
 class RecreateBoxTest(GcpBase):
     def test_a_rebuilt_box_is_replaced_from_its_golden_image(self):
-        # mode rebuild's gcp rung: the deploy's own creator replaces the instance, so the
-        # rebuilt box is the box a deploy would have produced (never a PVE clone).
         from estate import state as estate_state
         comp = Path(self.tmp.name) / "c1"
         comp.mkdir()

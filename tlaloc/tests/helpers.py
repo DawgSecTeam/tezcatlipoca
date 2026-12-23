@@ -21,9 +21,8 @@ FIXTURES = Path(__file__).parent / "fixtures"
 DEFAULT_COMP = FIXTURES / "comp-min"
 
 
+# A scripted transport: `on()` rules match in registration order (first match wins).
 class FakeSSH:
-    """A scripted transport: `on()` rules match in registration order."""
-
     def __init__(self, dry_run=False):
         self.calls = []
         self._rules = []
@@ -89,8 +88,6 @@ class FakeSSH:
 
 
 class FakeC2:
-    """Mirrors tlaloc.c2.mythic.Mythic: callback evidence + tasking."""
-
     def __init__(self, callbacks=None, task_out=""):
         self._callbacks = dict(callbacks or {})
         self._task_out = task_out
@@ -118,8 +115,6 @@ class FakeC2:
 
 
 class FakeSensors:
-    """Mirrors tlaloc.sensors.Sensors: the scoreboard mirror + restore detection."""
-
     def __init__(self, service_map=None, down_counts=None, service_rounds=None):
         self.service_map = service_map or {}
         self._down = down_counts or {}
@@ -161,7 +156,6 @@ def make_intel(comp_dir=None, blind=False):
 
 
 def base_cfg(**over):
-    """A validated config with no file layer (never reads the repo's config.yaml)."""
     cfg = copy.deepcopy(config_mod.DEFAULTS)
     # Hermetic tests must never wait out a real C2 check-in window.
     cfg["c2"]["callback_wait_sec"] = 0
@@ -187,11 +181,9 @@ def make_ctx(tmp_path, *, cfg=None, comp_dir=None, blind=False, dry_run=False,
     cfg["run"]["comp"] = comp
     cfg["run"]["kill_file"] = str(state_dir / "KILL")
     if comp_dir:
-        # production parity: build_context stamps the resolved comp dir; the
-        # payload manifest resolves relative to it
+        # production parity: the payload manifest resolves relative to the stamped comp dir
         cfg["run"]["comp_dir"] = str(Path(comp_dir).resolve())
     if comp_dir and compfile:
-        # compfile=False keeps the fixture's intel and the caller's red.* block
         cfg = apply_compfile(cfg, comp_dir)
     world = World(state_dir, comp=comp)
     intel = make_intel(comp_dir, blind=blind)
@@ -208,7 +200,6 @@ def read_events(ctx):
 
 
 def write_fixture(dst, files):
-    """Copy a fixture comp elsewhere and override files (for mutating tests)."""
     dst = Path(dst)
     shutil.copytree(files, dst, dirs_exist_ok=True)
     return dst

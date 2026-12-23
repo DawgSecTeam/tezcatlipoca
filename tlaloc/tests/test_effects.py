@@ -1,10 +1,4 @@
-"""The execute() template, the registry contract, and the reference effects.
-
-The template is where the earlier agent's bypasses died: kill switch,
-ensure_target, the lint, the precondition, the dry-run short-circuit and the
-ledger/artifact/restore bookkeeping are all outside `run()`, so no effect can
-forget them.
-"""
+"""The execute() template keeps kill switch, ensure_target, lint, precondition, dry-run and ledger bookkeeping outside run() — no effect can forget them."""
 
 import pytest
 
@@ -20,8 +14,6 @@ NMAP_XML = """<?xml version="1.0"?>
  <port protocol="tcp" portid="3306"><state state="open"/><service name="mysql"/></port>
 </ports></host></nmaprun>"""
 
-
-# --- registry -----------------------------------------------------------------
 
 def test_registry_is_complete_and_well_formed():
     reload_registry()
@@ -54,8 +46,6 @@ def test_unknown_effect_is_a_param_error(tmp_path):
         execute("no_such_effect", {}, ctx)
 
 
-# --- the template -------------------------------------------------------------
-
 def test_kill_switch_blocks_every_command_path(tmp_path):
     ctx = make_ctx(tmp_path)
     open(ctx.cfg["run"]["kill_file"], "w").write("stop")
@@ -86,7 +76,7 @@ def test_policy_rejection_is_a_failed_result_not_a_crash(tmp_path):
                                   "mode": "stop_mask"}, ctx)
     assert result.ok is False
     assert "precondition" in result.detail
-    assert ctx.world.reject_memory()          # the rejection is remembered
+    assert ctx.world.reject_memory()
 
 
 def test_a_raising_effect_becomes_ok_false(tmp_path):
@@ -164,20 +154,13 @@ def test_freeform_params_are_linted_by_the_template(tmp_path):
 def test_param_validation_rejects_shape_errors(tmp_path):
     ctx = make_ctx(tmp_path)
     with pytest.raises(EffectParamError):
-        execute("recon", {}, ctx)                       # missing required ip
+        execute("recon", {}, ctx)
     with pytest.raises(EffectParamError):
         execute("recon", {"ip": "192.168.1.10", "nope": 1}, ctx)
 
 
+# Dry-run short-circuits run() but NOT check() — an operator must see which candidates the ROE rejects.
 def test_every_registered_effect_survives_dry_run(tmp_path, monkeypatch):
-    """The phase-1 exit gate: dry-run covers every effect in the catalogue.
-
-    Dry-run short-circuits `run()` but NOT `check()`, deliberately: a dry run
-    that skipped preconditions would not tell an operator which candidates the
-    ROE rejects. So the fixture here satisfies every precondition honestly — a
-    root foothold on the box, the final window open (every mechanism legal), a
-    live C2 callback and a frozen manifest — and asserts nothing was touched.
-    """
     reload_registry()
     monkeypatch.setattr("tlaloc.effects.recon.shutil.which",
                         lambda name: f"/usr/bin/{name}")
@@ -197,7 +180,6 @@ def test_every_registered_effect_survives_dry_run(tmp_path, monkeypatch):
     }
     missing = [e for e in REGISTRY if e not in samples]
     assert missing == [], f"add a dry-run sample for: {missing}"
-    # recon is the one effect the final window forbids (its own cutoff)
     clocks = {"recon": 0.2}
     for effect_id, params in samples.items():
         ssh = FakeSSH()
@@ -225,8 +207,6 @@ def _dry_run_ctx(tmp_path, ssh, clock=0.99):
     ctx.policy = Policy(ctx.cfg, ctx.world, ctx.intel, sensors=ctx.sensors, rng=ctx.rng)
     return ctx
 
-
-# --- recon (reference effect) -------------------------------------------------
 
 def test_recon_records_ports_and_kinds(tmp_path, monkeypatch):
     monkeypatch.setattr("tlaloc.effects.recon.shutil.which",
@@ -262,8 +242,6 @@ def test_recon_is_blocked_by_the_cutoff(tmp_path):
     assert result.ok is False and "cutoff" in result.detail
 
 
-# --- takedown (reference effect) ---------------------------------------------
-
 def _rooted_ctx(tmp_path, ssh, **cfg_over):
     ctx = make_ctx(tmp_path, ssh=ssh, **cfg_over)
     ctx.world.add_foothold("192.168.1.10", "ubuntu", "boxpw-1", "root",
@@ -280,7 +258,7 @@ def _rooted_ctx(tmp_path, ssh, **cfg_over):
 
 def test_takedown_stop_records_impact_and_restore(tmp_path):
     ssh = FakeSSH()
-    ssh.on("systemctl is-active nginx.service", rc=0, out="nginx\n")   # resolution
+    ssh.on("systemctl is-active nginx.service", rc=0, out="nginx\n")
     ssh.on("systemctl stop nginx", rc=0, out="")
     ssh.on("systemctl is-active nginx", rc=0, out="inactive")
     ctx = _rooted_ctx(tmp_path, ssh)
@@ -308,7 +286,7 @@ def test_takedown_hard_mode_that_does_not_hold_degrades_to_mask(tmp_path):
     ssh.on("TLALOC_HARD", rc=0,
            out="TLALOC_HARD RENAME:/usr/sbin/nginx STATE=active")
     ctx = _rooted_ctx(tmp_path, ssh)
-    ctx.world.meta["event_start"] = 0            # far into the event: brutal tier
+    ctx.world.meta["event_start"] = 0
     ctx.world.save()
     result = execute("takedown", {"ip": "192.168.1.10", "service": "nginx",
                                   "mode": "stop_rename_config"}, ctx)
@@ -327,7 +305,7 @@ def test_takedown_refuses_our_own_ssh_path(tmp_path):
 
 def test_takedown_windows_admin_path(tmp_path):
     ssh = FakeSSH()
-    ssh.on("NetTCPConnection", rc=0, out="CLOSED")     # the :5985 listen check
+    ssh.on("NetTCPConnection", rc=0, out="CLOSED")
     ctx = make_ctx(tmp_path, ssh=ssh)
     ctx.world.add_foothold("192.168.1.20", "Administrator", "boxpw-1", "root",
                            windows=True)
@@ -351,8 +329,6 @@ def test_takedown_needs_root(tmp_path):
                                   "mode": "stop"}, ctx)
     assert result.ok is False and "root" in result.detail
 
-
-# --- artifact names -----------------------------------------------------------
 
 def test_names_come_from_the_pool_and_do_not_repeat(tmp_path):
     from tlaloc.effects import artifactnames as names

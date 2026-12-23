@@ -72,23 +72,18 @@ def test_render_env(tmp_path):
     assert kv["SCRIPT_SERVER_URL"] == "https://10.0.0.247:4000"
     assert kv["RED_SCORING_PASSWORD"] == "SCORpw"
     assert kv["DEFAULT_WINDOWS_PASSWORD"] == "BOXpw"
-    assert kv["SA_COLLECTION_ENABLED"] == "false"   # boxes pristine until T0
+    assert kv["SA_COLLECTION_ENABLED"] == "false"
     assert kv["NMAP_HEALTH_ENABLED"] == "false"
     assert kv["DEV_MODE"] == "False"
-    assert kv["MTLS_LISTENER_PORT"] == "38888"      # offset from tlaloc's 8888
-    # dotenv reads the LAST value of a duplicate key, so the kv dict above hides
-    # dups — run-8e22's convoy proved a silent NXC_MAX_CONCURRENT=140-shadowed-
-    # by-20 can ship green. Assert the RAW file: every key exactly once, and the
-    # convoy math (pool = limit+20 threads; per-box must exceed putfile 1 + exec).
+    assert kv["MTLS_LISTENER_PORT"] == "38888"
+    # dotenv keeps the LAST value of a duplicate key, so assert the RAW file: every key exactly once.
     keys = [l.split("=", 1)[0] for l in env.strip().splitlines() if "=" in l]
     assert len(keys) == len(set(keys)), [k for k in set(keys) if keys.count(k) > 1]
     assert kv["NXC_MAX_CONCURRENT"] == "140"
-    assert 12 >= int(kv["NXC_MAX_CONCURRENT_PER_BOX"]) >= 8  # > putfile+exec, < MaxStartups
+    assert 12 >= int(kv["NXC_MAX_CONCURRENT_PER_BOX"]) >= 8
 
 
 def test_transport_map_extension_survives_the_firewall_normalizer():
-    # run-c7f1dde4 died here: the first extension flattened the map to a port LIST and
-    # the normalizer's dict.items() (plus a sorted() mixing names and ints) exploded.
     from red import red01_ops
     tlaloc_map = {"mtls": {"gateway": 8888, "server": "8888"}}
     specs = red01_ops._callback_ports(
@@ -98,11 +93,6 @@ def test_transport_map_extension_survives_the_firewall_normalizer():
 
 
 def test_render_inventory_never_pins_scoring_password(tmp_path):
-    # .env's seeded password is the ONE scoring password: the creator provisions
-    # AD+local SAM accounts with it and _provision_linux_scoring sets uid-0 Linux
-    # to it. A per-box scoring_password outranks .env in the platform's resolver
-    # and strands the domain channel — MIRA\red_scoring LOGON_FAILURE rotation on
-    # members (run-fca282ee): the packet decoy pw must stay in box_baseline.json.
     import yaml
     c = comp(tmp_path, [125])
     (c / "box_baseline.json").write_text(json.dumps({
@@ -138,11 +128,11 @@ def test_provision_linux_scoring_lands_root_and_rejects_failure(monkeypatch):
     assert len(calls) == 1
     assert "red_scoring:x:0:0::/root:/bin/bash" in calls[0]
     assert "PermitRootLogin yes" in calls[0] and "SCORpw" in calls[0]
-    assert "| tail" not in calls[0]                    # judge nxc's rc, not a pipe
+    assert "| tail" not in calls[0]
 
     def bad_ssh(key, ip, remote, **kw):
         class R:
-            stdout = "usermod: used by process 1"  # no sentinel
+            stdout = "usermod: used by process 1"
             stderr = ""
         return R()
     monkeypatch.setattr(m, "_ssh", bad_ssh)
@@ -173,12 +163,10 @@ def test_probe_fetch_source_extracts_tagged_client(monkeypatch):
     nat = m._probe_fetch_source("k", "10.0.0.247", comp_dir, "pw")
     assert nat == "10.0.0.251"
     assert "curl -sk" in seen["remote"] and "192.168.127.4" in seen["remote"]
-    assert "Authorization: Bearer" in seen["remote"]          # bound to THIS probe, not history
+    assert "Authorization: Bearer" in seen["remote"]
 
 
 def test_stage_rewrite_targets_the_env_declared_inventory(monkeypatch):
-    # the backend loads INVENTORY_FILE=config/inventory.yml — rewriting the
-    # top-level file (where bootstrap STAGED it) is a silent no-op (run-9fcc1b2c)
     import red.c3rberus_ops as m
     calls = []
 
@@ -196,16 +184,12 @@ def test_stage_rewrite_targets_the_env_declared_inventory(monkeypatch):
     monkeypatch.setattr(m, "_provision_linux_scoring", lambda *a, **k: None)
     monkeypatch.setattr(m, "plant", lambda *a, **k: [])
     import pathlib
-    root = pathlib.Path(c3rberus_ops.__file__).parent  # unused; keep import light
+    root = pathlib.Path(c3rberus_ops.__file__).parent
     src = pathlib.Path(m.__file__).read_text()
     assert "tee /opt/c3rberus/config/inventory.yml" in src
 
 
 def test_plant_counts_dict_rows_and_tolerates_stragglers(tmp_path, monkeypatch, capsys):
-    # run-24737a0d: the OLD code read 0 rows (dict wrapper) and raised on the
-    # parent's per-IOC 'failed' status while 1107 rows on 8 healthy boxes sat
-    # planted. plant must count real rows and tolerate stragglers ONLY when
-    # every box carries a catalog.
     import json as _json
     (tmp_path / "boxes.json").write_text(_json.dumps(
         {f"b{i}": {"name": f"b{i}"} for i in range(4)}))
@@ -217,11 +201,10 @@ def test_plant_counts_dict_rows_and_tolerates_stragglers(tmp_path, monkeypatch, 
         return {"task_id": 7} if method == "POST" else {"deployed": rows}
     monkeypatch.setattr(m, "_api", fake_api)
     got = m.plant("k", "10.0.0.247", "t", [104, 105], comp_dir=str(tmp_path))
-    assert got == len(rows)                      # was 0 under the len(list) bug
+    assert got == len(rows)
     assert "WARNING tolerating" in capsys.readouterr().out
 
-    # a box stripped of its catalog is NOT tolerable
-    rows.append({"box_ip": "192.168.129.9", "status": "active"})  # noise
+    rows.append({"box_ip": "192.168.129.9", "status": "active"})
     thin = [r for r in rows if r["box_ip"] != boxes[0]]
     rows2 = [r for r in rows if not (r["box_ip"] == boxes[0] and rows.index(r) > 10)]
     def api2(ssh_key, red_ip, token, method, path, **kw):
@@ -238,7 +221,6 @@ def test_plant_counts_dict_rows_and_tolerates_stragglers(tmp_path, monkeypatch, 
 
 
 def _plant_fixture(tmp_path, monkeypatch, counts, status="failed"):
-    """plant() over a per-box active-row histogram, with the settle sleeps cut."""
     import json as _json
     (tmp_path / "boxes.json").write_text(_json.dumps(
         {f"b{i}": {"name": f"b{i}"} for i in range(4)}))
@@ -255,9 +237,6 @@ def _plant_fixture(tmp_path, monkeypatch, counts, status="failed"):
 
 
 def test_plant_grades_each_box_not_the_estate_median(tmp_path, monkeypatch, capsys):
-    # cde-2026 run-84c0e45d: 8/8 boxes planted (DCs 24 rows, member boxes 31-35), yet
-    # the median-anchored threshold (int(0.8*35) = 28) graded both complete domain
-    # controllers as catalog-less and raised "only 6/8 catalog-carrying boxes".
     counts = {"192.168.127.2": 24, "192.168.127.3": 31, "192.168.127.4": 35,
               "192.168.127.5": 35, "192.168.128.2": 24, "192.168.128.3": 31,
               "192.168.128.4": 35, "192.168.128.5": 35}
@@ -268,8 +247,6 @@ def test_plant_grades_each_box_not_the_estate_median(tmp_path, monkeypatch, caps
 
 
 def test_plant_still_refuses_a_box_whose_deploys_all_died(tmp_path, monkeypatch, capsys):
-    # the reason the gate exists (run-3f39134d): a box with no working deploy must
-    # never be stamped as a planted day-0 baseline, whatever its neighbours carry.
     counts = {"192.168.127.2": 3, "192.168.127.3": 31, "192.168.127.4": 35,
               "192.168.127.5": 35, "192.168.128.2": 24, "192.168.128.3": 31,
               "192.168.128.4": 35, "192.168.128.5": 35}
@@ -281,9 +258,6 @@ def test_plant_still_refuses_a_box_whose_deploys_all_died(tmp_path, monkeypatch,
 
 
 def _bootstrap_fakes(monkeypatch, m, accept):
-    """Stateful fake DB: `accept` is the live password set; change_password
-    mutates it exactly like a rotation does — nothing the code believes can
-    log in is allowed to be a fiction."""
     log = {"rm": 0, "rotated": []}
     live = set(accept)
     monkeypatch.setattr(m, "wait_backend", lambda *a, **k: None)
@@ -312,9 +286,6 @@ def _bootstrap_fakes(monkeypatch, m, accept):
 
 
 def test_stale_seed_readopts_the_rebuilt_platform(monkeypatch, tmp_path):
-    # run-327c994e: destroy-and-rebuild = seed doc old, DB factory-fresh. The
-    # seeded password must lose to reality and be re-rotated BACK so every
-    # already-published credential stays true.
     from red import c3rberus_ops as m
     seeded = tmp_path / "red" / "c3rberus-seed.json"
     seeded.parent.mkdir(); seeded.write_text('{"admin_password": "seeded-pw"}')
@@ -327,11 +298,11 @@ def test_stale_seed_readopts_the_rebuilt_platform(monkeypatch, tmp_path):
     log2 = _bootstrap_fakes(monkeypatch, m, {m.DEFAULT_ADMIN[1]})
     tok2 = m._bootstrap_admin("k", "ip", {"admin_password": "seeded-pw"},
                               "seeded-pw", "sc", seeded)
-    assert tok2 == "tok-seed" and log2["rm"] == 0          # default path, no wipe
-    assert log2["rotated"] == ["seeded-pw"]              # rotated BACK to seed
+    assert tok2 == "tok-seed" and log2["rm"] == 0
+    assert log2["rotated"] == ["seeded-pw"]
 
     monkeypatch.undo()
-    log3 = {"rm": 0, "rotated": []}                    # DB answers to nobody yet
+    log3 = {"rm": 0, "rotated": []}
     monkeypatch.setattr(m, "wait_backend", lambda *a, **k: None)
     def _none3(key, ip, pw, **k):
         return ("tok-phon", 1) if (pw == m.DEFAULT_ADMIN[1] and log3["rm"]) else None
@@ -392,15 +363,13 @@ def test_wait_backend_gates_the_script_server_too(monkeypatch):
         calls["n"] += 1
         if "/docs" in remote:
             return subprocess.CompletedProcess([], 0, "200", "")
-        # :4000 silent on the first two rounds (cold), answers 401 after
         return subprocess.CompletedProcess([], 0, "" if calls["n"] < 5 else "401", "")
     monkeypatch.setattr(m, "_ssh", ssh)
-    m.wait_backend("k", "10.0.0.247")          # must NOT return before :4000 speaks
+    m.wait_backend("k", "10.0.0.247")
     assert calls["n"] >= 5
     monkeypatch.setattr(m, "_ssh", lambda *a, **k: __import__("subprocess")
                         .CompletedProcess([], 0, "000", "") if "/scripts" in a[2] or ":4000" in a[2]
                         else __import__("subprocess").CompletedProcess([], 0, "200", ""))
-    # time now always advances past deadline: loop must terminate by timeout
     tt = {"t": 0.0}
     def clock():
         tt["t"] += 16
@@ -414,11 +383,6 @@ def test_wait_backend_gates_the_script_server_too(monkeypatch):
         assert "scripts=" in str(e)
 
 
-# --- ensure_live (a --skip-deploy scrim's adopt path) shares plant()'s health rule ---------
-# run-571515bf: the estate carried its full 449-row day-0 catalog, and ensure_live still graded
-# it with max(12, int(0.8*median)) — 46 > the two complete 44-row domain controllers — so the
-# scrim aborted with "6 healthy of 8 box IPs" three functions away from where that rule had
-# already been fixed. Untested code is where a fixed rule goes to be reintroduced.
 def _live_fixture(tmp_path, monkeypatch, counts):
     import json as _json
     m = c3rberus_ops
@@ -438,7 +402,7 @@ def test_ensure_live_adopts_a_per_type_catalog_it_used_to_refuse(tmp_path, monke
     got = _live_fixture(tmp_path, monkeypatch, {
         "192.168.127.2": 44, "192.168.127.3": 61, "192.168.127.4": 59, "192.168.127.5": 60,
         "192.168.128.2": 44, "192.168.128.3": 61, "192.168.128.4": 59, "192.168.128.5": 60})
-    assert got["deployed"] == 448   # 44x2 DCs + 61+59+60 per team — the real estate histogram
+    assert got["deployed"] == 448
     assert "on 8 boxes" in capsys.readouterr().out
 
 

@@ -1,5 +1,3 @@
-"""Focused unit tests for Stage 1 Architecture items (A1, A2, A3, A5, A6)."""
-
 import tempfile
 import threading
 import types

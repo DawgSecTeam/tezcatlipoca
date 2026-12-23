@@ -1,9 +1,3 @@
-"""red01's reserved-vmid/IP preflight gates and occupant-identity verdicts.
-
-red01 is a tezcatlipoca-owned VM: its ownership proof is the run's tag set, the
-same one every other VM this range creates carries.
-"""
-
 from common.constants import comp_tag
 from infra.client import proxmox_api
 from infra.collisions import guest_ipv4s
@@ -31,7 +25,6 @@ def _all_vms(plan):
 
 
 def red01_vmid_gate(plan):
-    """A live VM at the planned red01 vmid is a refusal unless this run owns it."""
     occupant = next((vm for vm in _all_vms(plan)
                      if vm.get("vmid") == plan.red01_vmid), None)
     if occupant is None:
@@ -56,10 +49,6 @@ def red01_vmid_gate(plan):
 
 
 def red01_ip_gate(plan):
-    """The planned red01 IP must not be answered by a guest this run does not own.
-
-    An unverifiable address is refused unless the operator chose it explicitly.
-    """
     explicit = plan.red01_ip_explicit
     unchecked, taker = [], None
     for vm in _all_vms(plan):
@@ -93,7 +82,6 @@ def red01_ip_gate(plan):
 
 
 def red01_gate(plan):
-    """Both red01 gates, active when this comp has resolved a slot."""
     if not plan.red01_vmid or not plan.red01_ip:
         return
     red01_vmid_gate(plan)
@@ -109,13 +97,6 @@ def vm_at(vmid):
 
 
 def occupant_verdict(vmid, comp_name=None, run_id=None):
-    """Who holds `vmid`: absent/ours/comp/foreign/unmarked/unknown.
-
-    `ours` means the FULL ownership set (comp tag + this run's id). A VM carrying only this
-    competition's tag is `comp` — a concurrent run of the same competition, which is not this
-    run's to judge and must not read as "still present". `unmarked` and `unknown` never read
-    as clean.
-    """
     try:
         vms = proxmox_api("GET", "/cluster/resources", params={"type": "vm"})["data"]
     except Exception:                                       # noqa: BLE001 - reported as unknown

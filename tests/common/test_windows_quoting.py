@@ -1,8 +1,4 @@
-"""Windows bootstrap/probe PowerShell scripts take competition-authored values: the local
-Administrator password (`net user`) and the composed team domain (the DC DNS probe's -Name).
-In the old double-quoted / bare forms a `$(`, `"` or `;` broke out of the string and the rest
-became PowerShell (F-016). Captured scripts; nothing is executed or dialed."""
-
+# Competition-authored values (admin password, team domain) must be single-quoted PowerShell literals — double-quoted or bare forms let $(, " or ; break out into PowerShell.
 import sys
 import unittest
 from pathlib import Path
@@ -31,7 +27,6 @@ def _capture_bootstrap_script(admin_password):
 
 
 def _ps_single_quoted_tokens(script):
-    """PowerShell command line as [(is_single_quoted_literal, text)], doubling-aware."""
     tokens, i = [], 0
     while i < len(script):
         if script[i].isspace():
@@ -71,7 +66,6 @@ class NetUserPasswordQuoting(unittest.TestCase):
         self.assertEqual(_net_user_tokens(script),
                          [(False, "net"), (False, "user"), (False, "Administrator"),
                           (True, password)])
-        # the old double-quoted interpolation let $() run; that form must not come back
         self.assertNotIn(f'"{password}"', script)
 
     def test_a_password_carrying_a_quote_is_doubled_not_a_breakout(self):

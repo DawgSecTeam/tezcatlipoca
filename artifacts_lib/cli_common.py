@@ -1,5 +1,3 @@
-"""Shared pieces of the test-artifacts.py CLI: comp/key resolution, index rows, formatting."""
-
 import re
 import sys
 from pathlib import Path
@@ -7,15 +5,10 @@ from pathlib import Path
 from artifacts_lib import artifacts_ops as ao
 from common.comp_paths import comps_root
 EXIT_OK, EXIT_FINDINGS, EXIT_USAGE = 0, 1, 2
-# A stub's own status line answers "why is this document not the real one?", so `show`
-# reports it instead of paraphrasing it.
 STUB_STATUS_RE = re.compile(r"^status:\s*(\S+)", re.M)
 
 
 def resolve_comp(name):
-# Two shapes are accepted because the same operator habit drives both: the bare id used
-    # by destroy-competition.py, and a path to a comp dir anywhere on disk (a practice
-    # run's worktree is a different checkout). A Compfile is required either way.
     for candidate in (Path(name), comps_root() / name):
         if (candidate / "Compfile").is_file():
             return candidate
@@ -23,8 +16,6 @@ def resolve_comp(name):
 
 
 def locate_test(args):
-# Shared preamble of every key-taking subcommand: unknown comp and unknown key are both
-    # usage errors.
     comp_dir = resolve_comp(args.comp)
     if comp_dir is None:
         return None, None, unknown_comp(args.comp)
@@ -55,8 +46,6 @@ def resolve_test(comp_dir, key):
 
 
 def _index_is_stale(root):
-# The index is derived, but a stale verdict is the one thing an operator must not have to
-    # doubt, and the check is a few stat() calls.
     try:
         index_mtime = (root / ao.INDEX_NAME).stat().st_mtime
     except OSError:
@@ -75,8 +64,7 @@ def _index_is_stale(root):
 
 
 def index_rows(comp_dir):
-# A comp with no `.automated-tests/` returns [] without calling update_index: creating the
-    # drop point would make the absence of artifacts invisible.
+# a comp with no .automated-tests/ returns [] without calling update_index: creating the drop point would make the absence of artifacts invisible
     root = ao.artifacts_root(comp_dir)
     if not root.is_dir():
         return []
@@ -86,8 +74,6 @@ def index_rows(comp_dir):
         return ao.list_tests(comp_dir)
     except OSError as e:
         raise RuntimeError(f"could not read or rebuild {root / ao.INDEX_NAME}: {e}") from e
-
-
 
 
 def error(message, code=EXIT_USAGE):
@@ -120,8 +106,6 @@ def print_table(headers, rows, indent="  "):
 
 
 def display_label(want):
-# Prefers a path in every shape of want; `?` tells the operator nothing and a command string
-    # is the least useful name for output that lands in a named file.
     return (want.get("remote") or want.get("local_name") or want.get("pattern")
             or (Path(want["local"]).name if want.get("local") else None)
             or want.get("cmd") or "?")

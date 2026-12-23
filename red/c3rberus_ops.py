@@ -1,13 +1,3 @@
-"""c3rberus as the range's red PLATFORM — installed on red01 alongside tlaloc.
-
-tlaloc runs the campaign (C2, takedowns, restore detection); C3rberus runs the real
-CDE IOC machinery on the same boxes — NetExec deploy/check/remediate + its own
-scoreboard. One red team, two systems. The engine never edits the c3rberus repo: it
-renders config/inventory.yml + .env from live estate state, installs via a bootstrap
-script (red/assets/c3rberus-bootstrap.sh), and drives the documented bearer-JWT HTTP
-API from red01 itself. Lifecycle + design notes: docs/internals.md § c3rberus.
-"""
-
 import json
 from collections import Counter
 import secrets
@@ -22,21 +12,14 @@ REPO = Path(__file__).resolve().parents[1]
 BOOTSTRAP = REPO / "red" / "assets" / "c3rberus-bootstrap.sh"
 
 INSTALL_DIR = "/opt/c3rberus"
-API = "https://localhost:3000"              # curl always runs ON red01 against itself
-DEFAULT_ADMIN = ("admin", "phoenix-collide-surprise-oaf")   # db_init.py:628-641, published
+API = "https://localhost:3000"
+DEFAULT_ADMIN = ("admin", "phoenix-collide-surprise-oaf")   # published upstream default (db_init.py)
 SEED_FILE = "c3rberus-seed.json"
-# The platform's own sliver listeners, offset from tlaloc's stock ports because both
-# daemons live on red01. These values must match the unit + mint in
-# red/assets/c3rberus-bootstrap.sh and the FORWARD extension in tlaloc_ops.
+# Offset from tlaloc's stock ports (both daemons on red01); must match the unit + mint in red/assets/c3rberus-bootstrap.sh and the FORWARD extension in tlaloc_ops.
 PLATFORM_LISTENER_PORTS = (38888, 38890)
 
 
 def _plan_ips(comp_dir):
-    """(team identifier, box name) -> address, from the deploy's own plan.
-
-    A platform whose box band is offset (gcp's engine owns each subnet's .2) is one host off
-    boxes.json's last_octet, and c3rberus' target list is what the implants are pointed at.
-    """
     from common.targets import load_targets
     try:
         return {(t["identifier"], t["box_name"]): t["ip"]
@@ -54,9 +37,7 @@ def selected(comp_dir):
 
 
 def extend_transport_map(ports):
-    """The sliver transport map plus this platform's own listener entries (gateway ==
-    server, the same-port shape tlaloc's entries use — the engine firewall timer rewrites
-    everything from this map, so an absent entry is an unreachable C2)."""
+    """The sliver transport map plus this platform's listener entries; the engine firewall timer rewrites everything from this map, so an absent entry is an unreachable C2."""
     out = dict(ports or {})
     for name, port in zip(("c3rberus-mtls", "c3rberus-stage"), PLATFORM_LISTENER_PORTS):
         out.setdefault(name, {"gateway": port, "server": port})
@@ -149,12 +130,6 @@ def _teams(comp_dir):
 
 
 def render_inventory(comp_dir, box_pw, *, red_ip, fetch_source=None):
-    """Live estate truth in c3rberus's inventory dialect.
-
-    Explicit `os:` everywhere: c3rberus maps IOCs by exact string equality and its
-    name heuristics would misclassify this estate (mail01→"windows"). In-path
-    firewalls are excluded — infrastructure, not a target, and no red-scoring route
-    to seed into them here."""
     import yaml
     roles = {}
     try:
@@ -169,7 +144,6 @@ def render_inventory(comp_dir, box_pw, *, red_ip, fetch_source=None):
         pass
     prefix = str(_compfile(comp_dir).get("domain_prefix", "team"))
     suffix = str(_compfile(comp_dir).get("domain_suffix", ".local"))
-    # No per-box scoring_password: .env's seeded value is what gets provisioned everywhere.
     out = {"c2_settings": {"script_server_url": f"https://{red_ip}:4000",
                            "sliver_host": red_ip, "c2_ip": red_ip},
            "scoring_account": {"username": "red_scoring", "domain": "", "enabled": True},
@@ -220,14 +194,12 @@ def render_env(comp_dir, box_pw, *, red_ip, scoring_pw):
         f"SCRIPT_ENCRYPTION_SALT={secrets.token_hex(16)}",
         "CSRF_PROTECT_MUTATIONS=false",
         f"C2_IP={red_ip}", f"SLIVER_HOST={red_ip}", "SLIVER_ENABLED=true",
-        # Offset from tlaloc's stock mTLS/stage ports on red01.
         "MTLS_LISTENER_PORT=%d" % PLATFORM_LISTENER_PORTS[0],
         "STAGE_LISTENER_PORT=%d" % PLATFORM_LISTENER_PORTS[1],
         "PIVOT_LISTENER_PORT_BASE=9900",
         f"SCRIPT_SERVER_URL=https://{red_ip}:4000",
         # Above curl+wget fetch-retry tails (~185s) so nxc doesn't SIGHUP before result POST.
         "NXC_DEPLOY_TIMEOUT=300",
-        # Pool is limit+20; keep high enough that two-stage put_file acquires cannot starve.
         "NXC_MAX_CONCURRENT=140",
         # Under sshd MaxStartups (10:30:100) while leaving room for putfile + exec slots.
         "NXC_MAX_CONCURRENT_PER_BOX=8",
@@ -238,13 +210,11 @@ def render_env(comp_dir, box_pw, *, red_ip, scoring_pw):
         f"DEFAULT_LINUX_USERNAME={box_user}", f"DEFAULT_LINUX_PASSWORD={box_pw}",
         "NXC_TIMEOUT=180",
         "CRED_REVALIDATION_INTERVAL_MINUTES=30",
-        # Keep box-touching loops off until T0.
         "SA_COLLECTION_ENABLED=false", "NMAP_HEALTH_ENABLED=false",
         "CRED_REVALIDATION_ENABLED=false", "PIVOT_KEEPALIVE_ENABLED=false",
         "DISPLAY_TIMEZONE=America/New_York", "LOG_LEVEL=INFO",
         "SLACK_ENABLED=false", "TEAMS_WEBHOOK_ENABLED=false",
     ]
-    # Last-wins dedup so duplicate keys don't shadow overrides in dotenv.
     seen = {}
     for ln in lines:
         seen[ln.split("=", 1)[0]] = ln
@@ -274,7 +244,6 @@ def install(ssh_key, red_ip, *, comp_dir, box_pw, scoring_pw, runner=None):
 
 
 def wait_backend(ssh_key, red_ip, *, runner=None, timeout_s=1500):
-    """Wait until both the API (:3000/docs) and supervised script server (:4000) answer."""
     deadline = time.time() + timeout_s
     last = ["", ""]
     while time.time() < deadline:
@@ -305,7 +274,6 @@ def _wait_task(ssh_key, red_ip, token, task_id, *, runner=None, timeout_s=2400):
 
 
 def _provision_linux_scoring(ssh_key, red_ip, inv_doc, box_pw, scoring_pw, *, runner=None):
-    """Pin red_scoring to uid 0 with the seeded scoring password and PermitRootLogin drop-in."""
     script = (
         "python3 -c \"import re;L=open('/etc/passwd').read();"
         "L=re.sub(r'^red_scoring:[^:]*:[^:]*:[^:]*:[^:]*:[^:]*:[^:]*$',"
@@ -327,7 +295,6 @@ def _provision_linux_scoring(ssh_key, red_ip, inv_doc, box_pw, scoring_pw, *, ru
                      f"{shlex.quote('sudo -n bash -c ' + shlex.quote(script))}",
                      runner=runner, timeout=120, check=False)
             out = (r.stdout or "") + (r.stderr or "")
-            # Strip ANSI codes from nxc output before checking the sentinel.
             clean = _re.sub(r"\x1b\[[0-9;]*m", "", out)
             if "TEZPROVOK" not in clean:
                 raise RuntimeError(f"linux scoring provisioning failed on {box['ip']}: "
@@ -335,9 +302,6 @@ def _provision_linux_scoring(ssh_key, red_ip, inv_doc, box_pw, scoring_pw, *, ru
 
 
 def cred_preflight(ssh_key, red_ip, token, team_nums, *, runner=None):
-    """Platform-side gate on its own scoring identity: pass | auth-fail |
-    insufficient-perms | unreachable | absent, per box — an auth-fail list is the
-    inventory drifting from the estate, caught before boxes hit production."""
     doc = _api(ssh_key, red_ip, token, "POST", "/admin/scoring-cred-preflight",
                body={"team_nums": team_nums}, runner=runner, timeout=60)
     status = _wait_task(ssh_key, red_ip, token, doc.get("task_id"), runner=runner)
@@ -353,7 +317,6 @@ def cred_preflight(ssh_key, red_ip, token, team_nums, *, runner=None):
 
 
 def _healthy_box_count(per):
-    """Count box IPs carrying a real catalog; median only loosens the 12-row floor."""
     if not per:
         return 0
     _med = sorted(per.values())[len(per) // 2]
@@ -361,7 +324,6 @@ def _healthy_box_count(per):
 
 
 def plant(ssh_key, red_ip, token, team_nums, *, comp_dir=None, runner=None):
-    """Build and deploy the day-0 IOC catalog."""
     doc = _api(ssh_key, red_ip, token, "POST", "/admin/build-all-iocs",
                body={"include_implants": True, "force": False, "team_nums": team_nums},
                runner=runner, timeout=60)
@@ -372,7 +334,6 @@ def plant(ssh_key, red_ip, token, team_nums, *, comp_dir=None, runner=None):
     if not doc.get("task_id"):
         raise RuntimeError(f"deploy-all-iocs refused: {doc}")
     status = _wait_task(ssh_key, red_ip, token, doc["task_id"], runner=runner, timeout_s=5400)
-    # Wait for active-row count to settle; parent task can finish before stragglers stamp active.
     rows, prev = [], None
     for _round in range(18):
         resp = _api(ssh_key, red_ip, token, "GET", "/c2/iocs/deployed", runner=runner)
@@ -382,7 +343,6 @@ def plant(ssh_key, red_ip, token, team_nums, *, comp_dir=None, runner=None):
             break
         prev, _ = sig, sig
         time.sleep(10)
-    # One redeploy pass for failed rows, then re-settle.
     dead = [r for r in rows if r.get("status") == "failed" and r.get("id")]
     if dead:
         print(f"  c3rberus    : {len(dead)} failed rows — redeploying once "
@@ -416,14 +376,12 @@ def plant(ssh_key, red_ip, token, team_nums, *, comp_dir=None, runner=None):
 
 
 def _probe_fetch_source(ssh_key, red_ip, comp_dir, box_pw, *, runner=None):
-    """Probe the NAT source IP the script server sees from a box fetch."""
     box_user = "blueteam"
     try:
         box_user = json.loads((Path(comp_dir) / "users.json").read_text()).get(
             "box_username", box_user)
     except (OSError, ValueError):
         pass
-    # Published packet passwords first; state secrets may hold an unstamped mint.
     cands = []
     try:
         _pk = json.loads((Path(comp_dir) / "passwords.json").read_text())
@@ -494,13 +452,8 @@ def _probe_fetch_source(ssh_key, red_ip, comp_dir, box_pw, *, runner=None):
 
 
 def _bootstrap_admin(ssh_key, red_ip, seed, admin_pw, scoring_pw, seeded, runner=None):
-    """Login/rotate/re-adoption decision table. Returns a live (token) pair valid
-    for admin calls. Seed-held password wins when it works; a rebuilt platform
-    (fresh DB behind a stale seed) re-rotates BACK to the seeded value so every
-    already-published credential stays true."""
     def _fresh_db_login():
-        # Pre-plant the DB is DERIVED state — the backend's startup init rebuilds
-        # it from inventory/config. Losing it loses nothing that is not re-made.
+        # Pre-plant the DB is DERIVED state — startup init rebuilds it from inventory/config; losing it loses nothing not re-made.
         print("  c3rberus    : WARNING — reinitializing the platform database "
               "(stale seed: a prior stage rotated without persisting, or red01 was "
               "rebuilt under this comp's seed document)")
@@ -516,7 +469,6 @@ def _bootstrap_admin(ssh_key, red_ip, seed, admin_pw, scoring_pw, seeded, runner
         if login is not None:
             token, user_id = login
         else:
-            # Rebuilt platform behind a stale seed: re-establish and rotate back to seeded password.
             login = (_login_or_none(ssh_key, red_ip, DEFAULT_ADMIN[1], runner=runner)
                      or _fresh_db_login())
             _tok, uid = login
@@ -528,7 +480,6 @@ def _bootstrap_admin(ssh_key, red_ip, seed, admin_pw, scoring_pw, seeded, runner
         if login is None:
             login = _fresh_db_login()
         token, user_id = login
-        # the published db_init password is public knowledge — rotate on first boot
         _api(ssh_key, red_ip, token, "POST", "/admin/change_password",
              body={"user_id": user_id, "password": admin_pw}, runner=runner)
         seeded.parent.mkdir(parents=True, exist_ok=True)
@@ -539,10 +490,6 @@ def _bootstrap_admin(ssh_key, red_ip, seed, admin_pw, scoring_pw, seeded, runner
 
 
 def stage(comp_dir, *, ssh_key, red_ip, box_pw, runner=None, state=None):
-    """Phase 7 / scrim hook, run AFTER tlaloc plants: install (adopt on re-stage),
-    rotate the published admin password, prove the platform sees the range, plant
-    its day-0 catalog once. The seed document keeps the credentials — the repo
-    tree never sees them."""
     comp_dir = Path(comp_dir)
     seeded = comp_dir / "red" / SEED_FILE
     seed = json.loads(seeded.read_text()) if seeded.exists() else {}
@@ -551,9 +498,6 @@ def stage(comp_dir, *, ssh_key, red_ip, box_pw, runner=None, state=None):
     install(ssh_key, red_ip, comp_dir=comp_dir, box_pw=box_pw, scoring_pw=scoring_pw,
             runner=runner)
     wait_backend(ssh_key, red_ip, runner=runner)
-    # Inventory was written blind (no server to probe during first install); now
-    # that the script server answers, pin the real fetch source and re-boot the
-    # backend so its boot-derived inventory/credentials carry the corrected boxes.
     nat = _probe_fetch_source(ssh_key, red_ip, comp_dir, box_pw, runner=runner)
     _ssh(ssh_key, red_ip, "sudo -n tee /opt/c3rberus/config/inventory.yml >/dev/null",
          input=render_inventory(comp_dir, box_pw, red_ip=red_ip, fetch_source=nat),
@@ -579,8 +523,7 @@ def stage(comp_dir, *, ssh_key, red_ip, box_pw, runner=None, state=None):
     _ssh(ssh_key, red_ip, f"cd {INSTALL_DIR} && sudo -n venv/bin/python "
          "scripts/infra/create_red_scoring.py", runner=runner, timeout=1800)
     cred_preflight(ssh_key, red_ip, token, team_nums, runner=runner)
-    # always plant: deploy-all is idempotent (skip_active reuses, retries failures)
-    # — a truthy count as a skip flag would freeze a half-planted catalog
+    # always plant: deploy-all is idempotent — a truthy count as a skip flag would freeze a half-planted catalog
     deployed = plant(ssh_key, red_ip, token, team_nums, comp_dir=comp_dir, runner=runner)
     seeded.parent.mkdir(parents=True, exist_ok=True)
     seeded.write_text(json.dumps({"deployed": deployed, "admin_password": admin_pw,
@@ -623,12 +566,7 @@ def _token_for(comp_dir, ssh_key, red_ip, runner=None):
 
 
 def ensure_live(comp_dir, *, ssh_key, red_ip=None, runner=None):
-    """Skip-deploy counterpart of stage(): the platform is ALREADY the event's —
-    adopt it, prove it, touch nothing. A --skip-deploy scrim that re-ran stage()
-    would rewrite the inventory, restart the backend mid-event (operator state
-    gone) and full-re-plant 76 IOCs over whatever blue has remediated — scoring
-    amnesia dressed as idempotency. Verifies: units enabled, login works, every
-    box still carries a catalog."""
+    """Skip-deploy counterpart of stage(): adopt the live platform, touch nothing — re-running stage() mid-event would rewrite the inventory, restart the backend and re-plant over blue's remediations."""
     comp_dir = Path(comp_dir)
     seeded = comp_dir / "red" / SEED_FILE
     if not seeded.exists():
@@ -659,8 +597,6 @@ def ensure_live(comp_dir, *, ssh_key, red_ip=None, runner=None):
 
 
 def begin(comp_dir, *, ssh_key, red_ip=None, runner=None):
-    """T0 hook: flip the box-touching loops on and start the competition — the
-    scheduler fires its first check cycle immediately (start_comp semantics)."""
     seeded = Path(comp_dir) / "red" / SEED_FILE
     if not seeded.exists():
         return False
@@ -673,7 +609,6 @@ def begin(comp_dir, *, ssh_key, red_ip=None, runner=None):
 
 
 def end(comp_dir, *, ssh_key, red_ip=None, runner=None):
-    """Stop scoring cleanly (clears playbook jobs + scheduler) before any harvest."""
     seeded = Path(comp_dir) / "red" / SEED_FILE
     if not seeded.exists():
         return False
@@ -683,8 +618,7 @@ def end(comp_dir, *, ssh_key, red_ip=None, runner=None):
 
 
 def harvest(comp_dir, evidence_dir, *, ssh_key, red_ip=None, runner=None):
-    """The AAR truth: a consistent sqlite snapshot (.backup — the WAL must be
-    folded, never a raw cp mid-write), logs, and the rendered inventory."""
+    """The AAR truth: a consistent sqlite snapshot (.backup — the WAL must be folded, never a raw cp mid-write), logs, and the rendered inventory."""
     seeded = Path(comp_dir) / "red" / SEED_FILE
     if not seeded.exists():
         return None
@@ -716,8 +650,6 @@ def harvest(comp_dir, evidence_dir, *, ssh_key, red_ip=None, runner=None):
 
 
 def verdict(comp_dir, evidence_dir):
-    """c3rberus's reality beside tlaloc's verdict: what was planted, what blue beat
-    back — straight from the scoring view in the harvested DB."""
     import sqlite3
     out = {"platform": "c3rberus", "planted": None, "teams": {}, "note": ""}
     seeded = Path(comp_dir) / "red" / SEED_FILE

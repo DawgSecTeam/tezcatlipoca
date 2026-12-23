@@ -1,10 +1,3 @@
-"""Template stamps must cover the material build inputs transitively.
-
-The engine/golden stamp decides whether a kept template is reused. Hashing only the entry
-function's own body meant an edit to a helper (firewall units, sudoers shim, nakon prep) left the
-stamp identical and the stale template silently reused.
-"""
-
 import sys
 import unittest
 from pathlib import Path
@@ -61,7 +54,7 @@ class HashCompletenessTest(unittest.TestCase):
 
     def test_an_unrelated_edit_does_not_move_either_stamp(self):
         engine_baseline, golden_baseline = _engine_hash(), _golden_hash()
-        with _edited_source("_tcp_probe_cmd"):  # verifier code, not in a template path
+        with _edited_source("_tcp_probe_cmd"):
             self.assertEqual(engine_baseline, _engine_hash())
             self.assertEqual(golden_baseline, _golden_hash())
 

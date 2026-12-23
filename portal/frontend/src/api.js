@@ -1,6 +1,4 @@
-// Thin fetch wrapper: every call throws an Error
-// carrying the server's `detail` message, plus the HTTP status (the portal's 401/403/423 mean
-// different things to the UI).
+// every call throws an Error carrying the server's detail message + HTTP status (the portal's 401/403/423 mean different things to the UI)
 export const portalPath = (path) => new URL(path.slice(1), document.baseURI).pathname
 
 async function request(method, path, body) {
@@ -33,7 +31,6 @@ export const api = {
   requestReset: (box) => request('POST', '/api/requests', { box }),
 }
 
-// What a box IS for rendering — three kinds, firewall first.
 export const kindOf = (box) => (box?.firewall ? 'firewall' : box?.os === 'windows' ? 'windows' : 'linux')
 
 export const consolePath = (team, box) => `/console/${encodeURIComponent(team)}/${encodeURIComponent(box)}`

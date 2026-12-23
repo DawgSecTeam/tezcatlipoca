@@ -1,5 +1,3 @@
-"""Three-stage split safety: the golden identity ban on both golden paths, and the combined post-clone pin merge."""
-
 import copy
 import json
 import sys
@@ -20,8 +18,7 @@ BOXES = [
 ]
 TEAMS = {"team1": {"identifier": 104}, "team2": {"identifier": 105}}
 
-# Not in POST_CLONE_CONFIGS: this is the shape a cross-box-only ("ip:<box>") config
-# takes, and riding a golden disk would bake team1's DB IP into every clone.
+# A cross-box-only ("ip:<box>") config must not ride a golden disk; it would bake team1's DB IP into every clone.
 CROSSBOX_ONLY = {"hypothetical-crossbox": {"DB_HOST": "ip:db01"}}
 
 
@@ -48,8 +45,7 @@ class GoldenIdentityBan(unittest.TestCase):
             self.assertFalse((comp_dir / ".nakon-golden.json").exists())
 
     def test_satellite_golden_rejects_crossbox_only_identity_config(self):
-        # This path used exact "ip" matching, so it WROTE the satellite golden with the
-        # config aboard and every satellite clone pointed at team1's database.
+        # Exact "ip" matching would write the satellite golden with the config aboard, pointing every clone at team1's database.
         with tempfile.TemporaryDirectory() as tmp:
             comp_dir = Path(tmp)
             _write_crossbox(comp_dir)
@@ -64,7 +60,6 @@ class GoldenIdentityBan(unittest.TestCase):
 
 
 class PostCloneMerge(unittest.TestCase):
-# The combined pre-domain ∪ final view dedupes by config name AND vars.
     COLD_BOXES = [{"name": "dc01", "template": "windows-server-2022"}]
     COLD_TEAMS = {"team1": {"identifier": 104}}
 
@@ -82,8 +77,6 @@ class PostCloneMerge(unittest.TestCase):
                 for c in entry["configurations"]]
 
     def test_postclone_keeps_same_named_decoys_on_cold_box(self):
-        # A DC's golden is unbooted, so its otherwise golden-stage configs enter the
-        # pre-domain stage; box_baseline.json ships several same-named local-user decoys.
         decoys = [
             {"name": "local-user", "vars": {"USERNAME": "scorebot", "PASSWORD": "a"}},
             {"name": "local-user", "vars": {"USERNAME": "blackteam", "PASSWORD": "b"}},
@@ -106,15 +99,6 @@ class PostCloneMerge(unittest.TestCase):
 
 
 class AccountFileModeStaging(unittest.TestCase):
-    """An account-file MODE must plant in the deploy's LAST pass.
-
-    shadow-utils' commonio (useradd/groupadd) recreates /etc/passwd, /etc/shadow and
-    /etc/group at their default modes, while `chpasswd` alone preserves them; both
-    account writers run after the pre-domain and final passes (fix_services' credlist
-    useradd at the end of phase 6, bad-auto's assume-breach seed in phase 7), so a mode
-    staged earlier is gone before verify probes it — caught live: bad-perms-userConfig
-    read ABSENT on every team clone.
-    """
 
     MODE_BOXES = [{"name": "web01", "template": "base-debian13-lite-fix"},
                   {"name": "mail01", "template": "base-ubuntu24.04-fix"}]
@@ -144,8 +128,6 @@ class AccountFileModeStaging(unittest.TestCase):
         self.assertTrue(checked, "no account-file mode probe is left to guard")
 
     def test_account_file_modes_plant_only_in_the_last_pass(self):
-        # web01 pins the named modes plus a control; mail01 pins the parameterized
-        # shape, which the name list alone cannot see.
         with tempfile.TemporaryDirectory() as tmp:
             comp_dir = Path(tmp)
             machines = []
@@ -178,8 +160,6 @@ class AccountFileModeStaging(unittest.TestCase):
         for name in ("bad-perms-userConfig", "writable-etc-group", "loosen-file-mode"):
             self.assertNotIn(name, predomain.get("web01-team1", []))
             self.assertNotIn(name, final.get("web01-team1", []))
-            # not in the sweep view either: redeploy replays that before hardening, whose
-            # credlist useradd would clobber a mode planted there
             self.assertNotIn(name, postclone.get("web01-team1", []))
             self.assertNotIn(name, postclone.get("mail01-team1", []))
 

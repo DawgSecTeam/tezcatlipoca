@@ -1,5 +1,3 @@
-"""Resource gates: the node must have what this deploy needs before it starts cloning."""
-
 import re
 
 from infra.client import proxmox_api
@@ -7,14 +5,12 @@ from estate import config
 
 _CLOUDINIT_DISK_RE = re.compile(r"^(?:ide|scsi|sata)\d+$")
 
-# Same numbers the creators size those VMs to (estate/apply.py, red/red01_ops.py).
 ENGINE_TEMPLATE_GB = 40
 RED01_DISK_GB = 60
 
 
 def check_datastore_headroom(node, datastore, boxes, num_teams, label="", node_name=None):
-    # The storage LIST zeroes/omits free on some pools; the per-store STATUS avail is the
-    # authoritative number.
+    # The storage LIST zeroes/omits free on some pools; the per-store STATUS avail is the authoritative number
     free = proxmox_api("GET", f"/nodes/{node}/storage/{datastore}/status")["data"].get("avail")
     if free is None:
         print(f"  WARNING: could not read free space on datastore '{datastore}' — "
@@ -23,21 +19,15 @@ def check_datastore_headroom(node, datastore, boxes, num_teams, label="", node_n
               f"'{datastore}' — headroom unchecked")
         return
     free_gb = free / 1024 ** 3
-    # disk_gb unset means "template's own disk", unknowable here; 40 GB is a conservative
-    # stand-in across the base templates.
     team_gb = num_teams * sum(b.get("disk_gb") or 40 for b in boxes)
-    # Full-clone artifacts that live on the SAME datastore and are not thin: one golden per
-    # box type, the engine template, the engine itself and red01. Omitting them made a small
-    # range pass the gate and then fill the pool mid-deploy.
+    # Full-clone artifacts on the SAME datastore that are not thin (one golden per box type, the engine template, the engine, red01); omitting them let a small range pass the gate and fill the pool mid-deploy
     golden_gb = sum(b.get("disk_gb") or 40 for b in boxes)
     fixed_gb = golden_gb + ENGINE_TEMPLATE_GB + ENGINE_TEMPLATE_GB + RED01_DISK_GB
     need_gb = team_gb + fixed_gb
-    # Thin-provisioned pools only allocate written blocks, so TEZ_THIN_HEADROOM scales down
-    # the provisioned math.
+    # Thin-provisioned pools only allocate written blocks, so TEZ_THIN_HEADROOM scales down the provisioned math
     thin = config.active().knobs.thin_headroom
     if not 0 < thin <= 1:
         raise SystemExit(f"  ERROR: TEZ_THIN_HEADROOM must be in (0, 1], got {thin}")
-    # Only the team clones are thin-provisioned; the full-clone artifacts are not.
     counted_gb = team_gb * thin + fixed_gb
     on = f" on '{node_name}'" if node_name else ""
     if free_gb < counted_gb:
@@ -64,22 +54,20 @@ def template_cloudinit_missing(config):
 
 
 def cloudinit_gate(tagged_by_name, boxes, label=""):
-    # Local import: infra is imported by golden's own dependencies, so a module-level golden
-    # import here closes an import cycle when common.targets is the first module loaded.
+    # Local import: a module-level golden import here closes an import cycle when common.targets is the first module loaded
     from golden.golden_target_ops import resolve_template_name
     seen = set()
     verified = 0
     for box in boxes:
         if box.get("unmanaged"):
-            continue  # unmanaged boxes get no cloud-init identity (the create path skips the block)
+            continue
         name = resolve_template_name(tagged_by_name, box.get("template"))
         cands = tagged_by_name.get(name) or []
         if not cands or name in seen:
             continue
         seen.add(name)
         if len(cands) > 1:
-            # A name two templates share resolves differently in the clone path than here —
-            # that split once cloned from the drive-less twin while this gate passed (109/1016).
+            # A name two templates share resolves differently in the clone path than here — the gate once passed while the clone picked the drive-less twin
             raise SystemExit(
                 f"  ERROR: box template name '{name}' is ambiguous: vmids "
                 f"{sorted(v['vmid'] for v in cands)} are all tagged templates on this node — "
@@ -118,7 +106,6 @@ def tagged_templates(vms):
 
 def check_share_templates(share, boxes, vms):
     from golden.golden_target_ops import resolve_template_name
-    # A clone can only use templates that exist on its own node.
     where = f"node '{share.name}' ({share.node})" if share.multi else f"node '{share.node}'"
     if share.check_templates:
         tagged, tagged_by_name = tagged_templates(

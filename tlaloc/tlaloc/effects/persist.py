@@ -4,7 +4,6 @@ from ..errors import PolicyError
 from . import artifactnames as names_mod
 from .base import Effect, Result, can_root, register
 
-# `family="auto"` walks this order and takes the first family not already standing.
 AUTO_ORDER_LINUX = ("systemd_unit", "profile", "sshd_dropin", "cron", "cron_reaper",
                     "timer", "user_cron", "keys", "suid", "preload", "immu",
                     "timestomp", "logwipe", "decoy")
@@ -13,7 +12,6 @@ AUTO_ORDER_WINDOWS = ("scheduled_task", "local_user", "smb_share", "service",
 
 
 def _handler(windows):
-    """Lazy import keeps the registry loadable; a handler module missing from the build returns None — test_effects guards catalogue completeness."""
     try:
         if windows:
             from . import persist_windows as handler

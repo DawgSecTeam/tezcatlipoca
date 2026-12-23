@@ -1,5 +1,3 @@
-"""Config: DEFAULTS < config.yaml < env allow-map. PURE — nothing aliases DEFAULTS."""
-
 import copy
 import os
 import re
@@ -14,21 +12,21 @@ ENV_PREFIX = "TLALOC_"
 DEFAULTS = {
     "run": {
         "comp": "",
-        "state_dir": ".state",     # fresh dir per comp — sharing one across events leaks state
+        "state_dir": ".state",
         "comp_dir": "",
-        "kill_file": "",           # empty -> <state_dir>/KILL
+        "kill_file": "",
         "dry_run": False,
         "decision_window_min": 4,
         "focus_rotation_min": 12,
         "jitter_pct": 15,
         "endgame_cycle_min": 1.0,
         "error_halt_after": 8,
-        "host_guard": True,        # refuse the live loop off red01
-        "blue_ips": [],            # extra IPs in scope (e.g. a human-blue laptop)
-        "gateway_octets": [1],     # non-target gateway octets per team /24 ([1, 2] on gcp)
+        "host_guard": True,
+        "blue_ips": [],
+        "gateway_octets": [1],
     },
-    "red": {                       # the ROE block — mirror of Compfile `red.*`
-        "assume_breach": "full",   # full | light | off   (seed pipeline reads it)
+    "red": {
+        "assume_breach": "full",
         "depth": 3,
         "duration_min": 150,       # the event clock — the ONLY clock source
         "ladder": {
@@ -46,17 +44,12 @@ DEFAULTS = {
                  "modes": ["stop", "stop_mask", "block_port", "stop_rename_config"],
                  "boxes_per_team": 4, "unrecoverable": True},
             ],
-            # mercy rule: recent blue remediation shifts the ladder clock back
             "pause_after_restore_min": 10,
         },
-        # max_down/impact_cap_per_team 0 means no limit; the deploy's plant-time
-        # validation refuses an OMITTED cap, so 0 is only ever an explicit comp choice.
         "caps": {"max_down": 0, "min_standing": 1, "grace_min": 2,
                  "impact_cap_per_team": 0},
-        # The observe tier is a recon pass, not a ten-minute no-op: after this
-        # long the first stop is legal even while the ladder still says observe.
         "opening_takedown_min": 2,
-        "windows": {"endgame_teardown": 15, "burn_down": 10, "lockout": 3},  # minutes before end
+        "windows": {"endgame_teardown": 15, "burn_down": 10, "lockout": 3},
         "budget": {"extra_pressure_max": 2, "improvise_rounds": 2,
                    "improvise_commands": 6},
     },
@@ -67,17 +60,13 @@ DEFAULTS = {
         "model": "clef-flash",
         "api_key_env": "",
         "timeout_sec": 5,
-        # Batch ceiling in tokens; the truncation cascade in state/digest.py is sized
-        # against it as a guard for a smaller endpoint.
         "max_request_tokens": 16384,
-        # conservative; ClefClient learns the real ratio from the endpoint's own
-        # "input (N tokens) is too large" message
         "tokens_per_char": 0.7,
-        "theta": 0.60,               # default confidence gate (top probability)
+        "theta": 0.60,
         "theta_by_question": {},
         "high_stakes_effects": ["takedown", "lockout", "rotate_credlist"],
     },
-    "llm": {                       # the arbiter/generator — never the decider
+    "llm": {
         "enabled": False,
         "base_url": "",
         "model": "",
@@ -85,18 +74,13 @@ DEFAULTS = {
         "api_key_env": "TLALOC_LLM_API_KEY",
     },
     "c2": {
-        "engine": "sliver",        # sliver (default) | mythic (legacy Gaia path)
-        "enabled": False,          # installed/configured by the deploy's C2 step
+        "engine": "sliver",
+        "enabled": False,
         "base_url": "",
-        # Sliver operator profile (mTLS certs + token); the deploy writes it 0600
-        # on red01 and the config carries the path, never the secret.
+        # Sliver operator profile (mTLS certs + token); deploy writes it 0600 on red01 — the config carries the path, never the secret.
         "operator_config": "/etc/tlaloc/sliver.cfg",
         "dns_domain": "c2.sliver.range",
-        # Per-transport gateway/server port overrides, e.g.
-        # {mtls: {gateway: 8888, server: 8888}}. Empty uses the deploy defaults.
         "transports": {},
-        # Build-only Sliver servers for parallel c2-prep ({port, operator_config,
-        # base_url}); the main server keeps the listeners and the seed.
         "build_servers": [],
         "username": "tlaloc",
         "password_env": "TLALOC_MYTHIC_PASSWORD",
@@ -104,19 +88,14 @@ DEFAULTS = {
         "verify_tls": False,
         "callback_wait_sec": 240,
         "callback_max_age_sec": 120,
-        # "draw" (default): one implant per box, chosen per box. "full": EVERY
-        # transport on every box — for coverage/QA runs that prove each path.
         "implant_spread": "draw",
-        # Mythic only: the callback address a built payload dials.
         "callback_host": "",
         "callback_port": 0,
-        # implant_channel waits this long for a fresh callback after a plant;
-        # task_channel bounds one task's polling with task_timeout_sec.
         "task_timeout_sec": 120,
     },
     "sensors": {
         "quotient_enabled": True,
-        "quotient_url": "",        # empty -> intel.discover_engine_ip()
+        "quotient_url": "",
         "poll_timeout_sec": 10,
         "tempo_press_window_min": 1.5,
         "tempo_ease_window_min": 4,
@@ -129,7 +108,6 @@ DEFAULTS = {
         "unreachable_halt_after": 8,
         "command_max_len": 200,
         "cred_spray_max": 40,
-        # spray_access: per-login probe deadline and human-mimic gap (0 delay in tests)
         "spray_probe_timeout": 20,
         "spray_delay_sec": 0.4,
         "nmap_top_ports": 200,
@@ -137,28 +115,23 @@ DEFAULTS = {
         "scan_timeout": 180,
     },
     "naming": {
-        # full | stem | suffix — see effects/artifactnames.py; `full` default = most realistic
         "mode": "full",
     },
     "effects": {
-        "allow_ssh_takedown": False,   # scoring sshd down needs explicit opt-in
-        "rekill_cron": True,           # persistence family: re-stop restored units
+        "allow_ssh_takedown": False,
+        "rekill_cron": True,
         "rotate_credlist": True,
         "decoy": False,
         "mysql_udf": False,
     },
-    # Vendored-asset pointers only — effects draw their own locations from
-    # effects/artifactnames.py. An undeclared key is dropped by the pushed config: a
-    # feature silently dead on red01.
     "evasion": {
-        "preload_so": "",              # path to the hider .so on red01, if vendored
+        "preload_so": "",
     },
     "procfilter": {
-        "install_dir": "",             # path to the procfilter tree, if vendored
+        "install_dir": "",
     },
 }
 
-# env var -> dotted config path; anything bigger belongs in the config file
 ENV_MAP = {
     "TLALOC_STATE_DIR": "run.state_dir",
     "TLALOC_COMP": "run.comp",
@@ -282,7 +255,6 @@ def load_compfile_red(comp_dir):
 
 
 def apply_compfile(cfg, comp_dir):
-    """The Compfile is the authority for ROE values; config.yaml is the agent's own settings."""
     red = load_compfile_red(comp_dir)
     if red:
         cfg["red"] = _deep_merge(cfg["red"], red)
@@ -292,14 +264,11 @@ def apply_compfile(cfg, comp_dir):
 
 
 def normalize(cfg):
-    """YAML 1.1 parses `assume_breach: off` as False; fold booleans back into the enums."""
     red = cfg.get("red") or {}
     value = red.get("assume_breach")
     if isinstance(value, bool):
         red["assume_breach"] = "full" if value else "off"
     caps = red.get("caps") or {}
-    # _TRUE_FALSE eats "0"/"1" before the int parse — the same YAML-1.1 class as the
-    # enum above; caps are counts, so their bools fold back to ints, not enums.
     for field in ("max_down", "impact_cap_per_team", "min_standing", "grace_min"):
         if isinstance(caps.get(field), bool):
             caps[field] = int(caps[field])
@@ -325,9 +294,7 @@ def validate_config(cfg):
         for i, tier in enumerate(tiers):
             name = tier.get("name") or f"tier{i}"
             if "at_min" in tier:
-                # Conversion against THIS event's duration is written back into the
-                # list: an unobserved conversion would leave every tier at pct 0 and
-                # fire the whole ladder at T+0.
+                # Written back against THIS event's duration: unobserved, every tier would sit at pct 0 and fire at T+0.
                 if "at_pct" in tier:
                     raise ConfigError(f"ladder tier {name}: use at_pct OR at_min")
                 converted = dict(tier)

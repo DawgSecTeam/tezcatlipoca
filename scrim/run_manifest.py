@@ -25,17 +25,14 @@ def load_manifest(run_dir):
     return data if isinstance(data, dict) else {}
 
 
+# Every mid-event red-loop restart is part of the run's record — the report must show a recovered stall.
 def note_red_watchdog_restart(run_dir):
-    """A5: every mid-event red-loop restart is part of the run's record — the report
-    must show a recovered stall, not a healthy-looking silence."""
     manifest = load_manifest(run_dir)
     manifest.setdefault("red_watchdog_restarts", []).append(core.now_iso())
     save_manifest(run_dir, manifest)
 
 
 def _comp_dir_for(args):
-    """Competition dir for pacing-profile reads; None-safe — the manifest must never
-    fail because a comp name didn't resolve."""
     name = getattr(args, "competition", None)
     if not name:
         return None
@@ -47,11 +44,7 @@ def _comp_dir_for(args):
     return p if (p / "Compfile").exists() else None
 
 
-# Doubles as the pre-T0 marker for --resume-event; mirrored into the run's test.json so
-# the artifact reader sees progress without cross-referencing run.json.
 def record_phase(run_dir, args, phase, t0=None, comp_dir=None):
-    # `phases` feeds the dashboard's per-stage events (dashboard/runner.py `_scrim_phases`);
-    # `phase` is the latest marker the resume path keys on.
     manifest = load_manifest(run_dir)
     manifest.update({
         "competition": getattr(args, "competition", None),
@@ -61,7 +54,6 @@ def record_phase(run_dir, args, phase, t0=None, comp_dir=None):
         "keep_range": bool(getattr(args, "keep_range", False)),
         "keep_templates": bool(getattr(args, "keep_templates", False)),
         "blue_watchdog": bool(getattr(args, "blue_watchdog", False)),
-        # Report's max_simultaneous_down gate reads max_concurrent_down_end from here.
         "pacing": red_pacing_caps(comp_dir or _comp_dir_for(args)),
         "phase": phase,
         "updated_at": core.now_iso(),
@@ -74,8 +66,7 @@ def record_phase(run_dir, args, phase, t0=None, comp_dir=None):
         artifacts_ops.record_phase(test_dir, phase, t0=t0)
 
 
-# OR semantics: a resume omitting --keep-range/--keep-templates must not drop the first
-# run's intent and tear down or reclaim what it was keeping.
+# OR semantics: a resume must not drop the first run's keep intent.
 def resume_intent(args, manifest):
     args.keep_range = bool(getattr(args, "keep_range", False) or manifest.get("keep_range"))
     args.keep_templates = bool(getattr(args, "keep_templates", False)
@@ -85,7 +76,6 @@ def resume_intent(args, manifest):
     return args
 
 
-# the feed loop stops issuing cycles at duration_min - 2, hence the +2 margin on top of the cycles
 def resume_window_ok(remaining_min, min_cycles=RESUME_MIN_CYCLES):
     return remaining_min >= min_cycles * (core.CYCLE_TARGET_PERIOD / 60.0) + 2
 

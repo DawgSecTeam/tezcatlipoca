@@ -1,11 +1,3 @@
-"""Validate competition-authored inputs at the deploy boundary.
-
-Compfile, boxes.json and packet-published passwords come from the competition-definition supply
-chain. Every downstream reader treats these values as data (shell/PowerShell command text, guest
-config, file paths), so a value outside the grammars below is a refusal here — before any side
-effect, including --plan-only, which used to read no config at all.
-"""
-
 import json
 import re
 from pathlib import Path
@@ -14,7 +6,7 @@ from common.constants import MAX_BOXES_PER_TEAM
 from common.utils import compfile_value
 
 
-# A git ref reaches `git clone --branch {ref}` unquoted in older code: plain ref text only.
+# A git ref reaches `git clone --branch {ref}` unquoted: plain ref text only.
 _REF_RE = re.compile(r"^(?:[0-9a-f]{40}|[A-Za-z0-9][A-Za-z0-9._/-]{0,99})$")
 # The composed team domain reaches AD and `realm list | grep` probes.
 _DOMAIN_RE = re.compile(
@@ -26,8 +18,7 @@ _DNAT_SPEC_RE = re.compile(r"^(\d{1,5})->(?:\{tid\}|(?:\{tid\}|\d{1,3})(?:\.(?:\
 _RED_YAML_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.(?:ya?ml)$")
 _TRANSPORTS_RE = re.compile(r"^(?:all|[a-z][a-z-]{0,15}(?:,[a-z][a-z-]{0,15})*)$")
 _URL_RE = re.compile(r"^https?://[^\s\"'`$;|&<>]{1,200}$")
-# Written into the engine's CSV credlist and guest auth commands; no whitespace, commas, quotes,
-# backticks, backslashes or control characters.
+# Written into the engine's CSV credlist and guest auth commands; no whitespace, commas, quotes, backticks, backslashes or control characters.
 _SECRET_FORBIDDEN_RE = re.compile(r"[\x00-\x20\x7f,\"'`\\]")
 
 
@@ -104,8 +95,7 @@ def validate_boxes(boxes):
         template = box.get("template")
         if not isinstance(template, str) or not _TEMPLATE_RE.match(template):
             _fail(f"{where}.template {template!r} must be a template name.")
-        # The unmanaged in-path appliance owns the team gateway (.1); every managed box that
-        # gets cloud-init/PS configuration sits in 2..254, so a typo cannot become the gateway.
+        # The unmanaged in-path appliance owns the team gateway (.1); every managed box that gets cloud-init/PS configuration sits in 2..254, so a typo cannot become the gateway.
         low = 1 if (box.get("unmanaged") or box.get("in_path")) else 2
         octet = box.get("last_octet")
         if not isinstance(octet, int) or isinstance(octet, bool) or not low <= octet <= 254:
@@ -129,7 +119,6 @@ def validate_boxes(boxes):
 
 
 def validate_comp_dir(comp_dir, boxes=None):
-    """Validate the Compfile and boxes.json of a competition directory; returns the boxes."""
     validate_compfile(comp_dir)
     if boxes is None:
         path = Path(comp_dir) / "boxes.json"
@@ -152,7 +141,6 @@ def validate_packet_password(value, where):
 
 
 def validate_packet_passwords(data):
-    """Validate a passwords.json blob: {box_password, credlists:{linux:{user:pw},domain:{...}}}."""
     if not isinstance(data, dict):
         _fail("passwords.json must be a JSON object.")
     if "box_password" in data:

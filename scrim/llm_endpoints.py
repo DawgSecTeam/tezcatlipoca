@@ -1,30 +1,25 @@
-"""The LLM endpoint table: what kind of endpoint a base_url names, and where its key lives."""
-
 import os
 from dataclasses import dataclass
 from urllib.parse import urlparse
 
 PUBLIC = "public"
 OPERATOR = "operator"
-# An operator-side gateway (LiteLLM, a relay in front of many models) can require a key too.
 OPERATOR_KEY_ENV = "TEZ_SCRIM_API_KEY"
 
-# An operator-side gateway (LiteLLM, a relay in front of many models) can require a key too.
 # One env var covers every unknown base_url; unset keeps the llama.cpp literal-"local" path.
 OPERATOR_KEY_ENV = "TEZ_SCRIM_API_KEY"
 
 
 @dataclass(frozen=True)
 class Endpoint:
-    name: str            # provider name blue's opencode.jsonc declares
+    name: str
     base_url: str
     kind: str = PUBLIC
-    key_env: str = ""    # env var carrying the key; never a literal fallback
-    models: tuple = ()   # ids the endpoint advertises (documentation + preflight)
+    key_env: str = ""    # never a literal fallback
+    models: tuple = ()
     note: str = ""
 
 
-# Model ids are the endpoint's own (GET /v1/models); a gateway re-ids them and needs its own entry.
 ENDPOINTS = (
     Endpoint(name="litellm", base_url="https://litellm.dawgsec.com/v1", kind=PUBLIC,
              key_env="TEZ_LITELLM_API_KEY",
@@ -90,7 +85,6 @@ def provider_name(base_url):
 
 
 def key_env(base_url):
-    """The env var carrying this endpoint's key; "" means no key is needed."""
     ep = lookup(base_url)
     if ep:
         return ep.key_env

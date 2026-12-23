@@ -1,5 +1,3 @@
-"""run_terminal_teardown: the shared executor behind both terminal-teardown surfaces."""
-
 import os
 from pathlib import Path
 
@@ -21,17 +19,12 @@ def run_terminal_teardown(comp_dir, teams, boxes, name, *, env=None, full=True,
     competition = competition_name(comp_dir)
     frozen = frozen_state(comp_dir)
 
-    # Multi-node: the placement record is authoritative — point the process config at the
-    # engine's host and register the node routes before anything node-scoped runs.
     import providers
     is_gcp = providers.platform_from_state(comp_dir) == providers.GCP
     placement = None if is_gcp else read_placement(comp_dir)
     default_node = "" if is_gcp else config.active().proxmox.node
     placement_nodes = [] if is_gcp else [default_node]
     if placement:
-        # node-scoped API paths need the PVE node NAME, not the record name (activate_placement
-        # keys routes by PVE name): using the record name 500'd every path and made a finished
-        # teardown report NOT CLEAN.
         placement_nodes = [engine_record(placement).node] + [
             record_of(placement, s["name"]).node for s in placement["satellites"]]
         activate_placement(placement)
@@ -40,14 +33,10 @@ def run_terminal_teardown(comp_dir, teams, boxes, name, *, env=None, full=True,
         log(f"  Multi-node placement: engine on '{placement['engine_node']}'"
             + (f"; satellites: {sats}" if sats else ""))
 
-    # Every refusal fires BEFORE any destruction: a frozen comp's templates are the verified
-    # artifacts the event runs on, and a state without its run id names no ownership.
+    # Every refusal fires BEFORE any destruction: a frozen comp's templates are the verified artifacts, and a state without its run id names no ownership.
     refuse_frozen_full_teardown(competition, frozen, full, end_of_competition)
     deployed_state, ownership = load_ownership(comp_dir)
-    # The deploy's RECORDED node(s) scope every node-scoped call and the verified-clean check.
-    # The profile's current node may name a different cluster node on the same endpoint (the
-    # documented cross-node profile-copy trap); scoping by it left the range "skipped" and
-    # exited 0 clean with everything still standing (F-063).
+    # The deploy's RECORDED node(s) scope every node-scoped call and the verified-clean check; scoping by the profile's current node exited 0 clean with everything standing.
     if not is_gcp:
         recorded = recorded_nodes(comp_dir)
         if placement:
@@ -65,9 +54,6 @@ def run_terminal_teardown(comp_dir, teams, boxes, name, *, env=None, full=True,
 
     env = dict(env if env is not None else os.environ)
     if placement:
-        # Callers snapshot os.environ BEFORE activate_placement runs, so their dict still named
-        # the profile's host while the range lives on the placement's host; activation has moved
-        # the process, so project the resolved identity back onto this dict.
         env.update(config.proxmox_env())
 
     ctx = TeardownContext(
@@ -80,14 +66,11 @@ def run_terminal_teardown(comp_dir, teams, boxes, name, *, env=None, full=True,
     engine = TeardownEngine(ctx, log=log)
     results = engine.execute(plan)
     clean = engine.verify_clean(plan, results)
-    # Even a partially clean teardown frees the slots for the next deploy; anything it left
-    # behind is still visible to the preflight's live read.
     from infra import reservations
     reservations.release(comp_dir)
     return clean
 
 
-# records steps the CALLER already completed (the scrim harness) so the standard plan skips them
 def record_evidence_done(comp_dir, test_dir=None, red_vmid=None):
 
     comp_dir = Path(comp_dir)

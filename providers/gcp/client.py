@@ -1,9 +1,3 @@
-"""GCP REST plumbing: service-account JWT auth and raw API calls.
-
-No google-api-python-client by design: the deploy host ships no gcloud and no
-Google SDK, and the compute surface this backend uses is small and stable.
-"""
-
 import base64
 import json
 import threading
@@ -17,7 +11,6 @@ TOKEN_URL = "https://oauth2.googleapis.com/token"
 SCOPE = "https://www.googleapis.com/auth/cloud-platform"
 COMPUTE_ROOT = "https://compute.googleapis.com/compute/v1"
 
-# token -> (access_token, expires_at); one SA per process is the only case there is
 _TOKENS = {}
 _SESSIONS = threading.local()
 
@@ -67,7 +60,6 @@ def access_token(creds, min_ttl=120):
 
 
 def gapi(creds, method, path, *, params=None, data=None, timeout=120):
-    """A compute path like `regions/us-central1`, ``, or a bare absolute URL."""
     if path.startswith("http"):
         url = path
     else:
@@ -81,8 +73,6 @@ def gapi(creds, method, path, *, params=None, data=None, timeout=120):
 
 
 def gapi_all(creds, path, *, params=None):
-    """Every page of a list endpoint: a shared project's collections run past one
-    maxResults=500 page, and a silently truncated list reads as "absent"."""
     items, params = [], dict(params or {})
     params["maxResults"] = 500
     while True:

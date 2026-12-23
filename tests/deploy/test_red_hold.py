@@ -1,10 +1,4 @@
-"""A4 — a held range sleeps; nothing attacks before the event.
-
-run-14ac7f14 deployed --hold-start at 17:06 and tlaloc began cycling immediately,
-uninstalling the Universal Forwarders provisioned minutes earlier. Now: phase 7 leaves
-the loop HELD (marker in state), competition-ops start releases it, and scrim's
-telemetry.ensure.sh hook runs only while the red director is stopped."""
-
+# A held range sleeps: phase 7 leaves the red loop HELD (state marker); competition-ops start releases it.
 import sys
 import tempfile
 import unittest
@@ -28,8 +22,6 @@ def _ctx(tmp, hold):
 
 class HoldKeepsRedSleeping(unittest.TestCase):
     def test_held_deploy_defers_arming_and_the_loop(self):
-        # A held range is prepared, not armed: no implant is on a box, so nothing is
-        # compromised and competition-ops.py start is what deploys them.
         with tempfile.TemporaryDirectory() as tmp:
             ctx = _ctx(tmp, hold=True)
             with mock.patch("red.tlaloc_ops.deploy_implants") as di, \
@@ -71,8 +63,6 @@ class ReleaseOnStart(unittest.TestCase):
         self.assertFalse(state["red_loop_held"])
 
     def test_a_live_unit_is_already_released_whatever_the_marker_says(self):
-        # A crash between systemctl start and the state write leaves the marker set; the live
-        # unit is the evidence, so no second start is attempted.
         state = {"red_loop_held": True, "red": {"red_ip": "10.0.0.242"}}
         with mock.patch("red.tlaloc_ops.start_director") as sd, \
              mock.patch("red.tlaloc_ops.unit_active", return_value=True), \
@@ -92,8 +82,6 @@ class ReleaseOnStart(unittest.TestCase):
         sd.assert_called_once()
 
     def test_a_deployed_but_stopped_red_is_re_armed_without_the_marker(self):
-        # The hold marker is state, and state can be lost; a resume/start over a deployed red
-        # that is not live means red must be started (a quiet red is not a resumed event).
         state = {"red_deployed": True, "red": {"red_ip": "10.0.0.242"}}
         with mock.patch("red.tlaloc_ops.start_director") as sd, \
              mock.patch("red.tlaloc_ops.unit_active", return_value=False), \
@@ -118,11 +106,11 @@ class ReleaseOnStart(unittest.TestCase):
         sd.assert_not_called()
 
     def test_failure_to_release_returns_rc1_for_the_operator(self):
-        state = {"red_loop_held": True}          # no red_ip — can't dial
+        state = {"red_loop_held": True}
         with mock.patch("red.tlaloc_ops.start_director"):
             rc = lifecycle_ops.release_held_red(state)
         self.assertEqual(rc, 1)
-        self.assertTrue(state["red_loop_held"])  # marker stays: fix state and re-start
+        self.assertTrue(state["red_loop_held"])
 
     def test_a_failed_start_is_recorded_in_state(self):
         state = {"red_loop_held": True, "red": {"red_ip": "10.0.0.242"}}
@@ -137,8 +125,6 @@ class ReleaseOnStart(unittest.TestCase):
 
 
 class LiveUnitDecidesTheHold(unittest.TestCase):
-    """A hold that only ran `systemctl stop` is not a hold; the unit is asked afterwards."""
-
     def test_hold_is_verified_in_the_same_ssh_call(self):
         seen = {}
 

@@ -1,12 +1,8 @@
-"""One SSH transport for both OSes (paramiko, pooled, imported lazily)."""
-
 import subprocess
 
 from ..errors import TransportError
 from . import winexec
 
-# Without keepalive a half-dead link (session gone, no RST, NAT/conntrack drop) stays ESTAB
-# forever and wedges the next blocked wait.
 _KEEPALIVE_SEC = 15
 _READ_TIMEOUT_DEFAULT = 300
 
@@ -15,15 +11,12 @@ class SSH:
     def __init__(self, cfg, state_dir):
         self.action_timeout = cfg["limits"]["action_timeout"]
         self._clients = {}
-        # The persistence sshkey family plants this key's public half; when blue closes
-        # password auth, the private half is the way back in.
         from pathlib import Path
         key = Path(state_dir) / "red_key"
         self.reentry_key = str(key) if key.exists() else None
         self._key_auth = set()  # (ip, user) pairs whose password path blue closed
 
     def run_local(self, cmd, timeout=None, dry_run=False):
-        """Run a command on red01 (recon tooling). Returns (rc, out, err)."""
         if dry_run:
             return 0, f"[dry-run] {cmd}", ""
         try:
@@ -40,9 +33,6 @@ class SSH:
 
         client = paramiko.SSHClient()
         client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-        # timeout only bounds the TCP connect; a box that accepts and then stalls in the
-        # banner or the auth exchange hangs paramiko forever, and one such box wedged the
-        # whole day-0 seed (run-e1d455bf-run9: 45 min, zero stages on any target).
         opts = dict(timeout=15, banner_timeout=15, auth_timeout=15,
                     allow_agent=False, look_for_keys=False)
         try:
@@ -60,8 +50,6 @@ class SSH:
                                    key_filename=self.reentry_key, **opts)
                     self._key_auth.add((ip, user))
         except Exception:
-            # A client that never connected still owns a socket; close it or
-            # it leaks exactly like a dropped cached one.
             try:
                 client.close()
             except Exception:
@@ -94,20 +82,12 @@ class SSH:
 
     def ssh(self, ip, user, password, cmd, timeout=None, windows=False,
             key_path=None):
-        """Run a command. Returns (rc, stdout, stderr).
-
-        exec_command's timeout only gates reads and recv_exit_status waits on the status
-        event with no timeout of its own, so status_event.wait(tmo) is mandatory and a breach
-        closes the pooled client and raises TransportError instead of hanging forever.
-        """
         tmo = timeout or self.action_timeout or _READ_TIMEOUT_DEFAULT
         try:
             client = self._client(ip, user, password, key_path=key_path)
             if windows:
                 cmd = winexec.wrap(cmd)
             _, out, err = client.exec_command(cmd, timeout=tmo)
-            # Drain both streams before the status wait: paramiko deadlocks once output
-            # exceeds the channel window.
             out_bytes = out.read()
             err_bytes = err.read()
             chan = out.channel
@@ -124,15 +104,11 @@ class SSH:
             raise TransportError(f"ssh {user}@{ip}: {exc}") from exc
 
     def ssh_ps(self, ip, user, password, script, timeout=None, key_path=None):
-        """Windows: run a multiline/quote-heavy script via EncodedCommand."""
         return self.ssh(ip, user, password, winexec.ps(script),
                         timeout=timeout, key_path=key_path)
 
     def ssh_ok(self, ip, user, password, windows=False, key_path=None):
-        """Cheap foothold liveness probe."""
         try:
-            # PS 5.1 cannot parse `id 2>/dev/null || whoami` (no ||, no
-            # /dev/null) — auth would succeed and the probe would report fail.
             probe = "whoami" if windows else "id 2>/dev/null || whoami"
             rc, out, _ = self.ssh(ip, user, password, probe, timeout=20,
                                   windows=windows, key_path=key_path)
@@ -150,8 +126,6 @@ class SSH:
                 try:
                     sftp.chmod(remote_path, mode)
                 except Exception:
-                    # Windows OpenSSH's sftp maps chmod to the read-only
-                    # attribute and can refuse; the upload is what matters.
                     pass
             finally:
                 sftp.close()

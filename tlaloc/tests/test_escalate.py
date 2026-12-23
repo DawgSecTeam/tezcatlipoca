@@ -1,5 +1,3 @@
-"""escalate — one test per mechanism/label family, plus no-op, give-up and precondition paths."""
-
 import json
 
 from tests.helpers import FakeSSH, make_ctx
@@ -241,7 +239,7 @@ def test_the_family_order_follows_the_intel_hint(tmp_path, monkeypatch):
     ssh = FakeSSH()
     ssh.on("getcap -r /", out="/usr/lib/.x2d cap_setuid=ep\n")
     ssh.on("/usr/lib/.x2d id", out=ROOT_ID)
-    ctx = _ctx(tmp_path, ssh, ip="192.168.1.11")     # the fixture's sudo hint is on .10 only
+    ctx = _ctx(tmp_path, ssh, ip="192.168.1.11")
     monkeypatch.setattr(ctx.intel, "hints_for",
                         lambda ip: {"escalation": "capexec:pending-discovery"})
     result = execute("escalate", {"ip": "192.168.1.11"}, ctx)
@@ -289,7 +287,6 @@ def test_escalate_stops_re_probing_a_box_with_no_root_path(tmp_path):
 
 
 def test_emitted_labels_stay_inside_the_shared_routing_vocabulary():
-    """`system` is the exception by design: Windows routes on the admin session, not a wrapper."""
     from tlaloc.effects.base import ESCALATIONS
     for label in ("sudo", "sudo_pw", "escape:/usr/bin/bash -p -c",
                   "capexec:/usr/lib/.an1d"):
@@ -300,17 +297,13 @@ def test_emitted_labels_stay_inside_the_shared_routing_vocabulary():
     assert "system" not in ESCALATIONS
 
 
+# `sudo -n for u in ...` is a syntax error and `sudo -n a; b` leaves b unprivileged — shell-shaped commands ride one root shell
 def test_a_shell_shaped_command_rides_one_root_shell():
-    """`sudo -n for u in ...` is a syntax error, so the unit-resolution script never ran
-    and cde-2026's apache takedowns never looked at httpd; `sudo -n a; b` also left b
-    unprivileged."""
     from tlaloc.effects.takedown import unit_alias_script
 
     sudo = {"escalation": "sudo", "kind": "root", "user": "blueteam"}
     wrapped = root_cmd(unit_alias_script("apache"), sudo)
     assert wrapped.startswith("sudo -n sh -c ")
     assert "for u in apache apache2 httpd" in wrapped
-    # already-wrapped scripts are not wrapped twice
     assert root_cmd("sh -c 'a; b'", sudo) == "sudo -n sh -c 'a; b'"
-    # a plain argv stays bare
     assert root_cmd("id", sudo) == "sudo -n id"

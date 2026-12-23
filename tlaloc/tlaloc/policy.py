@@ -1,19 +1,14 @@
-"""Policy: the ROE as data, the candidate list, and the question bundle."""
-
 import random
 import time
 
 from .effects.base import can_root
 from .effects.persist import families as persist_families
 from .errors import PolicyError
-# Scored services are named `<box>-<short>` by the engine, intel carries package
-# names; without one shared key a service taken DOWN reads as up and is re-taken forever.
 from .service_names import scored_key as _scored_key, service_key as _service_key
 from .state import digest as digest_mod
 from .state.world import parse_ts
 
-# Strength order only ("strongest unlocked" + tie-break); the authoritative
-# allowlist is the ladder's per-tier `modes`, not this tuple.
+# Strength order only; the authoritative allowlist is the ladder's per-tier `modes`, not this tuple.
 MODE_RANK = {
     "recon": -1,
     "stop": 0,
@@ -27,11 +22,10 @@ MODE_RANK = {
 TAKEDOWN_MODES = ("stop", "stop_mask", "stop_rename", "stop_break_config",
                   "stop_rename_config")
 
-# The target service must have been scored UP this many consecutive rounds before red
-# takes it down again — the only takedown gate besides the opening grace.
+# The target service must have been scored UP this many consecutive rounds before red takes it down again — the only takedown gate besides the opening grace.
 MIN_UP_ROUNDS = 3
 
-BASE_SCORE = {  # small integers so a decision frame stays readable
+BASE_SCORE = {
     "reestablish": 90,
     "implant_channel": 70,
     "escalate": 60,
@@ -48,11 +42,8 @@ BASE_SCORE = {  # small integers so a decision frame stays readable
 
 COST = {"low": 0.0, "med": 1.0, "high": 3.0}
 
-# The gate/arbiter in decide.py treat these differently:
 HIGH_STAKES = ("takedown", "rotate_credlist", "lockout", "block_port")
 
-# Tactics the scrim gate counts beyond the pressure loop's takedown/implant/task trio:
-# one clean use of any of these is the fourth distinct tactic.
 BREADTH_TACTICS = ("persist", "recon", "lockout", "block_port", "rotate_credlist")
 
 
@@ -121,11 +112,9 @@ class Policy:
         return self.remaining_sec() <= float(minutes) * 60
 
     def teardown_active(self):
-        """Final window: the pacing gates suspend and the SAME loop runs full-board takedowns faster."""
         return self.window_open("endgame_teardown")
 
     def burn_down_active(self):
-        """Last-minutes burn-down: every scored service is attempted destructively."""
         return self.window_open("burn_down")
 
     def event_phase(self):
@@ -152,7 +141,6 @@ class Policy:
         return bool(self.world.restores_within(float(minutes)))
 
     def ladder(self):
-        """The tier in force now, or None when off. A restore pause shifts the clock back rather than advancing."""
         ladder = self.red.get("ladder") or {}
         if not ladder.get("enabled", True):
             return None
@@ -204,7 +192,6 @@ class Policy:
         return modes
 
     def allowed_impact_modes(self):
-        """The takedown mechanisms unlocked now — what `takedown.check()` reads."""
         if self.teardown_active() or self.burn_down_active():
             return list(TAKEDOWN_MODES)
         return [m for m in self.allowed_modes() if m in TAKEDOWN_MODES]
@@ -214,7 +201,6 @@ class Policy:
         return max(modes, key=lambda m: MODE_RANK[m]) if modes else None
 
     def impact_started(self):
-        """Red is inside at T0 but takes nothing down until the opening grace is over."""
         if self.teardown_active() or self.burn_down_active():
             return True
         tier = self.ladder()
@@ -222,7 +208,6 @@ class Policy:
             if bool([m for m in (tier.get("modes") or []) if m in MODE_RANK
                      and m != "recon"]):
                 return True
-            # observe tier: a short recon window, then the first pressure action
             return self.elapsed_min() >= float(self.red.get("opening_takedown_min", 2))
         return self.elapsed_min() >= float(self.red["caps"].get("grace_min", 10))
 
@@ -255,7 +240,6 @@ class Policy:
         self.counts = counts or {}
 
     def can_impact(self, team, *, target_key=None):
-        """Pacing gate only for impacts; the target service's own uptime is the per-service rule."""
         if self.teardown_active() or self.burn_down_active():
             return True, "final window — the board goes down"
         if not self.impact_started():
@@ -279,7 +263,6 @@ class Policy:
         return bool(a and b) and (a in b or b in a)
 
     def _eligible(self, service):
-        """Per-service takedown rule: the target itself must have been up >= 3 rounds."""
         if service.get("down") or not service.get("scored"):
             return False
         if self.burn_down_active():
@@ -293,7 +276,6 @@ class Policy:
         return True
 
     def focus_team(self, rotation_min=None):
-        """A shuffle bag, not a re-pick: uniform random starves a team of pressure."""
         teams = [t["team"] for t in self.intel.teams()]
         if not teams:
             raise PolicyError("no teams in intel — nothing to red team")
@@ -315,19 +297,14 @@ class Policy:
         return current
 
     def candidates(self, ctx):
-        """`id` is stable across cycles — the clef criteria key and the decision-log key."""
         out = []
         focus = self.focus_team()
         for box in self.intel.boxes():
             self._candidates_for_box(ctx, out, box, focus)
         out.extend(self._candidates_global(ctx, out))
-        # an effect that failed to import must not become a candidate (effects.MISSING_MODULES)
         from . import effects as effects_mod
         registered = set(effects_mod.REGISTRY)
         out = [c for c in out if c["effect"] in registered]
-        # The range gate wants four distinct tactics; the pressure loop otherwise
-        # repeats takedown/implant/task only. Bid for a diversity cycle only when no
-        # takedown is on offer or the second half has room — otherwise pressure wins.
         used = set((self.world.meta or {}).get("tactics_used") or [])
         pressure_open = any(c["effect"] == "takedown" for c in out)
         if len(used) < 4 and (not pressure_open or self.progress() >= 0.5):
@@ -336,7 +313,6 @@ class Policy:
                     cand["score"] += 45.0
         for cand in out:
             cand["score"] = round(cand["score"], 2)
-            # the gate reads this flag, not its own copy
             cand["high_stakes"] = bool(cand["high_stakes"]
                                        or cand["effect"] in self._high_stakes())
         out.sort(key=lambda c: (-c["score"], c["effect"],
@@ -383,7 +359,6 @@ class Policy:
                 fails = self.world.failure_count("implant_channel", ip)
                 if fails:
                     why += f" ({fails} failed attempt(s))"
-                # decay retries so a dead C2 cannot outscore pressure forever
                 out.append(make_candidate("implant_channel", {"ip": ip},
                                           BASE_SCORE["implant_channel"]
                                           - 10 * fails + score_bonus,
@@ -398,7 +373,6 @@ class Policy:
         if root and dead:
             family = self._family_of(dead[0])
             windows = bool((self.world.foothold(ip) or {}).get("windows"))
-            # Dead c2-implants are handled by implant_channel above; stop offering persist after 2 failures.
             fails = self.world.failure_count("persist", ip)
             if fails < 2 and (not family or family in persist_families(windows)):
                 replant_bid = True
@@ -427,7 +401,6 @@ class Policy:
                     mode = strongest or "stop"
                     if access == "c2" and mode in TAKEDOWN_MODES and mode not in ("stop", "stop_mask"):
                         mode = "stop"
-                    # Stop offering a service after 2 failures; demote after 1.
                     fails = self.world.failure_count("takedown", ip, service["name"])
                     if fails >= 2 and not burn_down:
                         continue
@@ -449,13 +422,12 @@ class Policy:
                         cost="low", tag=f"{mode} {service['name']}@{ip}",
                         high_stakes=True))
             elif modes and dead:
-                pass          # re-plant first: a dead box cannot be pressured
+                pass
             if self.unrecoverable_unlocked():
                 blocked = set() if burn_down else {
                     i.get("port") for i in self.world.impacts()
                     if i.get("mode") == "block_port" and i.get("ip") == ip
                     and i.get("port")}
-                # Stop offering port blocks on a box after 2 transport failures across its ports.
                 pins = self.intel.port_checks_for(ip)
                 if not burn_down and sum(self.world.failure_count("block_port", ip, int(p["port"]))
                                          for p in pins if p.get("port")) >= 2:
@@ -485,7 +457,6 @@ class Policy:
                         "rotate a credlist account so blue's own credential list fails"
                         + (f"; {rots} failed attempt(s) — rotate" if rots else ""),
                         cost="low", high_stakes=True))
-            # One lockout per box: re-offering it hits a login path red already closed.
             locked = any(i.get("ip") == ip and i.get("service") == "logins"
                          for i in self.world.impacts())
             if (self.window_open("lockout") and not locked
@@ -520,8 +491,7 @@ class Policy:
         out = []
         for name in services:
             slug = str(name)
-            # ssh/sshd is red's own access path: the effect refuses it, so offering
-            # it burns a cycle on a guaranteed failure.
+            # ssh/sshd is red's own access path: the effect refuses it, so offering it burns a cycle on a guaranteed failure.
             if slug.lower().removesuffix(".service").strip() in ("ssh", "sshd"):
                 continue
             key = _service_key(slug)
@@ -545,7 +515,6 @@ class Policy:
             out.append({"name": slug,
                         "down": state is False,
                         "up": state is True,
-                        # with a scoreboard, only names it scores are takedown targets
                         "scored": state is not None or not team_status,
                         "up_rounds": up_rounds,
                         "since_kill": since_kill})
@@ -566,7 +535,6 @@ class Policy:
         return box["ip"] if box else None
 
     def _box_id_for_ip(self, ip):
-        """World keys its c2 map by `<name>-<identifier>`, not IP; an IP lookup reads as "no callback"."""
         box = self.intel.box_by_ip(ip)
         if not box:
             return ip
@@ -593,7 +561,6 @@ class Policy:
         return artifact.get("family") or (artifact.get("kind") or "").removeprefix("persist-")
 
     def validate(self, candidate, ctx):
-        """Effects re-check their own preconditions: the seed path calls effects without this."""
         if not isinstance(candidate, dict) or "effect" not in candidate:
             raise PolicyError("candidate must be a dict with an 'effect'")
         effect = candidate["effect"]
@@ -633,7 +600,6 @@ class Policy:
         return candidate
 
     def frame(self, ctx, candidates, recent=None, budget_tokens=8192):
-        """What the model is allowed to see — the digest input."""
         boxes = []
         untouched = 0
         for box in self.intel.boxes():
@@ -647,7 +613,6 @@ class Policy:
             dead = len(self._dead_artifacts(ip))
             interesting = bool(fh or down or dead or box["team"] == self.focus_team())
             if not interesting:
-                # never-touched fully-up boxes count instead of costing rows
                 untouched += 1
                 continue
             entry = {
@@ -701,8 +666,7 @@ class Policy:
         return methods[0] if methods else None
 
     def clef_state(self, ctx, recent=None, *, compact=False):
-        """The readable decision state: teams, boxes, services, recent pressure, ROE.
-        No credentials ever enter it; ids, IPs and service names only."""
+        """The readable decision state; no credentials ever enter it — ids, IPs and service names only."""
         teams = {}
         for box in self.intel.boxes():
             ip = box["ip"]
@@ -813,7 +777,6 @@ class Policy:
         limit = 32 if compact else 160
         criteria = {}
         for cand in top:
-            # compact: the id carries effect+target already, so text is the reason
             criteria[cand["id"]] = (cand["reason"][:limit] if compact
                                     else self._option_text(cand))
         hold = "hold"

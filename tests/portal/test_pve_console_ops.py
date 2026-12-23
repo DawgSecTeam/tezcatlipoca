@@ -1,5 +1,3 @@
-"""Per-comp console-only PVE tokens (console): scope, reuse, exact-name teardown."""
-
 import sys
 import unittest
 from pathlib import Path
@@ -23,8 +21,7 @@ def _err(status, text):
     return e
 
 
-# Just enough of /access to model what console does (PVE answers 500 for
-# missing objects and for duplicates, distinguished only by the message).
+# PVE answers 500 for missing objects and for duplicates alike, distinguished only by the message
 class FakePVE:
     def __init__(self, privs=None, roles=None, users=None):
         self.privs = privs if privs is not None else {p: 1 for p in pco.REQUIRED_PRIVS}
@@ -111,12 +108,12 @@ class Mint(unittest.TestCase):
         second, _ = pco.mint_console_tokens("probe", "run-abc", NODES, previous=first, api=pve,
                                             env=ENV)
         self.assertEqual(second["pve"]["secret"], first["pve"]["secret"])
-        self.assertEqual(pve.n, 1)  # no second token creation
+        self.assertEqual(pve.n, 1)
 
     def test_reapplying_acls_after_a_box_rebuild_is_idempotent(self):
         pve = FakePVE()
         first, _ = pco.mint_console_tokens("probe", "run-abc", NODES, api=pve, env=ENV)
-        pve.acls.clear()  # a rebuilt VM comes back without its ACLs
+        pve.acls.clear()
         second, _ = pco.mint_console_tokens("probe", "run-abc", NODES, previous=first, api=pve,
                                             env=ENV)
         self.assertEqual(second["pve"]["secret"], first["pve"]["secret"])
@@ -131,7 +128,6 @@ class Mint(unittest.TestCase):
         self.assertEqual(tokens, {})
         self.assertIn("lacks", problems[0])
         self.assertEqual([c for c in pve.calls if c[0] != "GET"], [])
-
 
 
 class Revoke(unittest.TestCase):
@@ -164,7 +160,6 @@ class Revoke(unittest.TestCase):
                                                    env=ENV_MULTI), [])
         self.assertEqual(sorted(pve.user_deletes),
                          [("https://a:8006", USER), ("https://b:8006", USER)])
-
 
 
 class NodeTargets(unittest.TestCase):

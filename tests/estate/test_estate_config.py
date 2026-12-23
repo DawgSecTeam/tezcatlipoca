@@ -1,5 +1,3 @@
-"""estate.config: the native config surface (tezcatlipoca.toml plus TEZ_* env overrides)."""
-
 import os
 import tempfile
 import unittest
@@ -10,8 +8,6 @@ from estate import config
 
 
 def _isolated_env():
-    """Strip every key's TEZ_* env: another test's leaked value must not reach a default
-    assertion (an empty string is now a real value and an empty int/bool is refused)."""
     keep = {k: v for k, v in os.environ.items()
             if not k.startswith("TEZ_") or k == "TEZ_TEST_OFFLINE"}
     return mock.patch.dict(os.environ, keep, clear=True)
@@ -54,8 +50,7 @@ class Resolution(unittest.TestCase):
 
 
     def test_a_missing_key_is_catchable_by_except_exception(self):
-        # The old read was os.environ[...] (a KeyError), so tolerant callers wrap it in
-        # `except Exception`; a bare SystemExit escapes those and kills the run instead.
+        # Callers wrap reads in `except Exception`; a bare SystemExit escapes that and kills the run.
         with tempfile.TemporaryDirectory() as tmp:
             cfg = config.Config(Path(tmp) / "absent.toml")
             with self.assertRaises(Exception) as raised:
@@ -65,8 +60,7 @@ class Resolution(unittest.TestCase):
 
 
     def test_is_set_distinguishes_unset_from_deliberately_empty(self):
-        # `get` cannot: both read as the default. One caller needs the difference — an empty
-        # engine mgmt IP means "DHCP" and must not be re-defaulted to a static address.
+        # An empty engine mgmt IP means "DHCP" and must not be re-defaulted; `get` cannot see the difference.
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("TEZ_ENGINE_MGMT_IP", None)
             self.assertFalse(config.Config(self.path).is_set("engine.mgmt_ip"))
@@ -82,8 +76,6 @@ class Resolution(unittest.TestCase):
 
 
 class StrictCoercion(unittest.TestCase):
-    """The profile carries exact TOML types; a quoted/rounded/wrong-typed value is refused
-    by key instead of being silently coerced into a plausible-looking one."""
 
     def setUp(self):
         patch = _isolated_env()
@@ -98,7 +90,6 @@ class StrictCoercion(unittest.TestCase):
         return config.Config(path)
 
     def test_a_float_for_an_int_key_is_refused_not_truncated(self):
-        # knobs.scoring_vmid = 101.9 once became vmid 101 (wrong engine slot, no warning).
         with self.assertRaises(config.ConfigError) as raised:
             self._load("[knobs]\nscoring_vmid = 101.9\n")
         self.assertIn("knobs.scoring_vmid", str(raised.exception))
@@ -120,7 +111,6 @@ class StrictCoercion(unittest.TestCase):
         self.assertIn("proxmox.node", str(raised.exception))
 
     def test_a_scalar_where_a_table_is_declared_is_refused(self):
-        # The image map is one opaque table: a string was swallowed into {} (GCP images gone).
         with self.assertRaises(config.ConfigError) as raised:
             self._load('[gcp]\nimage_map = "oops"\n')
         self.assertIn("gcp.image_map", str(raised.exception))
@@ -188,7 +178,6 @@ class Activation(unittest.TestCase):
 
 
 class SshKeyPath(unittest.TestCase):
-    """A relative profile path resolves against the checkout root."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

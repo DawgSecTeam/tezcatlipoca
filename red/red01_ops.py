@@ -1,5 +1,3 @@
-"""red01: the red team's VM — clone, network identity, engine rules and teardown."""
-
 import base64
 import subprocess
 from pathlib import Path
@@ -17,21 +15,16 @@ from infra.ownership import clone_marker, destroy_vm_if_exists
 RED_USER = "sysadmin"
 NAME = "tlaloc-red01"
 DEFAULT_TEMPLATE = "base-ubuntu24.04-fix"
-# The C2 payload matrix compiles on red01. The base template is 2 vCPU / 4 GB and
-# is shared with other clones, so raise the resources on THIS clone only, after
-# the clone and before the guest starts (never on the template).
+# C2 payload matrix compiles on red01; raise resources on THIS clone only, after the clone and before the guest starts — never on the shared base template.
 RED01_CORES = 4
 RED01_MEMORY_MB = 8192
-# python3-paramiko is tlaloc's SSH transport; without it every box action fails
-# and the day-0 seed plants nothing while exiting 0. grpcio/protobuf are the
-# Sliver operator client (the generated stubs are sent with the package).
+# python3-paramiko is tlaloc's SSH transport — without it every box action fails and the day-0 seed plants nothing while exiting 0; grpcio/protobuf are the Sliver operator client.
 DEPS = "python3-yaml python3-paramiko python3-grpcio python3-protobuf " \
        "cloud-guest-utils lvm2 nmap"
 ROUTE_NOTE = "192.168.0.0/16"
 
 
 def default_red_vmid(engine_vmid, slots_used):
-    """One golden stride past this placement's last golden band."""
     return int(engine_vmid) + GOLDEN_VMID_OFFSET + (int(slots_used) + 1) * MAX_BOXES_PER_TEAM
 
 
@@ -60,11 +53,6 @@ def red01_ip_override(comp_dir):
 
 
 def red01_ip_for(comp_dir, placement=None):
-    """The address red01 actually holds: Compfile pin, then the state's record, then placement.
-
-    A single-node deploy has no placement; reading only the placement made `red01_ip_for`
-    answer "" for a live range and every caller re-select a different address.
-    """
     return (red01_ip_override(comp_dir)
             or (recorded_identity(comp_dir) or {}).get("ip") or ""
             or (((placement or {}).get("red01") or {}).get("ip") or ""))
@@ -98,9 +86,6 @@ def select_red_ip(comp_dir, placement, engine_mgmt_ip="", comp_tags=None):
         skip.add(placement.get("engine_vmid") or 0)
     ip, unchecked = collisions.select_red_ip(
         collisions.scan_vms_for(nodes), claimed, skip, comp_tags,
-        # The band lives on the management bridge; a guest whose NICs are all on another
-        # bridge (the untrustedbr lab) cannot hold an address there, so the scan skips it
-        # instead of refusing the whole band on its account.
         bridges={resolved_mgmt_bridge(placement)})
     if ip and placement:
         write_red01_ip(comp_dir, placement, ip)
@@ -108,11 +93,6 @@ def select_red_ip(comp_dir, placement, engine_mgmt_ip="", comp_tags=None):
 
 
 def recorded_identity(comp_dir):
-    """This competition's red01 identity, from the state's `red` section.
-
-    The placement copy is only a mirror; reading it FIRST made a stale placement outrank the
-    section that `record_identity` writes on a single-node deploy.
-    """
     from estate import state
     document = state.EstateState.load(comp_dir)
     recorded = document.section("red") or {}
@@ -125,13 +105,10 @@ def recorded_identity(comp_dir):
 def record_identity(comp_dir, placement, *, vmid, ip, node):
     from estate import state
     from multinode.placement_record import write_placement
-    # A single-node deploy has no placement document; the state's own `red`
-    # section is what teardown reads, so it is written either way.
+    # A single-node deploy has no placement document; the state's own `red` section is what teardown reads, so it is written either way.
     document = state.EstateState.load(comp_dir)
     document.section("red").update(vmid=int(vmid), ip=ip, node=node)
-    # red01 is a linked clone of a golden, so it belongs in the inventory the teardown walks:
-    # a red01 recorded only in the `red` section was invisible to the clone-before-base order
-    # and could only be removed by one step, whose failure then broke the golden tier.
+    # red01 is a linked clone of a golden, so it belongs in the inventory the teardown walks (clone-before-base order).
     document.record("red", node, NAME, vmid=int(vmid))
     document.save()
     if placement is None:
@@ -173,7 +150,6 @@ def _wait_ssh(ssh_key, ip, timeout, user=RED_USER):
 
 
 def _config(node, vmid, data):
-    """Retry the brief post-clone window where Proxmox refuses a config PUT."""
     import time
     for attempt in range(4):
         try:
@@ -190,11 +166,6 @@ def _exit_codes(*names):
 
 
 def _estate_ubuntu_template(node):
-    """This estate's Ubuntu base, by the configured template vmid's own name.
-
-    DEFAULT_TEMPLATE hardcodes the field node's 'base-ubuntu24.04-fix'; the realm ships the same
-    image as 'base-ubuntu24.04', so a red01 deploy there died with "template not found". Which
-    name exists is an estate fact (proxmox.template_vm_id already names the right vmid per node)."""
     want = int(config.active().proxmox.template_vm_id or 0)
     if not want:
         return None
@@ -213,8 +184,6 @@ def find_template(node, name):
 
 
 def _netplan(iface, ip, gw, red_iface, mgmt_mac="", red_mac=""):
-    # Static netplan replaces cloud-init's (including DNS); match by MAC because predictable
-    # NIC names are not stable across reboots/rollbacks.
     mgmt_match = f"      match:\n        macaddress: '{mgmt_mac}'\n" if mgmt_mac else ""
     red_match = f"      match:\n        macaddress: '{red_mac}'\n" if red_mac else ""
     return (f"network:\n  version: 2\n  ethernets:\n"
@@ -250,15 +219,6 @@ WantedBy=timers.target
 
 
 def red01_ingress_script(mgmt_ip, red_subnet=None, team_ports=None):
-    """Input policy for red01: operator SSH from the management LAN, the red segment, and the
-    C2 transports from the team subnets — nothing else.
-
-    A DNAT rewrites the destination only: the callbacks reach red01 with the team box's own
-    source (the engine's nat-ACCEPT deliberately keeps them out of the team SNAT, so blue sees
-    who really dialled), which the red-segment accept alone would DROP. Those ports are named
-    one by one rather than opening the team subnets, and co-tenants on the flat management L2
-    stay out. A dedicated chain keeps Docker's own INPUT rules intact.
-    """
     from common.constants import RED_SEGMENT_SUBNET
     red = str(red_subnet or RED_SEGMENT_SUBNET)
     mgmt_prefix = mgmt_ip.rsplit(".", 1)[0] + ".0/24"
@@ -305,7 +265,6 @@ def _iface_mac(node, vmid, name):
 
 
 def _apt_prelude():
-    # Mask and kill unattended-upgrades (exact names, never -f) and drop stale locks before apt.
     return ("export DEBIAN_FRONTEND=noninteractive; "
             "systemctl mask --now apt-daily.timer apt-daily-upgrade.timer "
             "unattended-upgrades.service apt-daily.service apt-daily-upgrade.service 2>/dev/null; "
@@ -356,8 +315,6 @@ def deploy(comp_dir, *, engine_vmid, ssh_key, ownership, placement=None, node=No
     if dry_run:
         return {"ok": True, "vmid": vmid, "ip": ip, "node": node, "dry_run": True}
 
-    # The clone POST carries the comp marker and the full tag set lands on the next
-    # config PUT: a crash between them still leaves a VM this teardown can claim.
     existing = _live(node, vmid, ownership)
     if existing is None:
         tpl = find_template(node, template)
@@ -378,14 +335,11 @@ def deploy(comp_dir, *, engine_vmid, ssh_key, ownership, placement=None, node=No
     if red_bridge:
         data["net1"] = f"virtio,bridge={red_bridge}"
     _config(node, vmid, data)
-    # Record before any guest work: a range that dies on the next step must
-    # still leave a red01 the teardown can claim.
+    # Record before any guest work: a range that dies on the next step must still leave a red01 the teardown can claim.
     record_identity(comp_dir, placement, vmid=vmid, ip=ip, node=node)
     start_vm(node, vmid)
     if not wait_for_guest_agent(node, vmid, timeout=420):
         raise RuntimeError(f"red01 vmid {vmid} started but its guest agent never answered")
-    # cloud-init can restart qemu-guest-agent mid-upgrade, dropping the exec pid
-    # under this wait; the wait is idempotent, so re-attach and ask again.
     for attempt in range(3):
         try:
             _exec(node, vmid, "timeout 300 cloud-init status --wait >/dev/null 2>&1; true", 330)
@@ -394,8 +348,6 @@ def deploy(comp_dir, *, engine_vmid, ssh_key, ownership, placement=None, node=No
             if "lost exec pid" not in str(e) or attempt == 2:
                 raise
             wait_for_guest_agent(node, vmid, timeout=300)
-    # Pin the network ourselves: cloud-init re-applying lost IPv4 entirely on a
-    # kernel-upgrade reboot. Match the mgmt NIC by MAC — the default route can be a docker bridge's.
     cfg = proxmox_api("GET", f"/nodes/{node}/qemu/{vmid}/config")["data"]
     mac = _mac_from_net(cfg.get("net0", ""))
     ifaces = _exec(node, vmid, "ls /sys/class/net/ | grep -v lo").split()
@@ -423,7 +375,6 @@ def deploy(comp_dir, *, engine_vmid, ssh_key, ownership, placement=None, node=No
 
     install_red01_ingress(node, vmid, ip)
 
-    # cloud-init's package_upgrade can leave ssh.socket stopped; restart via guest agent if needed.
     if not _wait_ssh(ssh_key, ip, timeout=90):
         _exec(node, vmid, "systemctl start ssh.socket 2>/dev/null || true; "
                           "systemctl start ssh 2>/dev/null || true")
@@ -432,14 +383,12 @@ def deploy(comp_dir, *, engine_vmid, ssh_key, ownership, placement=None, node=No
                                f"package_upgrade can leave ssh.socket stopped, and the agent "
                                f"could not start it")
 
-    # Mythic's own deps are installed by Gaia, not here.
     _exec(node, vmid, _apt_prelude(), 1800)
     return {"ok": True, "vmid": vmid, "ip": ip, "node": node,
             "segment_ip": RED_SEGMENT_IP, "segment_subnet": RED_SEGMENT_SUBNET}
 
 
 def _live(node, vmid, ownership):
-    """True when vmid is already a VM this run owns; refuse an occupied foreign slot."""
     vms = proxmox_api("GET", f"/nodes/{node}/qemu")["data"]
     vm = next((v for v in vms if v["vmid"] == vmid), None)
     if vm is None:
@@ -479,7 +428,6 @@ SNAT_CHAIN = "RANGE-RED-SNAT"
 
 
 def _callback_ports(callback_port, callback_ports):
-    """Normalize one port (Mythic) or the Sliver transport map into DNAT specs."""
     if callback_ports:
         specs = []
         for name, value in (callback_ports or {}).items():
@@ -499,15 +447,6 @@ def _callback_ports(callback_port, callback_ports):
 def firewall_script(*, team_identifiers, callback_port=None, callback_host="",
                     callback_ports=None, red_ip=RED_SEGMENT_IP,
                     red_subnet=RED_SEGMENT_SUBNET, platform="proxmox"):
-    """Red-segment rules, rebuilt idempotently inside three of our own chains.
-
-    A timer re-runs this every 30 s, so "is the rule already there?" must be answerable
-    cheaply and correctly. The old version checked `PREROUTING | head -1` inside a loop over
-    (dst, proto): only ONE rule can ever be first, so every other rule was deleted and
-    re-inserted every 30 seconds, churning conntrack for live C2 callbacks. Flushing our own
-    chains and re-populating them is atomic enough, never touches Docker's rules, and needs
-    no positional indices.
-    """
     def hook_chain(table, parent, chain, position=1):
         return [
             f"iptables -t {table} -N {chain} 2>/dev/null || true",
@@ -529,8 +468,7 @@ def firewall_script(*, team_identifiers, callback_port=None, callback_host="",
     for spec in specs:
         for dst in dnat_destinations(team_identifiers, callback_host, platform):
             for proto in ("tcp", "udp"):
-                # The exception is the DNAT'd team callback ONLY: without a source scope
-                # any peer that can route to the red segment hit the C2 ports directly.
+                # The exception is the DNAT'd team callback ONLY: without a source scope any peer that can route to the red segment hits the C2 ports directly.
                 lines.append(f"iptables -A {FORWARD_CHAIN} -p {proto} "
                              f"-s 192.168.0.0/16 -d {red_ip} "
                              f"--dport {spec['server']} -j ACCEPT")
@@ -542,12 +480,9 @@ def firewall_script(*, team_identifiers, callback_port=None, callback_host="",
     for spec in specs:
         for dst in dnat_destinations(team_identifiers, callback_host, platform):
             for proto in ("tcp", "udp"):
-                # A callback to the team gateway lands here and must reach red01, not Quotient.
                 lines.append(f"iptables -t nat -A {DNAT_CHAIN} -p {proto} -d {dst} "
                              f"--dport {spec['gateway']} -j DNAT "
                              f"--to-destination {red_ip}:{spec['server']}")
-                # On proxmox, exempt callbacks from team SNAT so replies return through conntrack;
-                # on gcp, subnet traffic bypasses the engine so SNAT is required.
                 if platform != "gcp":
                     lines.append(f"iptables -t nat -A {SNAT_CHAIN} -s 192.168.0.0/16 "
                                  f"-d {red_ip} -p {proto} --dport {spec['server']} -j ACCEPT")
@@ -566,7 +501,6 @@ def install_engine_rules(engine_ip, ssh_key, *, engine_user, team_identifiers,
     script = firewall_script(team_identifiers=team_identifiers,
                              callback_port=callback_port, callback_host=callback_host,
                              callback_ports=callback_ports, platform=platform)
-    # Engine may be mid-reboot right after a restore point; wait for SSH.
     if not _wait_ssh(ssh_key, engine_ip, timeout=300, user=engine_user):
         raise RuntimeError(f"the engine at {engine_ip} never answered ssh for the red rules")
     units = {
@@ -593,11 +527,6 @@ def install_engine_rules(engine_ip, ssh_key, *, engine_user, team_identifiers,
 
 
 def remove_engine_rules(engine_ip, ssh_key, *, engine_user, runner=None, timeout=120):
-    """Best effort: the engine survives a teams-only teardown, so its red rules must not outlive red01.
-
-    Unhooking + flushing our own chains is enough — it needs no knowledge of the callback
-    port or the team list, so a `--teams-only` teardown cannot leave orphaned rules behind.
-    """
     unhook = ""
     for table, parent, chain in (("filter", "FORWARD", FORWARD_CHAIN),
                                  ("nat", "PREROUTING", DNAT_CHAIN),
@@ -638,8 +567,7 @@ def destroy(comp_dir, *, ownership, node=None, vmid=None, engine_ip=None, ssh_ke
     from estate import state
     document = state.EstateState.load(comp_dir)
     (document.data.get("placement") or {}).pop("red01", None)
-    # The `red` section is the single-node identity record: leaving it behind made
-    # recorded_identity() keep answering with the destroyed VM.
+    # The `red` section is the single-node identity record — pop it or recorded_identity() keeps answering with the destroyed VM.
     document.data.pop("red", None)
     document.save()
     return removed

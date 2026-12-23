@@ -1,5 +1,3 @@
-"""Build the nakon bundle on the operator host."""
-
 import json
 import subprocess
 import sys
@@ -9,8 +7,7 @@ from common.constants import NAKON_DIR
 from pathlib import Path
 
 
-# The nakon build subprocess isn't audited for concurrent temp-state safety: one build at a
-# time, deploys still run fully in parallel.
+# The nakon build subprocess isn't audited for concurrent temp-state safety: one build at a time, deploys still run fully in parallel
 _BUNDLE_BUILD_LOCK = threading.Lock()
 
 

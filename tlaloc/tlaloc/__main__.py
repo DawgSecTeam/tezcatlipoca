@@ -1,5 +1,3 @@
-"""`python3 -m tlaloc` — the loop's own entry point (the systemd unit runs this)."""
-
 import sys
 
 from .cli import main

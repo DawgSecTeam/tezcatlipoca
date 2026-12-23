@@ -1,10 +1,4 @@
-"""F-055: engine secret payloads ride stdin, never the ssh argv.
-
-`ssh host <cmd>` leaves <cmd> in /proc/<pid>/cmdline, readable by any same-uid process on the
-ops host (parallel agent sessions are documented normal), so base64ing event.conf / credlists /
-Quotient .env into the command string is disclosure, not protection.
-"""
-
+# `ssh host <cmd>` leaves <cmd> in /proc/<pid>/cmdline, readable by any same-uid process on the ops host — so engine secret payloads ride stdin, never the ssh argv.
 import base64
 import json
 import sys
@@ -46,7 +40,6 @@ class PushEngineSecret(unittest.TestCase):
         self.assertNotIn("pg-secret", " ".join(str(part) for part in argv))
         self.assertNotIn(base64.b64encode(ENV_CONTENT.encode()).decode(), argv[-1])
         self.assertEqual(kw["input"], base64.b64encode(ENV_CONTENT.encode()))
-        # The remote side still decodes on stdin and publishes 0600.
         self.assertIn("base64 -d | sudo tee /opt/quotient/.env", argv[-1])
         self.assertIn("sudo chmod 600 /opt/quotient/.env", argv[-1])
         self.assertIn("sudo mkdir -p $(dirname /opt/quotient/.env)", argv[-1])

@@ -8,8 +8,6 @@ __all__ = ["REGISTRY", "Result", "Effect", "execute", "get", "register",
            "catalog", "can_root", "root_cmd", "validate_params",
            "ALL_TAGS", "ESCALATIONS", "reload_registry", "MODULES", "MISSING_MODULES"]
 
-# Catalogue as file stems, in registry order. Unwritten ones are skipped into
-# MISSING_MODULES; tests/test_registry.py fails while it is non-empty.
 MODULES = ("recon", "spray_access", "reestablish", "escalate",
            "takedown", "block_port", "rotate_credlist", "lockout",
            "persist", "implant_channel", "task_channel", "improvise")
@@ -27,8 +25,7 @@ def execute(effect_id, params, ctx, *, source="deterministic", cycle=None):
         ctx.gate.check_kill_switch()
         if ip:
             ctx.gate.ensure_target(ip)
-        # Free-form (LLM-authored) text rides the per-OS lint + caps here —
-        # every effect, including C2 tasking and improvisation.
+        # Free-form (LLM-authored) text rides the per-OS lint + caps here — every effect, including C2 tasking and improvisation.
         for name, spec in effect.params.items():
             if spec.get("freeform") and params.get(name):
                 ctx.gate.ensure_command(params[name], ctx.os_of(ip or "") or "linux")
@@ -49,7 +46,7 @@ def execute(effect_id, params, ctx, *, source="deterministic", cycle=None):
         result = Result(ok=False, detail=f"precondition: {exc}")
     except EffectParamError:
         raise
-    except Exception as exc:        # transport blowups, box weirdness
+    except Exception as exc:
         result = Result(ok=False, detail=f"{type(exc).__name__}: {exc}")
 
     mutated = bool(result.ok or result.installed)
@@ -74,8 +71,6 @@ def execute(effect_id, params, ctx, *, source="deterministic", cycle=None):
         result.data["unrecoverable"] = True
     # Policy refusals are deterministic, not failed attempts; don't spend retry budget on them.
     if not result.ok and not refused:
-        # service-specific effects scope their retry budget to the service they
-        # targeted: one broken unit must not make its siblings uncandidateable
         scope = effect.failure_scope
         ctx.world.tally_failure(effect_id, ip, params.get(scope) if scope else None)
 
@@ -85,7 +80,6 @@ def execute(effect_id, params, ctx, *, source="deterministic", cycle=None):
 
 
 def reload_registry():
-    """A module that exists but fails to import propagates — never silently absent."""
     from importlib import import_module
     from pathlib import Path
 

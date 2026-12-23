@@ -8,9 +8,7 @@ from .state.schema import atomic_write, now_iso
 
 DEPTH_STAGES = ("access", "escalate", "channel", "persist")
 
-# One evasion touch per box: these families cost blue hunting time, they add no channel.
 EVASION_FAMILIES = ("immu", "timestomp", "logwipe", "preload", "decoy")
-# Windows gets a real spread of persistence classes at T0, not a lone scheduled task.
 WINDOWS_SEED_FAMILIES = ("scheduled_task", "local_user", "smb_share", "service")
 
 
@@ -48,7 +46,6 @@ def seed_range(ctx, *, depth=None, teams=None, dry_run=False, max_steps=None,
         ctx.world.ensure_event_start()
 
     plan = plan_for(cfg, ctx.world, ctx.intel, depth=depth, teams=teams)
-    # Clear seed_done if the plan still has unfinished stages.
     if not dry_run and ctx.world.seed_done() and any(e["todo"] for e in plan):
         ctx.world.set_seed_done(False)
     steps = 0
@@ -126,14 +123,11 @@ def _run_stage(ctx, ip, stage, mode, dry_run=False):
                    manifest=getattr(ctx, "payload_manifest", None)).channels_up(ip):
             return {"stage": stage, "effect": "implant_channel", "ok": True,
                     "detail": "every C2 transport already checked in"}
-        # force: the seed is a deliberate re-plant, so it re-tries a box whose
-        # earlier attempts already counted two failures.
         result = execute("implant_channel", {"ip": ip, "force": "true"}, ctx,
                          source="seed")
         return {"stage": stage, "effect": "implant_channel", "ok": result.ok,
                 "detail": result.detail}
     if stage == "persist":
-        # Treat already-standing families as success when re-seeding.
         from .effects.persist import auto_order, families, standing_families
         windows = ctx.is_windows(ip)
         standing = standing_families(ctx.world, ip)
@@ -184,7 +178,6 @@ def _families_for(ctx, ip):
 
 
 def write_manifest(ctx, results, *, mode, depth, out_dir=None):
-    """red/manifest.json: what is planted where, with restore recipes; consumed by red-verdict, destroy and the organizer report."""
     comp_dir = Path(ctx.cfg["run"].get("comp_dir") or ctx.cfg["run"]["state_dir"])
     out = Path(out_dir) if out_dir else comp_dir / "red"
     boxes = {}
@@ -202,7 +195,7 @@ def write_manifest(ctx, results, *, mode, depth, out_dir=None):
     try:
         atomic_write(out / "manifest.json", json.dumps(manifest, indent=2), mode=0o600)
         manifest["path"] = str(out / "manifest.json")
-    except OSError as exc:                    # read-only comp dir is not fatal
+    except OSError as exc:
         manifest["path"] = None
         manifest["error"] = str(exc)
     return manifest

@@ -1,5 +1,3 @@
-"""Target planning: what a run's artifacts are and where each comes from."""
-
 from pathlib import Path
 
 from .constants import SIDES, SKIPPED, UNRECOVERABLE
@@ -7,9 +5,7 @@ from .manifest import resolve_recorded
 
 
 def _engine_ssh(comp_dir):
-    # The engine outlives the range until the teardown's destructive steps, so its live-ops log
-    # is collectable here. Its address comes from the deploy's own state document, never the
-    # ambient profile (a cross-node profile copy would dial the wrong engine).
+    # the engine outlives the range until teardown's destructive steps, so its live-ops log is collectable here; its address comes from the deploy's own state document, never the ambient profile (a cross-node profile copy would dial the wrong engine)
     try:
         from estate import config, state
         ip = (state.read_flat(comp_dir) or {}).get("engine_mgmt_ip")
@@ -34,7 +30,6 @@ def plan_targets(manifest, *, comp_dir=None):
             "note": ("red01 is destroyed by the teardown's red step after this collection, so "
                      "a missing red report here is the last chance to have it"),
             "want": [
-                # sudo-staged copies: the originals are 0600 root.
                 {"remote": "/tmp/ba/report.md", "to": "evidence/red/",
                  "canonical": SIDES["red"]},
                 {"remote": "/tmp/ba/restore-table.json",
@@ -76,7 +71,6 @@ def plan_targets(manifest, *, comp_dir=None):
     if blue.get("present") and workdirs:
         for index, workdir in enumerate(workdirs):
             name = Path(workdir).name
-            # One workdir claims canonical BLUE-TEAM.md; two claimants let a later collection flip which team is canonical.
             report_want = {"local_name": "REPORT.md"}
             if index == 0:
                 report_want["canonical"] = SIDES["blue"]
@@ -104,7 +98,6 @@ def plan_targets(manifest, *, comp_dir=None):
                         "root": str(comp_dir), "to": "evidence/harness/",
                         "note": "per-competition deploy sidecar",
                         "want": [{"local_name": ".deploy-timings.jsonl"}],
-                        # written by portal_ops.teardown_portal when the comp ran the student portal
                         "want_globs": [{"pattern": "portal-access.log"}]})
 
     engine = resolve_recorded(paths.get("engine_evidence"), comp_dir)
@@ -118,8 +111,7 @@ def plan_targets(manifest, *, comp_dir=None):
                         "want": [], "status": SKIPPED,
                         "note": ("no engine capture exists (the harness captures it before the "
                                  "scoring DB is destroyed)")})
-    # The dead-man's switch: the healthcheck only logs, so a failed watchdog is invisible unless
-    # its log/status come back with the run (F-039).
+    # the dead-man's switch: the healthcheck only logs, so a failed watchdog is invisible unless its log/status come back with the run
     engine_ssh = _engine_ssh(comp_dir) if comp_dir else None
     if engine_ssh:
         targets.append({"name": "engine-host", "route": "scp-jump", "kind": "remote",
@@ -135,6 +127,5 @@ def plan_targets(manifest, *, comp_dir=None):
 
 
 def want_label(want):
-# A stable id for a wanted item — the key the second teardown run matches on.
     return (want.get("remote") or want.get("local_name") or want.get("cmd")
             or want.get("pattern"))

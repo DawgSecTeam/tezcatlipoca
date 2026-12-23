@@ -14,7 +14,7 @@ created.
 
 Prerequisites — API token or GCP credentials, templates/image map, SSH keypair, `vendor/nakon`
 install, vulndb reachability — are in [docs/usage-people.md](docs/usage-people.md). Estate ground
-truth (hosts, tokens, template vmids, project IDs, live ownership) is in the gitignored
+truth (hosts, tokens, template vmids, live ownership) is in the gitignored
 `infrastructure-status.md`: read it before any deploy.
 
 ```bash
@@ -26,18 +26,16 @@ python3 create-competition.py             # interactive
 python3 create-competition.py --help      # flags: docs/usage-agents.md
 ```
 
-Scripted and agent-driven use: [docs/usage-agents.md](docs/usage-agents.md). Practice runs
-(capacity tests, canaries, shakedowns) must run from a fresh worktree off `main` — see
-[AGENTS.md](AGENTS.md).
+Scripted and agent-driven use: [docs/usage-agents.md](docs/usage-agents.md). Practice runs must
+run from a fresh worktree off `main` — see [AGENTS.md](AGENTS.md).
 
 ## Dashboard
 
-Range runs are submitted to
-[DawgSecTeam/tezcatlipoca-dashboard](https://github.com/DawgSecTeam/tezcatlipoca-dashboard);
-competition definitions live in
+Range runs go to [DawgSecTeam/tezcatlipoca-dashboard](https://github.com/DawgSecTeam/tezcatlipoca-dashboard)
+(address/token: `infrastructure-status.md`); competition definitions live in
 [DawgSecTeam/tezcatlipoca-competitions](https://github.com/DawgSecTeam/tezcatlipoca-competitions).
-It runs every job against an engine worktree at a pinned ref; this repo stays the engine.
-Direct driver runs work and are the recovery path.
+The dashboard runs each job in a per-run engine worktree at a pinned ref; direct driver runs are
+the recovery path. Details: [docs/usage-agents.md § central runs](docs/usage-agents.md#central-runs-the-dashboard).
 
 ## Documentation
 

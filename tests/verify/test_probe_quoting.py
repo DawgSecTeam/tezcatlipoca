@@ -1,10 +1,4 @@
-"""verify's remote probes quote/validate every value that becomes shell text.
-
-Verify re-reads competition-authored data — the Compfile domain, the packet profile's
-out-of-scope usernames, nakon-config.json box addresses — and runs it on root shells on the
-members and the engine. The deploy-boundary validator is not in front of these paths, so each
-probe composes only a validated/quoted literal.
-"""
+# Probes quote/validate every competition-authored value that becomes shell text on root shells — the deploy-boundary validator is not in front of these paths.
 
 import contextlib
 import io
@@ -33,8 +27,6 @@ def _proc(returncode=0, stdout="", stderr=""):
 
 
 class DomainProbeQuotingTests(unittest.TestCase):
-    """`grep -qi 'domain-name: *<domain>'` runs as root on every Linux member."""
-
     def _run(self, domain_prefix):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -62,7 +54,6 @@ class DomainProbeQuotingTests(unittest.TestCase):
         result, seen, out = self._run("evil'; id; '")
         self.assertEqual(len(seen), 1, out)
         parts = shlex.split(seen[0])
-        # The domain is one regex token; it never splits into extra shell commands.
         self.assertEqual([p for p in parts if p.startswith("domain-name: *")],
                          ["domain-name: *evil'; id; '104.local"])
         self.assertNotIn("id;", parts)
@@ -78,8 +69,6 @@ LINUX_BOXES = [{"name": "web01", "ip": "192.168.104.5", "os": "ubuntu"}]
 
 
 class PacketAccountProbeQuotingTests(unittest.TestCase):
-    """`id -u <user>` runs over the gateway SSH; the profile is loaded, not compiled."""
-
     def _run(self, out_of_scope, output="scorebot=1\n"):
         seen = []
 
@@ -101,15 +90,13 @@ class PacketAccountProbeQuotingTests(unittest.TestCase):
         self.assertEqual(seen, [])
 
     def test_even_bypassed_validation_the_username_stays_one_quoted_word(self):
-        # Defense in depth: were the charset check ever loosened/bypassed, the shell still
-        # receives the username as one inert word.
         with patch.object(v_packet, "valid_unix_username", return_value=True):
             result, seen, _ = self._run(["x; id"])
         self.assertEqual(len(seen), 1)
         parts = shlex.split(seen[0])
         self.assertEqual(parts[parts.index("-u") + 1], "x; id")
         self.assertNotIn("x;", parts)
-        self.assertIs(result.status, v_model.Status.FAIL)   # the account does not exist
+        self.assertIs(result.status, v_model.Status.FAIL)
 
     def test_a_normal_username_composes_the_same_command(self):
         result, seen, _ = self._run(["scorebot"])
@@ -119,8 +106,6 @@ class PacketAccountProbeQuotingTests(unittest.TestCase):
 
 
 class RedProbeAddressTests(unittest.TestCase):
-    """Red's `/dev/tcp/<box-ip>/22` probes run inside red01's single-quoted bash -c."""
-
     def test_hostile_box_ip_is_never_composed_into_the_red_reachability_probe(self):
         calls = []
         boxes = [{"name": "web01", "ip": "1.2.3.4; id", "os": "ubuntu"}]
@@ -150,8 +135,6 @@ class RedProbeAddressTests(unittest.TestCase):
 
 
 class IsolationProbeAddressTests(unittest.TestCase):
-    """The cross-team `/dev/tcp` probe interpolates a box address into `bash -c`."""
-
     def test_the_tcp_probe_refuses_a_hostile_host(self):
         with self.assertRaises(v_model.CheckError):
             v_isolation._tcp_probe_cmd("1.2.3.4; id", 22)

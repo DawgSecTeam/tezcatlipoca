@@ -1,5 +1,3 @@
-"""Guest-agent file transfer instead of scp/ssh; offline, the Proxmox API is faked."""
-
 import base64
 import json
 import sys
@@ -14,7 +12,6 @@ from infra import guest_exec  # noqa: E402
 
 
 class _FakeApi:
-# Fakes proxmox_api. Content rides a UTF-8 JSON string like the real API's str->bytes contract.
 
     def __init__(self, content=b""):
         self.calls = []
@@ -23,7 +20,7 @@ class _FakeApi:
     def __call__(self, method, path, **kwargs):
         self.calls.append((method, path, kwargs))
         if path.endswith("/agent/file-write"):
-            return None                     # apidoc: returns null
+            return None
         if path.endswith("/agent/file-read"):
             served = json.loads(json.dumps(self.content.decode("utf-8", "surrogateescape")))
             return {"data": {"content": served}}
@@ -138,7 +135,6 @@ class ReadFromGuest(unittest.TestCase):
             guest_exec.guest_agent_read_file("pve", 221, "/root/blob.bin")
         (method, path, kwargs) = api.calls[0]
         self.assertEqual((method, path), ("GET", "/nodes/pve/qemu/221/agent/file-read"))
-        # decode (default 1) already decoded the agent's base64; count/offset stay default.
         self.assertEqual(kwargs["params"], {"file": "/root/blob.bin"})
 
 
@@ -149,7 +145,6 @@ if __name__ == "__main__":
 
 
 class ExecStatusTransientTimeout(unittest.TestCase):
-    """PVE's own QGA request can time out on a loaded guest; that must not fail the exec."""
 
     def test_a_pve_side_timeout_is_not_a_command_outcome(self):
         from infra import guest_exec
@@ -161,7 +156,6 @@ class ExecStatusTransientTimeout(unittest.TestCase):
                 return {"data": {"pid": 7}}
             calls["status"] += 1
             if calls["status"] == 1:
-                # what PVE answers when its QGA request times out
                 raise RuntimeError('500 Server Error: VM 1660 qga command '
                                    "'guest-exec-status' failed - got timeout for url: ...")
             return {"data": {"exited": True, "exitcode": 0, "out-data": "ok\n"}}

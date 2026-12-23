@@ -1,5 +1,3 @@
-"""nodes.json: multi-node constants, NodeRecord, config loading and per-node env application."""
-
 import json
 import os
 from contextlib import contextmanager
@@ -13,11 +11,9 @@ from estate import config
 NODES_CONFIG_PATH = Path("nodes.json")
 
 MAX_SATELLITES = 4
-# Jump/router VM per satellite: engine_vmid + 130 + slot (slot 0 is the engine, no jump),
-# below the engine-template slot (+140) so one preflight scan covers the reserved span.
+# Jump/router VM per satellite: engine_vmid + 130 + slot (slot 0 is the engine, no jump), below the engine-template slot (+140) so one preflight scan covers the reserved span
 JUMP_VMID_OFFSET = JUMP_VMID_OFFSET_LOW
-# Jump mgmt IPs walk DOWN from .239: red01 owns .240-.249 and the engine's default is .250,
-# so starting at .249 put a jump and red01 on the same address (they share the mgmt L2).
+# Jump mgmt IPs walk DOWN from .239: red01 owns .240-.249 and the engine's default is .250, so starting at .249 put a jump and red01 on the same address (shared mgmt L2)
 JUMP_MGMT_IP_BASE = "10.0.0.239"
 
 PLACEMENT_VERSION = 2
@@ -88,8 +84,7 @@ def load_nodes_config(path=None):
             mgmt_bridge=str(raw.get("mgmt_bridge") or ""),
             ssh_host=str(raw.get("ssh_host") or ""),
             jump_template=str(raw.get("jump_template") or ""),
-            # `or` would turn an explicit 0 into the default: 0 teams is how an
-            # engine-only node is declared.
+            # `or` would turn an explicit 0 into the default: 0 teams is how an engine-only node is declared
             weight=float(raw["weight"]) if raw.get("weight") is not None else 1.0,
             max_teams=int(raw["max_teams"]) if raw.get("max_teams") is not None else 8,
             tls_fingerprint=str(raw.get("tls_fingerprint") or ""),
@@ -118,8 +113,6 @@ def load_nodes_config(path=None):
 
 
 def apply_node_env(record):
-# In-process config override, not an os.environ mutation: env writes leaked into every
-#     later read.
     token = os.environ.get(record.token_env)
     if not token:
         raise SystemExit(
@@ -132,8 +125,7 @@ def apply_node_env(record):
         "proxmox.node": record.node,
         "proxmox.datastore": record.datastore,
         "proxmox.template_vm_id": record.engine_base_vmid,
-        # Set unconditionally: a node with no pin of its own must not inherit the previous
-        # node's fingerprint (they are different hosts).
+        # Set unconditionally: a node with no pin of its own must not inherit the previous node's fingerprint (they are different hosts)
         "proxmox.tls_fingerprint": record.tls_fingerprint or "",
     }
     if record.mgmt_bridge:

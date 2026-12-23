@@ -1,5 +1,3 @@
-"""tlaloc as the range's red team — facade re-exporting config, plant, and evidence modules."""
-
 import io
 import json
 import os
@@ -39,36 +37,24 @@ def stage_command(comp_dir):
 
 def seed_command():
     """cd and --comp are load-bearing: the package is staged, and blind intel still exits 0."""
-    # Source c2.env when it exists — the Mythic operator password arrives that way;
-    # Sliver's operator profile is a file the config names, so no env is needed.
     return (f"cd {INSTALL_DIR} && sudo -n bash -c 'set -a; "
             f"[ -f /etc/tlaloc/c2.env ] && . /etc/tlaloc/c2.env; "
             f"set +a; python3 -m tlaloc --config {CONFIG_PATH} --comp {INTEL_DIR} seed'")
 
 
 def comp_prep_remote_command(transports="all"):
-    """Runs ON red01, where the operator profile and the target intel live."""
     return (f"sudo -n rm -rf /root/.sliver/slivers && cd {INSTALL_DIR} && "
             f"sudo -n python3 -m tlaloc --config {CONFIG_PATH} "
             f"--comp {INTEL_DIR} c2-prep --transports {shlex.quote(str(transports))}")
 
 
 def listeners_command():
-    """The same listener bring-up c2-prep does, with no build behind it.
-
-    `comp_prep_remote_command` is not reusable here: it wipes /root/.sliver/slivers, and an
-    arm that wiped the matrix mid-event would destroy the very payloads it is about to plant.
-    """
+    """Listener bring-up with no build behind it; comp_prep_remote_command is not reusable here — it wipes /root/.sliver/slivers, destroying the payloads about to be planted."""
     return (f"cd {INSTALL_DIR} && sudo -n python3 -m tlaloc --config {CONFIG_PATH} "
             f"--comp {INTEL_DIR} c2-prep --listeners-only")
 
 
 def bring_up_listeners(ssh_key, red_ip, *, runner=None):
-    """Every transport listener must be live on red01's main daemon before a callback is due.
-
-    A prepared reset reboots red01, and a Sliver server restores its persisted listeners when
-    the daemon starts — so a reused matrix says nothing about whether anything is listening.
-    """
     proc = _ssh_run(ssh_key, red_ip, listeners_command(), runner=runner, timeout=600)
     if getattr(proc, "returncode", 1) != 0:
         raise RuntimeError(
@@ -79,26 +65,21 @@ def bring_up_listeners(ssh_key, red_ip, *, runner=None):
 
 
 def _callback_octet(platform):
-    """The engine's octet on a box's subnet: gcp's .1 is the VPC gateway, so the engine is .2
-    (the same offset common.targets.box_ip applies to the box band)."""
     import providers
     return str(providers.resolve(platform or providers.PROXMOX).gateway_octet())
 
 
 def _matrix_probe(gateway_octet):
-    """Remote check that the frozen payload matrix is complete and dials this run's engine."""
     return ("import json,os; d=json.load(open('manifest.json')); "
             "assert d.get('boxes'); "
             "assert all(os.path.isfile(e['file']) for e in d['boxes'].values()); "
             f"o='{gateway_octet}'; "
-            # Match full IP rather than `.<o>:` suffix because dns uses `?resolvers=192.168.<id>.<o>`.
             "assert all(('192.168.' + e['box'].split('-')[-1] + '.' + o) in e['callback'] "
             "for e in d['boxes'].values() "
             "if e['callback'].split('://')[0] in ('mtls','http','https','wg','dns'))")
 
 
 def payloads_ready(ssh_key, red_ip, *, runner=None, gateway_octet="1"):
-    """True if red01 already has a complete frozen payload matrix targeting `gateway_octet`."""
     remote = (f"cd {INTEL_DIR}/red/payloads 2>/dev/null && sudo -n python3 -c "
               f"\"{_matrix_probe(gateway_octet)}\"")
     proc = _ssh_run(ssh_key, red_ip, remote, runner=runner, timeout=120)
@@ -155,7 +136,6 @@ def _env_pairs(body):
 
 def comp_prep_command(comp_dir, transports=("http", "webhook")):
     comp_dir = Path(comp_dir).resolve()
-    # --state-dir: c2-prep runs on the operator, where the config's VM path is unwritable.
     return [local_python(), "-m", "tlaloc", "--comp", str(comp_dir),
             "--config", str(comp_dir / ".tlaloc-config.yaml"),
             "--state-dir", str(comp_dir / ".tlaloc-state"), "c2-prep",
@@ -234,15 +214,13 @@ def stage_red01(ssh_key, red_ip, comp_dir, *, runner=None, timeout=600, c2=False
         source = comp_dir / name
         if not source.exists():
             continue
-        # tee creates the file with its default 0644: these carry every team/box password and
-        # the engine admin password, and any non-root context on red01 could read them.
+        # tee creates the file with its default 0644: these carry every team/box password and the engine admin password, and any non-root context on red01 could read them.
         remote_put = (f"sudo -n tee {INTEL_DIR}/{name} >/dev/null && "
                       f"sudo -n chmod 600 {INTEL_DIR}/{name}")
         proc = runner(ssh_argv(ssh_key, red_ip, remote_put),
                       input=source.read_bytes(), text=False, timeout=timeout)
         if proc.returncode != 0:
             raise RuntimeError(f"pushing {name} failed: {_tail(proc)}")
-    # The seed re-reads the Compfile's red_yaml target from the intel dir; unstaged it fails.
     red_yaml = compfile_value(comp_dir, "red_yaml")
     if red_yaml:
         source = comp_dir / red_yaml
@@ -254,8 +232,6 @@ def stage_red01(ssh_key, red_ip, comp_dir, *, runner=None, timeout=600, c2=False
                       input=source.read_bytes(), text=False, timeout=timeout)
         if proc.returncode != 0:
             raise RuntimeError(f"pushing {red_yaml} failed: {_tail(proc)}")
-    # The planter reads payloads from <intel>/red/payloads/manifest.json; with no local
-    # payload a channel cannot plant anything.
     payloads = comp_dir / "red" / "payloads"
     if (payloads / "manifest.json").exists():
         archive = subprocess.run(["tar", "-czf", "-", "-C", str(payloads.parent), "payloads"],
@@ -285,7 +261,6 @@ def push_config(ssh_key, red_ip, config_text, *, runner=None, timeout=120):
 
 
 def push_llm_env(ssh_key, red_ip, api_key, *, runner=None, timeout=120):
-    """The LLM key rides a separate root-owned env file the agent reads at start."""
     remote = ("sudo -n mkdir -p /etc/tlaloc && "
               "sudo -n tee /etc/tlaloc/env >/dev/null && "
               "sudo -n chmod 600 /etc/tlaloc/env")
@@ -297,9 +272,7 @@ def push_llm_env(ssh_key, red_ip, api_key, *, runner=None, timeout=120):
 
 
 def install_unit(ssh_key, red_ip, *, runner=None, timeout=180, enable=True):
-    # An enabled-but-stopped unit is not a hold: the next boot starts red on its own. A
-    # prepared range carries a snapshot of this disk, so the held state has to be disabled —
-    # and stopped: disabling alone leaves a loop that was already running armed.
+    # An enabled-but-stopped unit is not a hold (the next boot re-arms red); a prepared range snapshots this disk, so the held state must be disabled AND stopped.
     if enable:
         remote = (f"sudo -n tee /etc/systemd/system/{UNIT} < {INSTALL_DIR}/systemd/"
                   f"{UNIT_SRC.name} >/dev/null && sudo -n systemctl daemon-reload && "
@@ -323,19 +296,12 @@ def seed_via_red01(ssh_key, red_ip, *, runner=None, timeout=5400):
 
 
 def unit_active(ssh_key, red_ip, *, runner=None, timeout=30):
-    """Whether the loop is live right now — the state document's flag is not evidence."""
     proc = _ssh_run(ssh_key, red_ip, f"sudo -n systemctl is-active --quiet {UNIT}",
                     runner=runner, timeout=timeout)
     return getattr(proc, "returncode", 1) == 0
 
 
 def hold_unit(ssh_key, red_ip, *, runner=None, timeout=180):
-    """Stop red01's loop, take it out of the boot sequence, and prove the live unit is down.
-
-    A reset's contract is an unarmed range, and it cannot entrust that to whatever enablement
-    the restore point happens to carry: an enabled unit answers the reset's own reboot by arming
-    the range with no event to belong to.
-    """
     remote = (f"sudo -n systemctl stop {UNIT}; sudo -n systemctl disable {UNIT} || exit 1; "
               f"st=$(sudo -n systemctl is-active {UNIT}); "
               f'[ "$st" = inactive ] || [ "$st" = failed ]')
@@ -347,11 +313,6 @@ def hold_unit(ssh_key, red_ip, *, runner=None, timeout=180):
 
 
 def start_unit(ssh_key, red_ip, *, runner=None, timeout=60):
-    """Open the event: start the loop and let it come back on its own if red01 reboots.
-
-    Enabling here is what pairs with a disabled install — the hold is a disabled unit, so the
-    release has to make it live for future boots too, not just for this one.
-    """
     remote = (f"sudo -n systemctl enable --now {UNIT} && "
               f"sudo -n systemctl is-active {UNIT}")
     proc = _ssh_run(ssh_key, red_ip, remote, runner=runner, timeout=timeout)
@@ -362,7 +323,6 @@ def start_unit(ssh_key, red_ip, *, runner=None, timeout=60):
 
 def verify_config_contract(ssh_key, red_ip, *, intended=None, runner=None,
                            timeout=180):
-    """Fail when the pushed config dropped a field the deploy meant to set."""
     proc = _ssh_run(ssh_key, red_ip, f"sudo -n cat {CONFIG_PATH}", runner=runner,
                     timeout=timeout)
     if getattr(proc, "returncode", 1) != 0:
@@ -405,19 +365,13 @@ def _team_identifiers(team_keys):
 
 
 def start_director(ssh_key, red_ip, *, runner=None):
-    """Start the red loop — call it AFTER the trail wipe and the tz-ready snapshots.
-
-    Starting it inside `plant_assume_breach` made the agent attack while phase 7 was still
-    planting late configs, wiping box logs and snapshotting: the "as delivered" restore
-    point then carried live red traffic, and the wipe raced the agent itself.
-    """
+    """Start the red loop — call it AFTER the trail wipe and the tz-ready snapshots (starting earlier races the wipe and pollutes the restore point with live red traffic)."""
     return start_unit(ssh_key, red_ip, runner=runner)
 
 
 
 def _guest_grow_script():
-    # sudo -n throughout: the ssh user is not root. The partition comes from pvs, not from
-    # lsblk PKNAME of the root device — that is empty on an LV root.
+    # sudo -n throughout: the ssh user is not root. The partition comes from pvs, not lsblk PKNAME of the root device — that is empty on an LV root.
     return (
         "set -x; ROOT=$(findmnt -no SOURCE /); "
         "PV=$(sudo -n pvs --noheadings -o pv_name 2>/dev/null | head -1 | tr -d ' '); "
@@ -448,11 +402,6 @@ def resize_red_disk(comp_dir, red_ip, vmid, *, ssh_key, target_gb=None,
     disk = None
     current_gb = None
     if providers.platform_from_state(comp_dir) != providers.PROXMOX:
-        # gcp has no qm disk handle and no cluster to look vmid 1160 up in (the
-        # proxmox lookup crashed the phase here, live gcp-acc16): red01's boot PD is
-        # born at red_disk_gb — the create pins disk_gb — so this is at most a
-        # compute disks.resize; the in-guest grow below still runs (idempotent)
-        # and its df line is the verdict.
         from estate import config as estate_config, state as estate_state
         from providers.gcp import instance_ops, naming
         from providers.gcp.client import load_credentials
@@ -462,11 +411,6 @@ def resize_red_disk(comp_dir, red_ip, vmid, *, ssh_key, target_gb=None,
             naming.prefix(flat["comp_name"], flat["run_id"]), "tlaloc-red01")
         disk = instance_ops.boot_disk(creds, name)
         current_gb = instance_ops.resize_boot_disk(creds, disk, target)
-        # Wait on the SAME channel the grow below dials: wait_for_ssh rides the
-        # engine's ControlMaster options, and a first-boot banner stall that outlives
-        # one probe's client timeout wedges a 900s-persisted dead master — every
-        # retry hit the corpse while the box answered a plain dial seconds later
-        # (live twice: gcp-acc19 at the 180s bound, then gcp-acc20 at 300s).
         import time
         deadline = time.time() + 300
         while time.time() < deadline:
@@ -489,8 +433,7 @@ def resize_red_disk(comp_dir, red_ip, vmid, *, ssh_key, target_gb=None,
             raise RuntimeError(f"vmid {vmid} has no scsi0/virtio0/sata0 disk")
         current_gb = _disk_gb(config.get(disk))
         if not current_gb or current_gb < target:
-            # The API wants an absolute size, and the guest grow must wait for PVE's resize task
-            # or growpart still sees the old disk.
+            # The API wants an absolute size, and the guest grow must wait for PVE's resize task or growpart still sees the old disk.
             res = proxmox_api("PUT", f"/nodes/{node}/qemu/{vmid}/resize",
                               data={"disk": disk, "size": f"{target}G"})
             upid = (res or {}).get("data") if isinstance(res, dict) else None

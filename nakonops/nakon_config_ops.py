@@ -1,5 +1,3 @@
-"""Generate nakon machine lists: randomized config, per-slot golden config, staged configs."""
-
 import json
 import math
 import os
@@ -44,8 +42,7 @@ _ACCOUNT_FILE_PATH = re.compile(r"^/etc/(passwd|shadow|group|gshadow)$")
 
 
 def _late_mode_names(machines):
-    # Pins whose planted effect is a MODE on an account file the deploy rewrites. Classify by the
-    # pin's own FILE_PATH vars too, or a pin asking for /etc/shadow rides an earlier pass and dies.
+    # Pins whose planted effect is a MODE on an account file the deploy rewrites; classify by the pin's own FILE_PATH vars too, or a pin asking for /etc/shadow rides an earlier pass and dies
     names = set()
     for m in machines:
         for c in m["configurations"]:
@@ -110,12 +107,11 @@ def generate_nakon_config(teams, boxes, difficulty, comp_dir, box_password, box_
         box_configs = {}
         for box in boxes:
             if is_unmanaged(box):
-                continue  # firewall/appliance: no scored services, no planted vulns
+                continue
             platform = os_to_platform(box["template"])
             services, vulns = _nakon_randomize(
                 platform, max(math.ceil(difficulty / 3), 1), max(difficulty, 1)
             )
-            # randomize cannot know the driver-side broken list, so drop those names here.
             where = f"fresh selection for '{box['name']}'"
             services = _drop_unplantable_bare(services, where)
             vulns = _drop_unplantable_bare(vulns, where)
@@ -151,7 +147,6 @@ def generate_nakon_config(teams, boxes, difficulty, comp_dir, box_password, box_
         if is_unmanaged(box):
             continue
         services, vulns = box_configs[box["name"]]
-        # Domain pins re-inject with real vars; PIN_CHECK_OVERRIDES strips keys, keeps the config.
         configurations = []
         for c in services + vulns + list(baseline.get(box["name"], [])):
             name = c if isinstance(c, str) else c["name"]
@@ -170,7 +165,6 @@ def generate_nakon_config(teams, boxes, difficulty, comp_dir, box_password, box_
         machines.append({
             "id": i,
             "name": f"{box['name']}-team{team['identifier']}",
-            # Match the platform's actual box addressing so plants target the right host.
             "ip": box_ip(team["identifier"], box, platform),
             "os": box["template"],
             "user": WINDOWS_ADMIN_USER if windows else box_username,
@@ -187,7 +181,6 @@ def generate_nakon_config(teams, boxes, difficulty, comp_dir, box_password, box_
 
 
 def _golden_stage_machines(full, unbooted, anchor_identifier, box_index_by_name):
-    # One machine per box type at the anchor's golden IP; anchor must sit on a bridge the builder has.
     identity_banned = _identity_banned_configs()
     seen_types = set()
     golden_machines = []
@@ -234,7 +227,6 @@ def generate_slot_golden_config(comp_dir, boxes, unbooted, anchor_identifier, sl
 
 
 def generate_stage_configs(comp_dir, teams, boxes, unbooted=frozenset()):
-    # unbooted box types (DCs) get no golden machine and plant per team in the pre-domain stage.
     full = json.loads((comp_dir / "nakon-config.json").read_text())["machines"]
     team1_identifier = str(teams["team1"]["identifier"])
     box_index_by_name = {b["name"]: i for i, b in enumerate(boxes)}
@@ -262,7 +254,6 @@ def generate_stage_configs(comp_dir, teams, boxes, unbooted=frozenset()):
                     continue
                 required = REQUIRED_VARS.get(name) or {}
                 if required:
-                    # Machine identity wins: these fills override the pin's own vars below.
                     filled = {v: m["ip"] for v, kind in required.items() if kind == "ip"}
                     for v, kind in required.items():
                         if str(kind).startswith("ip:"):

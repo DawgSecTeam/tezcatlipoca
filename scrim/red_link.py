@@ -10,16 +10,13 @@ from common import procs
 from scrim.core import log
 
 
-# A canonical document smaller than this is a stub (the collector writes one when it finds
-# nothing), never a narrative.
+# Under this size a canonical doc is a collector stub, never a narrative.
 STUB_MAX_BYTES = 1024
-# Minimum grace window for red's final report (actual wait scales with cycle_timeout).
 RED_REPORT_GRACE_SEC = 90
 RED_REPORT_POLL_SEC = 10
 
 
 def _red_ssh_spec(args):
-    """red01's one address resolution. Never a sibling checkout's config: a wrong target fails silently as `unreachable`."""
     from red import red01_ops
     comp = resolve_comp_dir(args.competition, getattr(args, "comp_dir", None))
     red_ip = (getattr(args, "red_ip", None)
@@ -45,7 +42,6 @@ def _red_ssh_ctx(args):
 
 
 def _pull_red_files(args, files, tag=None, only_missing=False):
-    """Best-effort scp of red01 files — a flaky scp must not take down a fine run."""
     ev = Path(args.run_dir) / "evidence" / "red"
     ev.mkdir(parents=True, exist_ok=True)
     target, common, jump = _red_ssh_ctx(args)
@@ -74,10 +70,9 @@ RED_UNIT = "tlaloc.service"
 
 
 def clear_red_staging(args):
-    """Remove the collector-readable staging dir once its files are collected (F-058)."""
     try:
         target, common, jump = _red_ssh_ctx(args)
-    except Exception as e:  # best effort: a dead red01 holds nothing worth another failure
+    except Exception as e:
         log(f"red staging: not cleared ({type(e).__name__}: {e})")
         return
     for extra in ([], (["-o", jump] if jump else [])):
@@ -119,7 +114,7 @@ def _red_report_names(args, base=None):
 
 def pull_red_snapshot(args, tag=None):
     files = [(f"{red_state_dir(args)}/events.jsonl", "events.jsonl")]
-    for name in _red_report_names(args)[-1:]:      # newest only: the final narrative
+    for name in _red_report_names(args)[-1:]:
         files.append((f"{red_state_dir(args)}/{name}", name))
     for name in red_artifact_names(args):
         if name.endswith(".md") or name == "restore-table.json":
@@ -133,7 +128,6 @@ def pull_red_snapshot(args, tag=None):
 
 
 def report_grace(args, cap=None):
-    """How long to wait for the report: one cycle past the window, never under 90 s."""
     cap = cap or getattr(args, "cycle_timeout", None) or core.CYCLE_TIMEOUT
     return max(RED_REPORT_GRACE_SEC, int(cap) + 120)
 
@@ -153,7 +147,6 @@ def await_red_report(args, grace=None, interval=RED_REPORT_POLL_SEC):
 
 
 def _land_canonical_red_report(args, got):
-    """Fallback filing when the collector's own scp-jump route missed the report; replaces stubs, never a substantive narrative."""
     test_dir = getattr(args, "test_dir", None)
     if not test_dir:
         return None
@@ -192,12 +185,11 @@ def _staged_report_names(args):
     return []
 
 
+# Stage under /tmp/ba first: the collector treats red01 as one target; one scp failure marks every later file skipped.
 def pull_red_state(args, only_missing=False, grace=None):
-    """Stage collector-readable copies under /tmp/ba first: the collector treats red01 as ONE target and one scp failure marks every later file "skipped"."""
     target, common, jump = _red_ssh_ctx(args)
     await_red_report(args, grace)
-    # 0600 files in a 0700 dir owned by the collector's ssh user: red's organizer report and
-    # world state must not be readable from every other non-root context on red01 (F-058).
+    # 0600 in a 0700 dir: red's report and world state must not be readable by other non-root contexts.
     stage = ("sudo -n mkdir -p /tmp/ba && sudo -n chmod 700 /tmp/ba; " +
              "".join(f"sudo -n cp {red_state_dir(args)}/{name} /tmp/ba/{name} "
                      f"2>/dev/null; " for name in red_artifact_names(args)) +
@@ -226,9 +218,6 @@ def pull_red_state(args, only_missing=False, grace=None):
 
 
 def _c3rberus_harvest(args):
-    """Stop the platform's clock at the event's end, then take its AAR truth: the DB
-    snapshot (folded via .backup), logs, rendered inventory — and the verdict beside
-    tlaloc's restore table, in evidence/red/."""
     comp = resolve_comp_dir(args.competition, getattr(args, "comp_dir", None))
     from red import c3rberus_ops
     if not c3rberus_ops.selected(comp):
@@ -244,20 +233,16 @@ def _c3rberus_harvest(args):
     return got
 
 
+# Ordering hazard: booted before the day-0 seed lands, it loads an empty world.json and saves over the seed's record.
 def start_red_director(args):
-    """Ordering hazard: booted before the day-0 seed lands, it loads an empty world.json and saves over the seed's artifact record."""
     target, common, jump = _red_ssh_ctx(args)
     unit = red_unit(args)
-    # Clear persisted event_start on fresh runs so a reused range doesn't exit immediately.
     reset = ""
     if not getattr(args, "resume_event", False):
         reset = ("sudo -n python3 -c 'import json; p=\"/var/lib/tlaloc/world.json\"; "
                  "d=json.load(open(p)); d.get(\"meta\", {}).pop(\"event_start\", None); "
                  "open(p, \"w\").write(json.dumps(d))' 2>/dev/null || true; ")
-    # RESTART, not start: a re-stage pushes new code onto red01, and `systemctl
-    # start` on a running unit is a no-op that keeps the old loop alive. Enabling with it:
-    # a staged range carries the unit disabled (a held range must survive a reboot asleep),
-    # and from T0 on red belongs in the boot sequence.
+    # restart, not start (a no-op on a running unit keeps the old loop); enable: red belongs in boot from T0.
     cmd = (f"{reset}sudo -n systemctl enable {unit} >/dev/null 2>&1; "
            f"sudo -n systemctl restart {unit}; sleep 3; "
            f"systemctl is-active {unit}")
@@ -280,7 +265,6 @@ def start_red_director(args):
 
 
 def end_red_event(args):
-    """Gracefully stop tlaloc at event end so it flushes report.md before collection/tar."""
     try:
         target, common, jump = _red_ssh_ctx(args)
     except RuntimeError as e:
@@ -301,14 +285,11 @@ def end_red_event(args):
     return False
 
 
+# Quiet the range before the pre-T0 fire test; a live loop races it (restore/takedown flap the service).
 def stop_red_director(args):
-    """Quiet the range before the pre-T0 fire test, which a live loop races (its restore and
-    red's next takedown flap the service the test needs to see down)."""
     try:
         target, common, jump = _red_ssh_ctx(args)
     except RuntimeError as e:
-        # Nothing staged yet (a fresh deploy that never reached phase 7, or a --skip-deploy
-        # run before any red): there is no loop to stop.
         log(f"red director stop skipped — {e}")
         return False
     cmd = f"sudo -n systemctl stop {red_unit(args)}"
@@ -336,9 +317,7 @@ def _c3rberus_t0(args):
 
 
 def _c3rberus_stop(args):
-    # tolerant by design: this runs on the PRE-T0 fire-test stop, where a range whose
-    # platform never came up (a --skip-deploy onto a half-built red01) must still stop
-    # quietly — stage_red's own gate right after is where a missing platform fails loud.
+    # Tolerant by design: the pre-T0 stop must stay quiet; stage_red's gate right after fails loud.
     comp = resolve_comp_dir(args.competition, getattr(args, "comp_dir", None))
     from red import c3rberus_ops
     if c3rberus_ops.selected(comp):
@@ -350,11 +329,9 @@ def _c3rberus_stop(args):
 
 
 def red_box_power_state(args):
-    """Liveness from the hypervisor: every other red01 signal rides the route that may itself be down."""
     vmid = getattr(args, "red_vmid", None)
     if not vmid:
         return None
-    # A gcp range has no PVE cluster to ask: the instance's own status is the signal.
     try:
         comp = resolve_comp_dir(getattr(args, "competition", None),
                                 getattr(args, "comp_dir", None))
@@ -392,7 +369,6 @@ def red_liveness(args):
 
 
 def check_red_llm(args, base_url):
-    """From-red01 LLM reachability gate: operator-side validate-llm proves nothing about it."""
     target, common, jump = _red_ssh_ctx(args)
     probe = f"curl -sm 10 -o /dev/null -w '%{{http_code}}' {base_url.rstrip('/')}/models"
     for path, extra in (("direct", []), ("engine jump", ["-o", jump] if jump else None)):
@@ -402,12 +378,10 @@ def check_red_llm(args, base_url):
             r = procs.run_tree(["ssh"] + common + extra + [target, probe],
                                timeout=45, check=False)
             code = (r.stdout or "").strip()
-            # 401/403 mean the endpoint ANSWERED: the probe carries no key on purpose, since
-            # requiring 200 made a keyed public API look unreachable and aborted the run pre-T0.
+            # 401/403 mean the endpoint answered; the probe carries no key on purpose.
             if code in ("200", "401", "403"):
                 log(f"red01 reached the LLM endpoint ({path}, HTTP {code} — unauthenticated probe)")
                 return True
-            # Always name the out-of-band state: an ssh that never connected produces no code.
             log(f"red01 LLM probe ({path}) -> {code or (r.stderr or '').strip()[:80] or 'no answer'}"
                 f" [{red_liveness(args)}]")
         except subprocess.TimeoutExpired:
@@ -416,6 +390,5 @@ def check_red_llm(args, base_url):
 
 
 def red_llm_url(args):
-    """args.red_tunnel holds the CLI string until stage_red overwrites it with the live tunnel object — a truthy string is not a tunnel."""
     tunnel = getattr(args, "red_tunnel", None)
     return tunnel.red_base_url() if hasattr(tunnel, "red_base_url") else args.llm_base_url

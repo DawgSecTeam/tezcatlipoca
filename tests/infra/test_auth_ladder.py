@@ -1,8 +1,3 @@
-"""SSH retry ladders: definitive rejections
-(Permission denied / host-key failure) must go straight to the guest-agent
-fallback instead of burning the 8x15s ladder — only boot-time timeouts deserve
-retries. Offline; fake subprocess/agent."""
-
 import subprocess
 import sys
 import unittest
@@ -28,7 +23,6 @@ class FakeProc:
 
 class AuthLadder(unittest.TestCase):
     def run_auth(self, results, agent_rc=(0, "", "")):
-    # Run setup_ubuntu_auth with scripted ssh results; return (result, agent_calls).
         calls = {"ssh": 0, "agent": 0}
 
         def fake_run(*a, **kw):
@@ -58,7 +52,7 @@ class AuthLadder(unittest.TestCase):
         for result in cases:
             with self.subTest(stderr=result.stderr):
                 calls = self.run_auth([result])
-                self.assertEqual(calls["ssh"], 1)   # no retry ladder
+                self.assertEqual(calls["ssh"], 1)
                 self.assertEqual(calls["agent"], 1)
 
     def test_boot_time_failures_retry_full_ladder_then_agent(self):
@@ -67,7 +61,7 @@ class AuthLadder(unittest.TestCase):
         for result in cases:
             with self.subTest(result=result):
                 calls = self.run_auth([result])
-                self.assertEqual(calls["ssh"], 8)   # full ladder for boot-time flakiness
+                self.assertEqual(calls["ssh"], 8)
                 self.assertEqual(calls["agent"], 1)
 
 

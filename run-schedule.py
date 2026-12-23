@@ -15,7 +15,6 @@ from common.comp_paths import resolve_comp_dir
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 REPO_ROOT = Path(__file__).resolve().parent
-# The engine has no schedule model; pausing IS the schedule.
 ACTIONS = ("start", "freeze", "resume", "end")
 
 
@@ -71,10 +70,6 @@ def main():
 
     if not args.execute:
         return 0
-    # Delegate to the one lifecycle driver: it logs in as `scoring` (so the operator's admin
-    # cookie survives), treats "already in that state" as success, creates the packet's
-    # injects with the event clock anchored at now, and records the run's flags in state.
-    # This file only owns the schedule PLAN.
     from quotient.lifecycle_ops import cmd_end, cmd_freeze, cmd_start
 
     ns = argparse.Namespace(engine_ip=args.engine_ip, scoring_password=None)

@@ -1,7 +1,5 @@
 RESTORE_TTR_GATE_MIN = 15
-# A large comp still demands this much sustained pressure; a small lineup cannot
-# reach it without re-kills (which need blue to restore first), so render.py caps
-# the per-run threshold at what red alone can take down. See docs/rehearsal-gates.md.
+# render.py caps the per-run threshold at what red alone can take down (re-kills need blue to restore first).
 TAKEDOWNS_GATE = 6
 
 
@@ -10,22 +8,14 @@ GATES = {
             ("restore_reactions", 3, ">="),
             ("distinct_tactics", 4, ">="), ("windows_footholds", 1, ">="),
             ("max_simultaneous_down", 4, ">="), ("stalls", 0, "==")],
-    # min_team_takedowns is the balance gate the 37-vs-3 run proved necessary: the aggregate
-    # takedowns gate can be satisfied by hammering one team, so it says nothing about whether
-    # every fielded team felt pressure. render.py raises the static 1 to half a fair split.
-    # evictions is deliberately NOT a gate: red's health checks only see SSH-class
-    # footholds, so zero is an observability gap, not a failed red.
-    # blue's cadence gates assume lanes serialise per (endpoint, model): a real cycle costs
-    # 20-30 min and two teams on one gateway model share one lock (distinct models do NOT —
-    # event_run keys the locks by both), so a short scrim affords about one cycle per team.
-    # Meaning: rehearsal-gates.md.
+    # min_team_takedowns: the aggregate gate can be satisfied by hammering one team.
+    # evictions is deliberately NOT a gate: red's health checks only see SSH-class footholds, so zero is an observability gap.
     "blue": [("cycles_rc0", 2, ">="), ("restorations", 2, ">="),
              ("injects", 2, ">="), ("notebook_entries", 10, ">="),
              ("timeouts", 2, "<=")],
 }
 
 
-# `thresholds` overrides per-key thresholds; `gates` overrides the GATES table per section.
 def evaluate(gm, bm, thresholds=None, gates=None):
     thresholds = thresholds or {}
     gates = gates or GATES
@@ -48,9 +38,7 @@ def op_str(threshold, op="=="):
         f"== {threshold}" if op == "==" else f">= {threshold}")
 
 
-# The per-cycle budget a blue agent gets. The scrim's launcher may pass --cycle-timeout, but
-# run.json does not record it, so the report reads the environment the harness exports (the
-# same value the banner prints) and falls back to the documented 600 s.
+# run.json does not record the cycle cap, so read the harness's env, falling back to 600 s.
 def cycle_cap_seconds(env=None):
     import os
     raw = (env or os.environ).get("TEZ_CYCLE_TIMEOUT")
@@ -61,7 +49,6 @@ def cycle_cap_seconds(env=None):
 
 
 def calibrate(duration_min, cycle_cap_s=None, teams=1):
-    """Cycles a window can afford. None when the window is unknown (gates unchanged)."""
     window = float(duration_min or 0) * 60
     cap = float(cycle_cap_s or cycle_cap_seconds())
     if window <= 0:

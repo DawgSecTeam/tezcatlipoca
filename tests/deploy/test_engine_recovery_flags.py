@@ -1,11 +1,4 @@
-"""F-074 — engine-recovery must clear the resume flags BEFORE it wipes the scoring DB.
-
-A tail failure after the template clone used to leave `seeded/engine_unpaused/injects_created`
-in the state document, so the documented `--from-phase 8` re-seed skipped every step and the
-range stayed "live" over an empty DB. The flags now reset in the destructive step's own
-pre-write; a crash can no longer leave "empty DB + seeded".
-"""
-
+# Engine recovery clears the resume flags BEFORE wiping the scoring DB — a crash must not leave "empty DB + seeded".
 import sys
 import tempfile
 import unittest
@@ -84,7 +77,6 @@ class RecoveryResetsBeforeWipe(unittest.TestCase):
             seen = {}
 
             def _replace(comp_dir, state, teams, boxes):
-                # the DB wipe is about to happen; the document must already say "not seeded"
                 seen.update(estate_state.load_flat(comp_dir))
 
             with mock.patch.object(redeploy_engine_ops, "_replace_engine",

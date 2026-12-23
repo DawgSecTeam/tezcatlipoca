@@ -1,5 +1,3 @@
-"""Per-competition console-only Proxmox tokens for the student portal (docs/portal.md)."""
-
 import os
 
 import requests
@@ -15,7 +13,6 @@ REQUIRED_PRIVS = ("User.Modify", "Permissions.Modify", "Realm.AllocateUser", "Sy
 
 
 def console_user(comp_name, run_id):
-    """The one PVE userid this run's portal owns (deterministic: teardown recomputes it)."""
     if not comp_name or not run_id:
         raise ValueError("console user needs both a competition name and a run id")
     return f"tezcon-{comp_slug(comp_name)}-{run_id}@pve"
@@ -29,7 +26,6 @@ def _http_detail(e):
 
 
 def vncproxy_mint(endpoint, token, pve_node, vmid, fingerprint=None, timeout=30):
-    """Mint a PVE noVNC ticket: POST vncproxy {websocket: 1} -> {port, ticket}."""
     url = (f"{endpoint.rstrip('/')}/api2/json/nodes/{pve_node}/qemu/{int(vmid)}/vncproxy")
     r = proxmox_request("POST", url, data={"websocket": 1},
                         headers={"Authorization": f"PVEAPIToken={token}"},
@@ -60,7 +56,6 @@ def _verify_peer_fingerprint(ws, fingerprint):
 
 
 def vnc_screenshot(endpoint, token, pve_node, vmid, out_path, fingerprint=None):
-    """PNG of a VM's VGA console via vncwebsocket (raw RFB 3.3), reads buffered across frames."""
     import ssl
     import struct
     from urllib.parse import quote
@@ -123,7 +118,6 @@ def vnc_screenshot(endpoint, token, pve_node, vmid, out_path, fingerprint=None):
 
 
 def _is_absent(e):
-    """PVE answers 500 for "no such user/role/token" — tell that apart from real failures."""
     resp = getattr(e, "response", None)
     text = (resp.text or "").lower() if resp is not None else ""
     return resp is not None and resp.status_code in (404, 500) and (
@@ -137,8 +131,6 @@ def _exists_already(e):
 
 
 def node_targets(comp_dir_targets, placement, default_node):
-    """Group a competition's team VMs by the node record that hosts them; node_key is the
-    nodes.json record NAME under placement (PVE hostnames repeat across hosts), else the node."""
     out = {}
     if placement:
         for t in comp_dir_targets:
@@ -166,7 +158,6 @@ def team_node_key(target, placement, default_node):
 
 
 def probe_permissions(endpoint, token, api=proxmox_api_for):
-    """Missing REQUIRED_PRIVS of the deploy token on `/`, as a list (empty = can mint)."""
     perms = api(endpoint, token, "GET", "/access/permissions", params={"path": "/"})["data"]
     have = perms.get("/") or {}
     return [p for p in REQUIRED_PRIVS if not have.get(p)]
@@ -187,8 +178,6 @@ def _ensure_role(endpoint, token, api):
             raise
 
 def mint_node_token(comp_name, run_id, node, token, previous=None, api=proxmox_api_for):
-    """Mint (or re-mint) this run's console token on one node and (re)apply its ACLs.
-    `previous` reuses the secret PVE only reveals at creation; ACL PUTs are idempotent."""
     endpoint = node["endpoint"]
     userid = console_user(comp_name, run_id)
     _ensure_role(endpoint, token, api)
@@ -227,8 +216,6 @@ def mint_node_token(comp_name, run_id, node, token, previous=None, api=proxmox_a
 
 def mint_console_tokens(comp_name, run_id, nodes, previous=None, api=proxmox_api_for,
                         env=os.environ):
-    """Mint the console token on every node; returns (tokens, problems), never raises for a
-    Proxmox refusal (the caller records a degradation)."""
     tokens, problems = {}, []
     previous = previous or {}
     for key, node in nodes.items():
@@ -249,8 +236,7 @@ def mint_console_tokens(comp_name, run_id, nodes, previous=None, api=proxmox_api
 
 
 def revoke_console_tokens(comp_name, run_id, nodes, api=proxmox_api_for, env=os.environ):
-    """Delete exactly this run's console user on every node. Exact name only, never a prefix
-    sweep — an over-broad sweep once destroyed two other competitions' infrastructure."""
+    """Delete exactly this run's console user on every node; exact name only, never a prefix sweep — an over-broad sweep once destroyed two other competitions' infrastructure"""
     userid = console_user(comp_name, run_id)
     problems = []
     for key, node in nodes.items():

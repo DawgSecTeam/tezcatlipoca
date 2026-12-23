@@ -1,4 +1,3 @@
-"""infra: everything that touches the Proxmox estate lives here."""
 # Patch the owning submodule, never this package: the names here are re-exports.
 
 from infra.client import (clear_node_routes, cluster_vms_for, live_vmids,  # noqa: F401

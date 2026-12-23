@@ -1,11 +1,3 @@
-"""recon — service/version scan of one team box, run locally on red01.
-
-Read-only, so it is legal in the ladder's `observe` tier (the only thing that
-is), and it is the effect the loop falls back to when nothing else is bounded
-yet. The result merges into world targets, which is what every consumer of
-`world.target(ip)["ports"]` reads.
-"""
-
 import shutil
 import xml.etree.ElementTree as ET
 
@@ -17,7 +9,6 @@ DEFAULT_TIMING = "T4"
 
 
 def parse_ports(xml_text):
-    """nmap XML -> [{port, proto, state, service, version}]."""
     ports = []
     for host in ET.fromstring(xml_text).iter("host"):
         for p in host.iter("port"):
@@ -105,7 +96,6 @@ def port_kinds(open_ports):
 
 
 def guess_os(open_ports):
-    """A weak hint only: the authoritative OS comes from intel/boxes.json."""
     for p in open_ports:
         if p.get("service") in ("ms-wbt-server", "microsoft-ds", "netbios-ssn"):
             return "windows"

@@ -1,9 +1,3 @@
-"""Read-only probe of a GCP deploy target: identity, billing, APIs, quotas, NIC
-ceilings, stock images. Creates nothing; safe to run any time.
-
-Usage: python3 tools/gcp-probe.py [--credentials .gcp-sa.json] [--region us-central1]
-"""
-
 import argparse
 import sys
 from pathlib import Path
@@ -22,7 +16,7 @@ NIC_PROBES = ("e2-standard-4", "e2-standard-8", "n2-standard-4", "n2-standard-8"
 def _try(label, fn):
     try:
         return fn()
-    except Exception as e:  # probe reports, never dies
+    except Exception as e:
         print(f"  {label}: UNAVAILABLE ({str(e)[:160]})")
         return None
 
@@ -93,9 +87,6 @@ def main():
     types = _try("machine types",
                  lambda: gapi(creds, "GET", f"zones/{zone}/machineTypes", params={"maxResults": 500}))
     if types and types.get("items") is not None:
-        # This project's machineTypes view does not expose `maximumNetworkInterfaces`, so the
-        # documented per-family ceilings (8 on e2/n2/C-series) govern via gcp config and the
-        # create call's own refusal, never a guessed readback here.
         by_name = {t["name"]: t for t in types["items"]}
         for name in NIC_PROBES:
             t = by_name.get(name)

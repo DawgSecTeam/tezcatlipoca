@@ -1,9 +1,3 @@
-"""The blue cycle runs in a bubblewrap sandbox: its own workdir, nothing else of the estate.
-
-run-c5625d98-run11: team 1's agent, while its jumppath was failing, read other runs'
-`proxmox` keys off the operator's data dir and authenticated to the engine with one.
-"""
-
 import os
 import unittest
 from pathlib import Path
@@ -14,7 +8,6 @@ from scrim import blue_agent
 
 
 def _tree(tmp_path):
-    """A dashboard-shaped data root with a workdir and a second run's key."""
     data = Path(tmp_path) / "data"
     wd = (data / "runs" / "run-a" / "comp" / ".automated-tests" / "k" / "blue-team1")
     wd.mkdir(parents=True)
@@ -34,15 +27,12 @@ class SandboxArgv(unittest.TestCase):
             self.assertIn(str(data), argv)
             self.assertIn("--tmpfs", argv)
             self.assertEqual(argv[argv.index(str(data)) - 1], "--tmpfs")
-            # the workdir is re-bound over the mask, rw, after it
             i = argv.index(str(wd))
             self.assertEqual(argv[i - 1], "--bind")
             self.assertGreater(argv.index(str(wd)), argv.index(str(data)))
             self.assertIn("--die-with-parent", argv)
 
     def test_ssh_can_read_its_config_inside(self):
-        """bwrap's user namespace shows a host root-owned file as nobody; ssh refuses that
-        config, so the sandbox binds an /etc/ssh overlay owned by the invoking user."""
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
             data, wd = _tree(tmp)
@@ -106,7 +96,6 @@ class SandboxArgv(unittest.TestCase):
 class StagedKey(unittest.TestCase):
 
     def test_scrim_env_points_at_a_key_inside_the_workdir(self):
-        """The agent must never need a key from outside its sandbox."""
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)

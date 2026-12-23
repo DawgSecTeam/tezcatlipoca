@@ -1,9 +1,4 @@
-# /opt/tez-portal/compose.yaml on the scoring engine (pushed by portal_ops.deploy_portal).
-#
-# The portal is published on 127.0.0.1 ONLY: team boxes reach the engine on 192.168.<id>.1,
-# and anything bound wider would put the console relay (and its Proxmox token) one hop from
-# every team. The dashboard forwards student traffic over SSH. Operators use
-#   ssh -L 8443:127.0.0.1:8443 <user>@<engine>
+# published on 127.0.0.1 ONLY: team boxes reach the engine on 192.168.<id>.1, and anything bound wider would put the console relay (and its Proxmox token) one hop from every team; the dashboard forwards student traffic over SSH, operators use ssh -L 8443:127.0.0.1:8443 <user>@<engine>
 services:
   portal:
     build: .
@@ -11,16 +6,11 @@ services:
     env_file: .env
     ports:
       - "127.0.0.1:8443:8000"
-    # The portal authenticates team/admin logins from its own minimal account file. Never mount
-    # Quotient's whole event.conf: it also carries the scoring/inject passwords and the box
-    # checks, so a portal-app compromise would upgrade to scoreboard admin (F-036).
+    # never mount Quotient's whole event.conf: it also carries the scoring/inject passwords and the box checks, so a portal-app compromise would upgrade to scoreboard admin
     volumes:
       - ./portal-auth.conf:/config/portal-auth.conf:ro
       - ./portal.json:/config/portal.json:ro
       - ./state:/state
-    # Its own healthcheck, deliberately not a line in range-healthcheck.sh: that script is
-    # baked into the engine TEMPLATE (engine_health_ops via bootstrap_scoring_engine), and
-    # touching it would rebuild every competition's engine template for an opt-in feature.
     healthcheck:
       test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=4)"]
       interval: 30s

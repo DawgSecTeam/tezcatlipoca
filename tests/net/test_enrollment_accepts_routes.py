@@ -1,7 +1,3 @@
-"""The team /24 arrives as a subnet route on the engine; a participant that enrolls without
---accept-routes sees the router in the netmap but reaches nothing (validated on the headscale
-VPS: `tailscale ping 192.168.107.1` -> "no matching peer", then TCP worked after the flag)."""
-
 import sys
 from pathlib import Path
 

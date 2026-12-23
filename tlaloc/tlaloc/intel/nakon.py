@@ -1,5 +1,3 @@
-"""Nakon intel: ground truth read from the competition artifacts staged on red01 — creds, planted vulns, service/pin inventory."""
-
 from .base import Intel
 
 VULN_HINTS = {
@@ -173,8 +171,7 @@ class NakonIntel(Intel):
                 pairs.append((primary, box_pw))
             for user, pw in (state.get("box_creds") or {}).items():
                 pairs.append((user, pw))
-        # A pam_permit stack accepts ANY password for every local account. Strictly
-        # per-box — spraying it anywhere else just burns attempts.
+        # A pam_permit stack accepts ANY password for every local account; strictly per-box — spraying it anywhere else just burns attempts.
         if ip:
             machine = self._machine_for(ip)
             slugs = {slug for slug, _ in _iter_vuln_entries(
@@ -216,21 +213,18 @@ class NakonIntel(Intel):
                                                  else e.get("name", ""))]
         if configured:
             return configured
-        # Stoppable scored services only: score_only pins have no unit to stop —
-        # passing their raw names ("score/tcp") to takedown just burns a cycle.
+        # Stoppable scored services only: score_only pins have no unit to stop — passing their raw names ("score/tcp") to takedown just burns a cycle.
         return [e if isinstance(e, str) else e.get("name", "")
                 for e in self._box_pins(ip)
                 if not (isinstance(e, dict) and (e.get("score_only") or e.get("plant_only")))]
 
     def port_checks_for(self, ip):
-        """Scored pins that are pure port-open checks -> block_port targets."""
         return [{"display": e.get("display") or e.get("name", ""), "port": e.get("port")}
                 for e in self._box_pins(ip)
                 if isinstance(e, dict) and e.get("score_only")]
 
 
 def escalation_label(machine):
-    """Escalation label the box's plants imply; values are routing vocabulary shared with tlaloc.policy/escalate."""
     if is_windows_local(machine):
         return "system"
     slugs = {slug for slug, _ in _iter_vuln_entries(machine.get("configurations"))}

@@ -1,5 +1,3 @@
-"""`--mode reset` — the cheapest-that-works ladder — and the hardening around it. Offline."""
-
 import io
 import json
 import os
@@ -90,8 +88,6 @@ class LadderTests(unittest.TestCase):
             calls["prepare"] += 1
             return ("cfg", "bundle")
 
-        # The PAM capture resolves the run's artifact folder and reaches the guest agent; a
-        # ladder test that stubs a pam-trap verdict must touch neither.
         capture_patch = (patch.object(redeploy_reset_ops, "_capture_pam_bundle")
                          if patch_capture else nullcontext())
         with capture_patch, \
@@ -101,7 +97,6 @@ class LadderTests(unittest.TestCase):
              patch.object(redeploy_reset_ops, "list_snapshots", side_effect=fake_snaps), \
              patch.object(redeploy_reset_ops, "prepare_nakon_assets", side_effect=fake_prepare), \
              patch.object(redeploy_reset_ops, "scored_ports_for", return_value={}):
-            # mode_reset returns (fixed, levels); the ladder tests assert on `fixed`.
             out = redeploy_reset_ops.mode_reset(targets, _rctx(
                 ctx=CTX, comp_dir=comp_dir or Path("competitions/x"),
                 state={"box_password": "pw"}, boxes=[], difficulty="easy"))[0]
@@ -117,7 +112,7 @@ class LadderTests(unittest.TestCase):
         self.assertEqual(calls["rollback"][0]["snapshot"], "tz-ready")
         self.assertEqual(calls["rollback"][0]["reconfigure"], False)
         self.assertEqual(calls["rebuild"], [])
-        self.assertEqual(calls["prepare"], 0)  # lazy assets: rung 1 needs no stage files
+        self.assertEqual(calls["prepare"], 0)
 
     def test_unhealthy_rung1_box_escalates_to_rung2_replant(self):
         verdicts = {T1["vm_name"]: [("unhealthy", "ports"), ("healthy", "d")]}
@@ -129,8 +124,6 @@ class LadderTests(unittest.TestCase):
         self.assertEqual(calls["rebuild"], [])
         self.assertEqual(calls["prepare"], 1)
 
-    # The tz-base disk is pre-plant, so the trap's documented cheap escape is the
-    # replant rung; rebuild stays the last resort.
     def test_pam_trap_escalates_one_rung_not_straight_to_rebuild(self):
         verdicts = {T1["vm_name"]: [("pam-trap", "preauth"), ("healthy", "d")]}
         out, calls = self._run(
@@ -149,7 +142,6 @@ class LadderTests(unittest.TestCase):
         self.assertEqual(calls["rebuild"], [[T1["vm_name"]]])
         self.assertEqual(calls["prepare"], 1)
 
-    # mode_rollback raises when NOTHING was restored; the ladder must carry on, not abort.
     def test_wholesale_rung_failure_escalates_instead_of_dying(self):
         verdicts = {T1["vm_name"]: [("healthy", "d")]}
         out, calls = self._run(
@@ -167,7 +159,7 @@ class LadderTests(unittest.TestCase):
         snapshots = {T1["vmid"]: ["tz-base", "tz-ready"], t2["vmid"]: ["tz-base", "tz-ready"]}
         out, calls = self._run([T1, t2], snapshots, verdicts)
         self.assertEqual(out, [T1, t2])
-        self.assertEqual(calls["rebuild"], [[t2["vm_name"]]])  # T1 was fixed at rung 1
+        self.assertEqual(calls["rebuild"], [[t2["vm_name"]]])
         self.assertEqual([b for b in calls["rollback"] if b["batch"] == [t2["vm_name"]]],
                          [{"batch": [t2["vm_name"]], "snapshot": "tz-base",
                            "reconfigure": True}])
@@ -178,12 +170,6 @@ class LadderTests(unittest.TestCase):
             self._run([T1], {T1["vmid"]: ["tz-base", "tz-ready"]}, verdicts)
 
 
-# The ladder may be the only place the trap is ever seen: capture the live disk's evidence
-# before the next rung replaces it, over the guest agent (SSH is dead), and never let a
-# failed capture change the escalation.
-# PVE rolls a disk back only to its MOST RECENT snapshot (caught live:
-# "can't rollback, 'tz-base' is not most recent snapshot"). Reaching the pre-plant
-# tz-base disk requires dropping the newer tz-ready first.
 class RollbackOrderTests(unittest.TestCase):
     def _run(self, snapshot, snaps):
         order = []
@@ -210,7 +196,6 @@ class RollbackOrderTests(unittest.TestCase):
 class ProbeTests(unittest.TestCase):
 
     def setUp(self):
-        # Never actually sleep between probe attempts.
         self._sleep = patch.object(redeploy_reset_ops.time, "sleep", lambda s: None)
         self._sleep.start()
         self.addCleanup(self._sleep.stop)
@@ -226,7 +211,7 @@ class ProbeTests(unittest.TestCase):
         self.assertEqual(verdict, "healthy")
         self.assertIn("guest agent", detail)
         p_agent.assert_called_once()
-        p_ssh.assert_not_called()  # Windows never reaches the bash/SSH executor
+        p_ssh.assert_not_called()
 
     def test_closed_ports_retry_then_report_unhealthy(self):
         with patch.object(redeploy_reset_ops, "classify_ssh_failure", return_value="ok"), \
@@ -238,8 +223,6 @@ class ProbeTests(unittest.TestCase):
         self.assertIn("80", detail)
 
     def test_a_gcp_windows_box_probes_over_the_sshd_its_startup_script_installs(self):
-        # No guest agent exists on gcp; the agent wait would read a healthy box as silent and
-        # escalate it to a golden rebuild.
         win = _target(WIN_BOX, 2105)
         ctx = {**CTX, "platform": "gcp"}
         with patch.object(redeploy_reset_ops, "wait_for_guest_agent") as p_agent, \
@@ -260,7 +243,6 @@ class PortsClosedFromEngineTests(unittest.TestCase):
         return patch.object(redeploy_reset_ops, "ssh_on_gateway",
                             return_value=MagicMock(returncode=0, stdout=stdout))
 
-    # P2=OK must not satisfy a P22 probe — matching is by whole token, not substring.
     def test_port_tokens_match_exactly(self):
         with self._engine("P2=CLOSED\nP22=OK\n"):
             closed = redeploy_reset_ops.ports_closed_from_engine(CTX, "192.168.104.10", [2, 22])
@@ -273,8 +255,6 @@ class PortsClosedFromEngineTests(unittest.TestCase):
 
 
 
-# mode_rebuild must hand the clone to the SAME creator the deploy uses, with the golden as
-# the source and this run's ownership — a hand-rolled clone had already drifted from it.
 class RebuildDelegationTests(unittest.TestCase):
     def _run_rebuild(self, target, state):
         calls = {}
@@ -317,8 +297,6 @@ class RebuildDelegationTests(unittest.TestCase):
 
 class GcpRebuildTests(unittest.TestCase):
     def test_a_gcp_rebuild_goes_through_the_providers_golden_image(self):
-        # A gcp box is replaced from its golden image by the provider; the PVE clone path
-        # would dial a vmid the platform does not have.
         state = {"box_password": "pw", "run_id": "run-beefcafe", "platform": "gcp"}
         impl = MagicMock()
         with tempfile.TemporaryDirectory() as tmp, \
@@ -336,8 +314,6 @@ class GcpRebuildTests(unittest.TestCase):
         pve.assert_not_called()
 
 
-# A comp whose plants are all golden-stage has an empty postclone stage, and building a
-# bundle from it crashed the whole replant.
 class RestorePointDispatchTests(unittest.TestCase):
     def test_a_gcp_point_is_a_machine_image_not_a_pve_snapshot(self):
         impl = MagicMock()
@@ -351,7 +327,6 @@ class RestorePointDispatchTests(unittest.TestCase):
         pve.assert_not_called()
 
 
-# A reset DC wipes the AD content, so every done-marker of that team's chain is void.
 class DomainMarkerCascadeTests(unittest.TestCase):
     def _markers(self, tmp, team="team1"):
         names = [f".nakon-domain-{team}-adds.json",
@@ -382,8 +357,6 @@ class DomainMarkerCascadeTests(unittest.TestCase):
             remaining = [p.name for p in Path(tmp).glob(".nakon-domain-team1-*")]
             self.assertEqual(remaining, [])
             self.assertTrue(p_dom.called)
-            # A DC reset re-promoted a FRESH AD: the member's "already joined"
-            # self-report must be overridden or the trust is silently dead.
             self.assertTrue(p_dom.call_args.kwargs.get("force_member_join"))
 
     def test_member_reset_does_not_touch_the_markers(self):
@@ -409,7 +382,6 @@ class DomainMarkerCascadeTests(unittest.TestCase):
             self.assertFalse(p_dom.call_args.kwargs.get("force_member_join"))
 
 
-# nakon_failed_steps: append, never clobber — the deploy-time record is verify's.
 class FailedStepsTests(unittest.TestCase):
     def _replant(self, state, failed):
         ctx = {"ssh_key_path": "/k", "scoring_engine_ip": "10.0.0.9"}
@@ -434,8 +406,6 @@ class FailedStepsTests(unittest.TestCase):
         self.assertEqual(state["nakon_failed_steps"],
                          ["deploy: mysql FAILED", "redeploy: nginx FAILED"])
 
-    # A clean replant preserves the deploy-time record: an empty list would retroactively
-    # declare the deploy's failed steps resolved.
     def test_clean_replant_keeps_the_deploy_time_record(self):
         state = {"box_password": "pw", "nakon_failed_steps": ["deploy: mysql FAILED"]}
         state = self._replant(state, [])

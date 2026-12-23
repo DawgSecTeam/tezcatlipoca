@@ -1,5 +1,3 @@
-"""Compile-boundary validation: packet shapes that must die in validate_profile, not in a live deploy."""
-
 import copy
 import sys
 import tempfile
@@ -12,7 +10,6 @@ _REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(_REPO))
 from config.packet_ops import validate_profile
 
-# Minimal cleanly-valid profile; each test deep-copies it and injects exactly one defect.
 _BASE = {
     "event": {"comp_id": "pkt-val", "name": "Validation Test",
               "scenario": "scenario line", "difficulty": 3},
@@ -46,9 +43,7 @@ def _mutated(**changes):
     return p
 
 
-
-
-# domain_ops reads acct["username"]/acct["password"] at phase 6; malformed entries died there.
+# domain_ops reads acct["username"]/acct["password"] at phase 6; malformed entries must be refused here
 class DomainAccounts(unittest.TestCase):
     def test_missing_password_rejected(self):
         errs = validate_profile(_mutated(credentials={
@@ -58,7 +53,6 @@ class DomainAccounts(unittest.TestCase):
                             for e in errs), errs)
 
 
-# The Windows 8-char floor must cover box_password (pushed via net user / guest agent), not just credlist users.
 class BoxPassword(unittest.TestCase):
     def test_short_password_on_windows_box_rejected(self):
         errs = validate_profile(_mutated(credentials={
@@ -67,9 +61,6 @@ class BoxPassword(unittest.TestCase):
                             for e in errs), errs)
 
 
-
-
-# Credlist entries become local-user accounts on managed boxes and must pass the same policies.
 class WindowsCredlistPasswords(unittest.TestCase):
     def _profile(self, password):
         p = copy.deepcopy(_BASE)
@@ -87,7 +78,6 @@ class WindowsCredlistPasswords(unittest.TestCase):
         self.assertTrue(any("full name" in e for e in errs), errs)
 
 
-
 class OutOfScopeUsernames(unittest.TestCase):
     def test_invalid_username_rejected(self):
         errs = validate_profile(_mutated(credentials={
@@ -98,7 +88,6 @@ class OutOfScopeUsernames(unittest.TestCase):
         errs = validate_profile(_mutated(credentials={
             **_BASE["credentials"], "out_of_scope": ["daemon"]}))
         self.assertTrue(any("out_of_scope: 'daemon' collides" in e for e in errs), errs)
-
 
 
 # Compfile is line-oriented (`key value` per line): a newline in a field truncates it or injects keys.
@@ -117,13 +106,11 @@ class CompfileInjection(unittest.TestCase):
                             for e in errs), errs)
 
 
-# services[].fidelity must be explicit; defaulting it to "exact" claimed unearned parity.
 class ServiceFidelity(unittest.TestCase):
     def test_missing_fidelity_rejected(self):
         svc = {k: v for k, v in _BASE["services"][0].items() if k != "fidelity"}
         errs = validate_profile(_mutated(services=[svc]))
         self.assertTrue(any("fidelity must be one of" in e for e in errs), errs)
-
 
 
 # REQUIRED_VARS literals must fail here, not at deploy start (nakon_pin_ops) after the golden bundle was built.
@@ -136,10 +123,6 @@ class ServiceRequiredVars(unittest.TestCase):
                             for e in errs), errs)
 
 
-
-
-
-# in_path firewalls own gateway .1; unmanaged .1 without in_path is the legal legacy stand-in shape.
 class FirewallBoxes(unittest.TestCase):
 
 
@@ -151,7 +134,6 @@ class FirewallBoxes(unittest.TestCase):
         self.assertTrue(any("last_octet must be 1" in e for e in validate_profile(p)))
 
     def test_gateway_address_is_firewall_only(self):
-        # managed host at .1 is rejected; the legacy unmanaged stand-in stays legal
         p = copy.deepcopy(_BASE)
         p["boxes"][0]["last_octet"] = 1
         p["boxes"][0]["disk_iface"] = "sata0"
@@ -172,8 +154,6 @@ class FirewallBoxes(unittest.TestCase):
 
 
 class PasswordCharset(unittest.TestCase):
-    # credentials land in the engine credlist CSV and guest auth command text; the same
-    # grammar config.comp_validation enforces at the deploy boundary is enforced here.
     BAD = ("n0t sus", "n0t,sus", 'n0t"sus', "n0t`sus", "n0t\\sus", "n0t\nsus")
 
     def test_box_password_charset(self):
@@ -206,8 +186,7 @@ class PasswordCharset(unittest.TestCase):
 
 
 class UnknownKeys(unittest.TestCase):
-    # The compiler silently ignores unread keys; a typo must be a refusal, not a
-    # different-but-valid competition.
+    # The compiler silently ignores unread keys; a typo must be a refusal, not a silent different competition
     def test_top_level_typo_rejected(self):
         p = copy.deepcopy(_BASE)
         p["box_passsword"] = "n0t_sus1"
@@ -258,8 +237,6 @@ class UnknownKeys(unittest.TestCase):
 
 
 class CompileCeilings(unittest.TestCase):
-    # Unbounded counts multiply the compiled bundle and the deploy's work; the cpu/memory
-    # bounds mirror config.comp_validation's boxes.json limits.
     def test_cpu_bounds(self):
         for cpu in (0, 65):
             with self.subTest(cpu=cpu):

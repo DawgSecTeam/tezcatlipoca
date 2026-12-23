@@ -1,5 +1,3 @@
-"""Read and push Quotient's event.conf (engine-authoritative secrets)."""
-
 import hashlib
 import json
 import toml
@@ -9,9 +7,6 @@ from engine.engine_cmd_ops import _run_engine_cmd, push_engine_secret
 
 
 def read_event_conf(ctx):
-# The engine's files are the source of truth after a re-bootstrap or a partially applied
-# seed — the state document can drift. box_password is baked into the boxes and is not
-# recoverable here.
     import tomllib
 
     def _read(path):
@@ -91,10 +86,7 @@ def _write_event_conf(ctx, event_conf_toml):
                        step="push event.conf")
 
 
-# Compare parsed TOML and credlist hashes so resumes after box_services.json edits rewrite
-# event.conf + credlists and restart only the app service (never /opt/quotient/.env).
-# Returns True (current) or False (rewritten). Unreadable inputs refuse: a blind skip let a
-# resumed deploy keep scoring a stale pin set / stale credlist (F-081).
+# Unreadable inputs refuse: a blind skip let a resumed deploy keep scoring a stale pin set / stale credlist.
 def _credlist_text(pairs):
     return "".join(f"{user},{pw}\n" for user, pw in (pairs or {}).items())
 
@@ -119,7 +111,6 @@ def _windows_credlist_accounts(comp_dir, box_name):
 
 
 def box_credlist_accounts(comp_dir, boxes, box_creds, box_password=None):
-    """Per-box PCR lists: Linux scores with the box credlist; Windows with its local accounts."""
     out = {}
     for box in boxes or []:
         name = box.get("name")
@@ -147,7 +138,6 @@ def _read_engine_file(ctx, path, what):
 
 
 def _invalidate_seeded(comp_dir):
-    """The rewrite invalidated the team seeding too: a later resume must not skip it."""
     from estate import state as estate_state
     if not estate_state.state_path(comp_dir).exists():
         return
@@ -212,9 +202,6 @@ def ensure_event_conf_current(comp_dir, teams, boxes, ctx, event_name, admin_pas
 def push_event_conf(comp_dir, teams, boxes, ctx, event_name, admin_password,
                     postgres_password, redis_password, box_creds, inject_password=None,
                     extra_credlists=None, scoring_password=None, box_password=None):
-# Each extra credlist is pushed as <name>.credlist and must be named by some check's credlist
-# override so build_event_conf declares it in CredlistSettings.
-
     key = ctx["ssh_key_path"]
     scoring_ip = ctx["scoring_engine_ip"]
     scoring_user = ctx["vm_username"]
@@ -227,7 +214,6 @@ def push_event_conf(comp_dir, teams, boxes, ctx, event_name, admin_password,
                                   box_services)
     _write_event_conf(ctx, toml.dumps(event_conf))
 
-    # Legacy alias for read_event_conf/resync; unpinned from event.conf so it has no PCR category.
     push_engine_secret(ctx, "/opt/quotient/config/credlists/linux.credlist",
                        _credlist_text(box_creds), step="push linux.credlist")
     for list_name, pairs in box_credlist_accounts(
@@ -250,12 +236,7 @@ def push_event_conf(comp_dir, teams, boxes, ctx, event_name, admin_password,
     )
     push_engine_secret(ctx, "/opt/quotient/.env", env_content, step="push quotient .env")
 
-    # Restart only the app service: restarting the postgres/redis services too makes Quotient
-    # come up while Postgres is still in recovery, which is the boot race the template path
-    # retries. The service is `server` in quotient's compose file; `quotient` is only the
-    # container-name prefix, so naming it here made compose exit 1 with "no such service".
     _run_engine_cmd(ctx, "cd /opt/quotient && sudo docker compose restart server",
-                    # A container restart can run past a minute on a loaded node.
                     timeout=300, step="restart quotient server")
 
     print("  Event configuration pushed to scoring engine")

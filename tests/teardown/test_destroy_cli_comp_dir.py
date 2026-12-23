@@ -1,11 +1,3 @@
-"""`destroy-competition.py --comp-dir` on its own must work.
-
-That is the dashboard's shape: its destroy run is handed a per-run workspace path and no
-competition NAME (the workspace dir is called `comp`), and the banner prints the name —
-`competition` was only bound in the comps-root branch, so the CLI died with UnboundLocalError
-before tearing anything down (caught live).
-"""
-
 import importlib.util
 import json
 import os
@@ -16,12 +8,10 @@ from types import SimpleNamespace
 from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
-# The ambient estate identity every lifecycle entry point refuses without.
 IDENTITY = "https://pve.invalid:8006"
 
 
 def load_destroy_cli(tmp_path):
-    """Import the CLI with CWD outside the repo so its `load_dotenv('.env')` finds nothing."""
     cwd = os.getcwd()
     os.chdir(tmp_path)
     try:
@@ -62,27 +52,13 @@ class CompDirOnly(unittest.TestCase):
                     mock.patch.dict(os.environ, {"TEZ_PROXMOX_ENDPOINT": IDENTITY}), \
                     mock.patch("teardown.runner.run_terminal_teardown",
                                side_effect=fake_teardown):
-                module.main()                     # UnboundLocalError here before the fix
+                module.main()
             self.assertEqual(seen["comp_dir"], str(comp))
             self.assertEqual(seen["teams"], {"team1": {"identifier": "120"}})
 
 
-
 class ConfigLessWorkspace(unittest.TestCase):
-    """A workspace whose deploy died before generating teams.json/boxes.json holds no range.
-
-    Reading them unconditionally died with FileNotFoundError instead of a verdict (caught live,
-    two runs were handed another run's config-less workspace — one died in
-    preflight-placement with a deploy state but no generated competition config)."""
-
     def test_a_workspace_that_never_built_anything_tears_down_as_a_no_op(self):
-        """Exit 0, destroy nothing, release the slots.
-
-        A deploy that died before generating teams.json wrote no run id and recorded no
-        resource. The old refusal made that range impossible to clear: the board kept it
-        `teardown_failed`/live, every retry refused again, and the slots the dead run had
-        claimed kept refusing the next deploy of the same competition for the whole TTL.
-        """
         import contextlib
         import io
         import tempfile
@@ -102,14 +78,13 @@ class ConfigLessWorkspace(unittest.TestCase):
                         mock.patch("infra.reservations.release",
                                    side_effect=lambda d: released.append(str(d))), \
                         contextlib.redirect_stdout(out):
-                    module.main()             # no SystemExit: a no-op teardown succeeds
+                    module.main()
                 self.assertEqual(calls, [], "no teardown may be planned or run")
                 self.assertEqual(released, [str(comp.resolve())])
                 self.assertIn("Nothing of this run exists", out.getvalue())
 
     def test_a_config_less_workspace_that_records_a_resource_is_still_refused(self):
-        # The guard the no-op must not weaken: a workspace naming someone's VM without the
-        # ownership proof (no run id) is never acted on.
+        # Guard the no-op must not weaken: no ownership proof (no run id) means the workspace is never acted on.
         import contextlib
         import io
         import json as _json
@@ -138,8 +113,6 @@ class ConfigLessWorkspace(unittest.TestCase):
             self.assertIn("REFUSED", out.getvalue())
 
     def test_a_run_id_workspace_is_torn_down_by_its_recorded_resources(self):
-        # A deploy that died before generating teams.json still owns a run id, and its range
-        # must stay reclaimable: refusing it left the dashboard range unretireable forever.
         import contextlib
         import io
         import tempfile

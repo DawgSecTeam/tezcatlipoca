@@ -1,8 +1,5 @@
 #!/usr/bin/env python3
-"""Competition lifecycle driver: start / freeze / resume / end / status.
-
-Thin CLI: the driver lives in `quotient/lifecycle_ops.py`, which `run-schedule.py` shares.
-"""
+"""Competition lifecycle driver: start / freeze / resume / end / status."""
 
 import argparse
 import os

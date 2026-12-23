@@ -1,10 +1,3 @@
-"""F-076 — a scrim report must not grade missing/self-authored evidence as validated.
-
-* a missing final capture is INCOMPLETE (it used to silently drop the injects gate to n/a);
-* restoration/inject/notebook numbers are labelled self-reported, never "validated";
-* stage_capture always leaves a final-scoreboard dump, even when it dies mid-capture.
-"""
-
 import json
 import sys
 import tempfile
@@ -68,7 +61,6 @@ class SelfReportedLabels(unittest.TestCase):
             text, _meta = render.build_report(_run_dir(tmp))
         self.assertIn("SELF-REPORTED", text)
         self.assertIn("self-reported", text)
-        # the old claim of a scoreboard-confirmed blue restore is gone from the evidence text
         self.assertNotIn("scoreboard-confirmed", text)
 
 

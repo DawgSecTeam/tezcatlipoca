@@ -1,5 +1,3 @@
-"""In-path firewall plumbing: per-team config generation, SSH bootstrap, and the engine cutover that moves the team gateway onto the firewall."""
-
 import base64
 import fcntl
 import hashlib
@@ -18,29 +16,24 @@ from infra.client import proxmox_api
 from common.ssh_ops import gateway_proxy, ssh_on_gateway, ssh_via_gateway
 from estate import config
 
-# (port, label) of engine services boxes reach at the team gateway address (apt's proxy uses 3142).
 ENGINE_GATEWAY_SERVICES = ((3142, "apt-cacher"),)
-# The supported factory pfSense 2.7.x export. A competition supplies this file, so only a
-# byte-identical copy is installed by default: anything else can add a boot-time root command or
-# a filter policy to every team's gateway, so a custom seed needs the explicit operator knob.
+# The supported factory pfSense 2.7.x export; a competition supplies this file, so only a byte-identical copy is installed by default — anything else can add a boot-time root command or filter policy to every team's gateway, so a custom seed needs the explicit operator knob
 FACTORY_PFSENSE_SEED_SHA256 = (
     "6b6d6c81d629f93e98fc1cca117c343df5e245e52f264379d9a00b48e7ccd347")
 _DNAT_SPEC_RE = re.compile(r"^(\d{1,5})->(?:\{tid\}|(?:\{tid\}|\d{1,3})(?:\.(?:\{tid\}|\d{1,3})){3})$")
 
-# The provisioning template's LAN address; the engine borrows the one beside it.
 BOOTSTRAP_FW_IP = "192.168.1.1"
 BOOTSTRAP_ENGINE_IP = "192.168.1.2"
-FW_USER = "admin"            # uid 0 on pfSense; the deploy key is in its authorizedkeys
-FW_USER_VYOS = "vyos"        # config mode works as the plain vyos user
+FW_USER = "admin"
+FW_USER_VYOS = "vyos"
 # pfSense boot never runs /usr/local/etc/rc.d/*, so the rc.conf enable is inert; this <system><afterbootupshellcmd> tag (mwexec'd by /etc/rc.bootup) is the pfSense-native hook.
 QGA_START_SHELLCMD = "/usr/local/etc/rc.d/qemu-guest-agent start"
-FW_BOOT_BUDGET_S = 420       # a cloned appliance's first boot to SSH
-FW_APPLY_BUDGET_S = 600      # config push → reboot → SSH on the WAN address (a loaded node boots slowly)
-FW_PUSH_ATTEMPT_S = 30       # one push attempt; sshd answers before a booting appliance can log in
+FW_BOOT_BUDGET_S = 420
+FW_APPLY_BUDGET_S = 600
+FW_PUSH_ATTEMPT_S = 30
 
 
-# The WAN pass rule must be the FIRST <rule> and its destination the `lan` KEYWORD — pfSense's
-# <network> field takes a keyword/alias, not a CIDR, and a raw CIDR silently drops the rule.
+# The WAN pass rule must be the FIRST <rule> and its destination the `lan` KEYWORD — pfSense's <network> field takes a keyword/alias, not a CIDR, and a raw CIDR silently drops the rule
 def _validated_dnat_spec(red_dnat_spec):
     for spec in red_dnat_spec or []:
         match = _DNAT_SPEC_RE.match(spec)
@@ -52,7 +45,6 @@ def _validated_dnat_spec(red_dnat_spec):
 
 
 def _dangerous_seed_element(seed_xml):
-# Reject the boot-time execution and privilege primitives a comp-authored seed could carry.
     root = ElementTree.fromstring(seed_xml)
     for tag in ("afterbootupshellcmd", "earlyshellcmd", "shellcmd"):
         for element in root.iter(tag):
@@ -146,7 +138,6 @@ def generate_team_config(seed_xml, team_id, red_dnat_spec=None, authorized_key=N
 \t\t\t</destination>
 \t\t</rule>
 \t\t"""
-    # The success probe is SSH engine->firewall WAN; pfSense blocks WAN-inbound by default, so without this it never answers.
     ssh_rule = f"""<rule>
 \t\t\t<type>pass</type>
 \t\t\t<ipprotocol>inet</ipprotocol>
@@ -166,7 +157,6 @@ def generate_team_config(seed_xml, team_id, red_dnat_spec=None, authorized_key=N
     x = x.replace("\t\t<rule>", "\t\t" + wan_rule + ssh_rule + "<rule>", 1)
 
     nat_rows = "\t\t\t<outbound>\n\t\t\t\t<mode>disabled</mode>\n\t\t\t</outbound>\n"
-    # Services boxes reach at the gateway address live on the engine; once the firewall owns that address they must be redirected to the engine's transit address.
     for port, desc in ENGINE_GATEWAY_SERVICES:
         nat_rows += f"""\t\t\t<rule>
 \t\t\t\t<interface>lan</interface>
@@ -212,9 +202,7 @@ def firewall_kind(template_name):
     return "vyos" if "vyos" in (template_name or "").lower() else "pfsense"
 
 
-# VyOS pass A: everything on eth0, so the commit cannot cut the pushing session. Deliberately NO
-# filter rules (live-validated on the 2026.03 image): the default-accept chains give pfSense's effect.
-# Ends on a grep canary at the op-mode prompt then `exit` — ending at `exit` wedges the PTY.
+# VyOS pass A: everything on eth0 so the commit cannot cut the pushing session; deliberately NO filter rules (default-accept chains give pfSense's effect); end on a grep canary at the op-mode prompt then `exit` — ending at `exit` wedges the PTY
 def generate_vyos_commands(team_id, red_dnat_spec=None):
     tid = str(team_id)
     wan, gw, lan_gw = f"172.31.{tid}.2", f"172.31.{tid}.1", f"192.168.{tid}.1"
@@ -261,7 +249,6 @@ def generate_vyos_commands(team_id, red_dnat_spec=None):
     return "\n".join(lines) + "\n"
 
 
-# Pass B: run over the WAN address AFTER pass A — the session rides eth0 and survives the eth1 flip.
 def generate_vyos_lan_commands(team_id):
     tid = str(team_id)
     return "\n".join([
@@ -280,7 +267,6 @@ def vyos_lan_config_path(pass_a_path):
     return pass_a_path.with_name(pass_a_path.stem + "-lan.cmds")
 
 
-# Configs are kept as deploy artifacts — debugging a firewall means diffing what it was given.
 def write_team_configs(comp_dir, teams, red_dnat_spec=None, kind="pfsense"):
     if kind == "vyos":
         out_dir = comp_dir / "vyos"
@@ -347,7 +333,6 @@ def _push_command(config_xml):
             "(nohup sh -c 'sleep 2; /sbin/reboot' >/dev/null 2>&1 &) && echo APPLIED; fi")
 
 
-# An appliance still booting listens on sshd before a login can complete; the push is idempotent, so a retry after a half-run is safe.
 def _push_config(ssh_ctx, ip, config_xml, who, budget_s=FW_BOOT_BUDGET_S):
     deadline = time.time() + budget_s
     last = "no attempt"
@@ -379,8 +364,7 @@ def _strip_ansi(text):
     return ANSI_RE.sub("", text).replace("\r", "")
 
 
-# Feeding is expect-style — the next line goes in only after a prompt appears — because blind pacing
-# loses twice on this image: bulk input wedges the CLI in `save`, and `save` flushes the tty input queue.
+# Feeding is expect-style — the next line goes in only after a prompt appears — because blind pacing loses twice on this image: bulk input wedges the CLI in `save`, and `save` flushes the tty input queue
 def _pty_session(args, script, timeout_s=45):
     master, slave = pty.openpty()
     try:
@@ -398,7 +382,7 @@ def _pty_session(args, script, timeout_s=45):
         if r:
             try:
                 chunk = os.read(master, 8192)
-            except OSError:              # EIO: session closed
+            except OSError:
                 break
             if not chunk:
                 break
@@ -421,7 +405,6 @@ def _pty_session(args, script, timeout_s=45):
                     break
                 buf += chunk
             break
-        # no output for 12s mid-script (wedged save), or all fed and quiet: treat as done
         if (not got and time.time() - last_output > 12 and fed >= len(lines)):
             break
         if not got and time.time() - last_output > 12 and time.time() > deadline:
@@ -435,8 +418,7 @@ def _pty_session(args, script, timeout_s=45):
     return p.returncode, buf.decode(errors="replace")
 
 
-# No remote command — the login shell IS the CLI. A circinus commit prints NOTHING on success, so
-# success = clean ssh exit AND the script's closing grep canary. Retried while the appliance boots.
+# No remote command — the login shell IS the CLI; a circinus commit prints NOTHING on success, so success = clean ssh exit AND the script's closing grep canary
 def _push_vyos(ssh_ctx, ip, script, canary, who, budget_s=FW_BOOT_BUDGET_S):
     args = ["ssh", "-tt", "-i", ssh_ctx["ssh_key_path"],
             "-o", "StrictHostKeyChecking=no",
@@ -492,7 +474,7 @@ def _bootstrap_vyos(ssh_ctx, target, pass_a_path, nic, log=print):
     log(f"    {key}: config applied live (no reboot)")
 
 
-# Silent REST /agent/ping wait: clones of the pre-retrofit template answer False (normal), so the loud wait_for_guest_agent is for managed boxes.
+# Silent REST /agent/ping wait: clones answer False (normal), so the loud wait_for_guest_agent is for managed boxes
 def _agent_answers(node, vmid, timeout=45):
     deadline = time.time() + timeout
     while time.time() < deadline:
@@ -596,18 +578,13 @@ def cutover_netplan_yaml(teams, red_segment=None, macs=()):
         lines.append(f"        - to: \"192.168.{tid}.0/24\"")
         lines.append(f"          via: \"172.31.{tid}.2\"")
     if red_segment:
-        # The red segment's gateway lives on the engine, and it is the ONLY address
-        # red01 can route the team subnets through. Dropping it here leaves red01
-        # with a gateway that does not exist: every SSH the day-0 seed tries times
-        # out, the seed plants nothing, and the deploy dies "no planted box" while
-        # the rest of the range is healthy.
+        # The red segment's gateway lives on the engine and is the ONLY address red01 can route the team subnets through; dropping it leaves red01 with a gateway that does not exist — every day-0 seed SSH times out and the deploy dies "no planted box"
         lines += _iface(f"ens{18 + n + n + 1}", mac(n + n))
         lines.append(f"      addresses: [\"{red_segment['gw']}/24\"]")
         lines.append("      optional: true")
     return "\n".join(lines) + "\n"
 
 
-# The cutover rewrites the engine's netplan in place; nothing re-applies the pre-cutover file, so the team gateway address stays on the firewalls.
 def cut_over_engine(ssh_ctx, teams, red_segment=None, log=print, macs=()):
     log("  Engine cutover: 192.168.<team>.1 moves to the firewalls; engine routes "
         "team subnets via the transit /30s")
@@ -627,22 +604,16 @@ FW_INSPECT_CMD = {"pfsense": "pfctl -sr", "vyos": "show firewall"}
 
 
 def _route_probe(ssh_ctx, tid):
-    """One engine route probe: (ok, what the engine said)."""
     r = ssh_on_gateway(ssh_ctx, f"ip route get 192.168.{tid}.1", timeout=15)
     out = (r.stdout or "").strip()
     if f"via 172.31.{tid}.2" in out:
         return True, out
-    # An empty answer is usually ssh landing while the cutover's `netplan apply` bounces the
-    # engine's networking; keep rc/stderr so a post-mortem can tell that from a real route gap.
     detail = out[:80] or f"no output (ssh rc={r.returncode} {(r.stderr or '').strip()[:60]})"
     return False, detail
 
 
 def verify_in_path(ssh_ctx, teams, managed_first_ip, log=print, kind="pfsense",
                    route_wait_s=120, poll_s=6):
-    """Prove the range now scores through each team's firewall. The route check retries over a
-    bounded window because the cutover ends with `netplan apply`, which restarts the engine's
-    networking — a single immediate probe can read empty although the routes land moments later."""
     inspect = FW_INSPECT_CMD.get(kind, FW_INSPECT_CMD["pfsense"])
     deadline = time.time() + route_wait_s
     while True:
@@ -669,7 +640,6 @@ def verify_in_path(ssh_ctx, teams, managed_first_ip, log=print, kind="pfsense",
     for k in sorted(teams):
         tid = teams[k]["identifier"]
         box_ip = managed_first_ip.get(k)
-        # The cutover just moved the gateway MAC: give ARP/routing a bounded window to converge.
         if box_ip and not _wait_tcp(ssh_ctx, box_ip, 22):
             failures.append(f"{k}: first managed box {box_ip}:22 not reachable through "
                             f"the firewall — check the WAN filter loaded ({inspect})")

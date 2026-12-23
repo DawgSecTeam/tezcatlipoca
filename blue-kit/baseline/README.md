@@ -1,10 +1,10 @@
-# Baselining proccess
+# Baselining process
 
-**On the clean system**
-- install scored services
-- run `backup.sh baseline`
+`standard.sh` and `specific.sh` are read-only audits (run as root) — run them on the compromised system for findings; they change nothing:
 
-**On the compromised system**
-- ensure deploy was ran
-- run /var/tmp/baseline/standard.sh
-- run /var/tmp/baseline/specific.sh
+```bash
+/var/tmp/baseline/standard.sh
+/var/tmp/baseline/specific.sh
+```
+
+The clean-system half (install scored services, then `backup.sh baseline`) references a `backup.sh` that is not tracked in this repo.

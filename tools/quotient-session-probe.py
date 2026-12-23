@@ -1,18 +1,5 @@
 #!/usr/bin/env python3
-"""Measure whether a second Quotient login evicts the first account's cookie.
-
-Read-only: POSTs to /api/login and GETs /api/teams only. The matrix is the anchor
-team twice, admin twice, admin-then-scoring (when the account exists), and the first
-two team accounts. `first_cookie_after`/`second_cookie_after` are the HTTP status of
-GET /api/teams made with that login's cookie.
-
-  python3 tools/quotient-session-probe.py --base-url http://10.0.0.92 \
-      --comp-dir competitions/<id> --json
-  python3 tools/quotient-session-probe.py --base-url http://10.0.0.92 \
-      --username team1 --password '<from credentials.txt>' --json
-
-Exit 0 for any completed measurement (eviction or not); 2 on setup/login failure.
-"""
+"""Measure whether a second Quotient login evicts the first account's cookie (read-only probe: POST /api/login, GET /api/teams only)."""
 
 import argparse
 import json

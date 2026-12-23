@@ -1,6 +1,4 @@
-"""A reasoning model spends its token budget on reasoning_content before the answer:
-empty content with a full trace means the answer was cut off, not refused (live:
-cde-2026, every arbiter reply was '' at 256 tokens and every cycle fell back)."""
+"""A reasoning model spends its token budget on reasoning_content first: empty content with a full trace means the answer was cut off, not refused."""
 
 import sys
 from pathlib import Path

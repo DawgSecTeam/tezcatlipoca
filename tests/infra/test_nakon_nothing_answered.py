@@ -1,5 +1,3 @@
-"""strict=False still fails when nothing answered: a sweep that ran zero steps raises."""
-
 import json
 import sys
 import unittest
@@ -58,7 +56,6 @@ class NothingAnsweredFloor(unittest.TestCase):
         self.assertIn("3 machine(s) ran zero steps", msg)
 
     def test_one_machine_that_ran_anything_is_tolerated(self):
-        # a partial sweep is a real outcome; escalating it defeats strict=False
         result = _run_with(_machines([{"index": "000", "name": "ADDS", "rc": 1}], []))
         self.assertEqual(len(result.machines), 2)
 

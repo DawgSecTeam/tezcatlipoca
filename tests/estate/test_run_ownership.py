@@ -1,5 +1,3 @@
-"""Every destruction path requires the full ownership set (comp tag + per-comp-dir run id); untagged and other-run VMs are never touched — fail-closed."""
-
 import contextlib
 import io
 import os
@@ -95,14 +93,12 @@ class FakePVE:
 
 
 def vm(vmid, name, tags, status="stopped", template=None):
-    # template= is PVE's own listing flag; keep_templates targets exactly those entries.
     return {"vmid": vmid, "name": name, "tags": tags, "status": status, "template": template}
 
 
 @patch.object(ownership, "wait_for_proxmox_task", lambda *a, **k: None)
 class DestroyVmOwnership(unittest.TestCase):
     def test_a_vm_that_vanishes_between_listing_and_read_is_not_a_failure(self):
-        # run26's estate teardown aborted on 500 "configuration file ... does not exist"
         import requests
         fake = FakePVE(nodes={"n": [vm(4150, "ours", OURS)]}, cfgs={4150: {"tags": OURS}})
 
@@ -118,8 +114,7 @@ class DestroyVmOwnership(unittest.TestCase):
         self.assertEqual(fake.deleted, [], "a vanished VM must not be deleted or raise")
 
     def test_a_destroyed_vm_sweeps_disks_left_in_its_slot(self):
-        # a qmdestroy that reports only warnings leaves the linked clone's child volume behind,
-        # and that strands the base template ("still in use by linked cloned")
+        # A qmdestroy reporting only warnings leaves the linked clone's child volume behind, stranding the base template.
         fake = FakePVE(nodes={"n": [vm(4150, "ours", OURS)]}, cfgs={4150: {"tags": OURS}},
                        vols={4150: [{"volid": "hdd:base-9-disk-0/vm-4150-disk-0", "vmid": 4150}]})
         with patch.object(ownership, "proxmox_api", fake):
@@ -198,7 +193,6 @@ class LeftoverSweep(unittest.TestCase):
         self.assertEqual(fake.deleted, [])
 
     def test_a_teams_only_teardown_keeps_the_role_templates(self):
-        # Regression: re-stamped reused templates match the sweep; keep_templates must spare them.
         fake = FakePVE(nodes={"n": [vm(2241, "engine-template", OURS, template=1),
                                     vm(2300, "leftover", OURS)]})
         with patch.object(destroy_sweep_ops, "proxmox_api", fake), \
@@ -304,7 +298,6 @@ class DeployContextTags(unittest.TestCase):
 
 
 class RunIdMinting(unittest.TestCase):
-    # The run id is minted once per comp dir and reused forever after.
 
     def _ctx(self, state_path, **kw):
         fields = dict(comp_name=COMP, credlist_usernames=[], state_path=state_path,
@@ -325,10 +318,6 @@ class RunIdMinting(unittest.TestCase):
         self.assertEqual(ctx.state["run_id"], ctx.run_id)
 
     def test_fresh_skeleton_carries_the_platform_through_the_replacement(self):
-        # prepare() wrote ctx.platform onto the dict this skeleton replaces; absorb
-        # deletes flat keys the saved dict omits, so a platform-less skeleton dropped
-        # identity.platform from every state doc (live: gcp-acc13 refused its own
-        # relaunch, its state read as a proxmox host mismatch).
         with tempfile.TemporaryDirectory() as d:
             ctx = self._ctx(Path(d) / "s.json", platform="gcp")
             with dpatch("persist_state"), \
@@ -383,8 +372,6 @@ class MultinodePreflightRunAware(unittest.TestCase):
     TEAMS = {"team1": {"identifier": "101"}}
 
     def _run(self, engine_tags):
-        # The comp dir is built here: a CWD-relative fixtures path made the tag depend on
-        # whether a `competitions/` checkout happened to sit beside the tree.
         boxes = [{"name": "web01", "template": "ubuntu-fix", "memory_mb": 512}]
         colliding = dict(vm(1000, "quotient-engine", engine_tags, status="running"),
                          node="n1")
@@ -416,8 +403,6 @@ class MultinodePreflightRunAware(unittest.TestCase):
                     comp, boxes, self.TEAMS, 1000, self.PLACEMENT,
                     engine_mgmt_ip=None, check_free=True, our_run_tag=RUN))
 
-    # The tag is the slug of the competition's NAME (Compfile "Example Competition"),
-    # not the directory id: the dir-name fixture predates the slug fix (b5e977e).
     OUR_TAG = "comp-example-competition"
 
     def test_same_comp_tag_without_run_tag_is_a_collision(self):

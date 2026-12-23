@@ -1,10 +1,3 @@
-"""Diagnostics a red-side post-mortem actually needs.
-
-Three things a live run proved missing (a canonically-keyed public-endpoint scrim):
-a red01 outage that could not be attributed to the box or the route, a verify FAIL whose only
-record was a one-line summary, and a co-tenanted node nobody mentioned in the run log.
-"""
-
 import os
 import tempfile
 import threading
@@ -21,17 +14,11 @@ from scrim import fire_test, red_link, scoreboard_monitor, staging
 
 class RedBoxPowerState(unittest.TestCase):
 
-
-
-
     def test_no_vmid_is_unknown_rather_than_a_guess(self):
         self.assertIsNone(red_link.red_box_power_state(SimpleNamespace(red_vmid=None)))
 
 
 class RedLivenessInTheRunLog(unittest.TestCase):
-# The out-of-band signal has to appear on the failure shapes that need it: an ssh that never
-# connected produces no HTTP code, and the pre-fix line only appended the hypervisor state when
-# a code was present — i.e. every `No route to host` probe stayed unattributable.
 
     def test_an_ssh_that_never_connected_still_reports_the_hypervisor_state(self):
         lines = []
@@ -48,8 +35,6 @@ class RedLivenessInTheRunLog(unittest.TestCase):
         self.assertTrue(any("vmid 1470 is running (Proxmox)" in line for line in lines), lines)
 
 
-
-
 class VerifyLog(unittest.TestCase):
 
     def test_the_whole_output_lands_in_the_run_folder_with_its_label(self):
@@ -64,8 +49,6 @@ class VerifyLog(unittest.TestCase):
         self.assertIn("'misconfig' absent on every team", text)
         self.assertIn("=== STDERR ===", text)
         self.assertIn("boom", text)
-
-
 
 
 class CoTenancy(unittest.TestCase):

@@ -1,5 +1,3 @@
-"""Transports: how one wanted item gets from its source into the test folder."""
-
 import os
 import shutil
 import subprocess
@@ -27,10 +25,7 @@ def _ssh_options(ssh):
 
 
 def _scp_files(ssh, remote, dest_dir, timeout=120):
-    # Globs expand remote-side; a failed attempt removes its partial file — a truncated
-    # events.jsonl that looks complete is worse than a loud failure. The route pair
-    # retries once after 10s: a teardown lost the red report to a seconds-long
-    # jump-address flap. "No such file" is a real absence — it raises immediately.
+# globs expand remote-side; a failed attempt removes its partial file — a truncated events.jsonl that looks complete is worse than a loud failure; the route pair retries once after 10s (a teardown lost the red report to a jump-address flap); "no such file" is a real absence — it raises immediately
     dest_dir = Path(dest_dir)
     dest_dir.mkdir(parents=True, exist_ok=True)
     user, host, common, jump = _ssh_options(ssh)
@@ -50,9 +45,7 @@ def _scp_files(ssh, remote, dest_dir, timeout=120):
                        and before.get(p.name) != (p.stat().st_mtime_ns, p.stat().st_size)]
             lowered = (proc.stderr or proc.stdout or "").lower()
             if proc.returncode == 0:
-                # rc=0 is the truth. A destination that already existed (the harness
-                # pulled it before teardown) is overwritten in place, so "no NEW names"
-                # is not a failure — that reading recorded a present report as unreachable.
+                # rc=0 is the truth: a destination that already existed (the harness pulled it before teardown) is overwritten in place, so "no new names" is not a failure
                 if not changed and not any(ch in remote for ch in "*?["):
                     cand = dest_dir / Path(remote).name
                     if cand.is_file():
@@ -80,8 +73,6 @@ def _local_files(source, pattern, dest_dir):
         raise FileNotFoundError(str(root / pattern))
     written = []
     for src in matches:
-        # Preserve the glob's subdirectory (`cycles/*`, `submissions/*`): flattening put two
-        # different `sub-1.md` files on the same path.
         relative = src.relative_to(root) if src != root else Path(src.name)
         dest = dest_dir / relative
         if src.is_dir():
@@ -98,8 +89,6 @@ def _local_files(source, pattern, dest_dir):
 
 
 def _ssh_capture(ssh, cmd, dest_file, timeout=90):
-    # Read-only commands only. No scp equivalent exists for a service journal, and the
-    # journal is the only record of why the red LLM stopped mid-event.
     dest_file = Path(dest_file)
     user, host, common, jump = _ssh_options(ssh)
     last_error = ""

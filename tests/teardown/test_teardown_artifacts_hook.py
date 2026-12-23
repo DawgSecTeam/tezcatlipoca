@@ -1,10 +1,3 @@
-"""Teardown collects this run's test artifacts, and does it before anything is destroyed.
-
-The ordering is the whole feature: a collector that runs one line later reads nothing and
-reports "absent", indistinguishable from a run that produced no evidence. Offline — the
-engine's destructive steps are patched at their owning modules and the Proxmox API is a fake.
-"""
-
 import contextlib
 import importlib.util
 import io
@@ -37,9 +30,6 @@ def load_module(name, filename):
 
 destroy = load_module("destroy_competition_for_artifacts_test", "destroy-competition.py")
 
-# Bound before any test patches the module attribute: the patched name is the very function a
-# fake would otherwise call to build its base, and the recursion surfaces as a RecursionError
-# swallowed by the teardown hook's warn-and-proceed handler.
 _REAL_DEFAULT_TRANSPORT = ao.default_transport
 
 TEAMS = {"team1": {"identifier": "101", "password": "x"}}
@@ -47,32 +37,24 @@ BOXES = [{"name": "dc01", "last_octet": 2, "template": "base-windows-server"}]
 
 
 class _OfflinePVE:
-# Empty estate: every node lists clean, nothing is running.
-
     def __call__(self, method, path, **kw):
         return {"data": []}
 
 
 def _offline_api_patches(collect_log=None):
-    # Every module that can reach Proxmox, patched at its owner: a partial patch sends the
-    #     other half LIVE and the test dials the node.
     patches = [
         patch.object(infra.client, "proxmox_api", _OfflinePVE()),
         patch.object(ownership, "proxmox_api", _OfflinePVE()),
         patch.object(ownership, "wait_for_proxmox_task", lambda *a, **k: None),
         patch.object(infra.client, "live_vmids", lambda: []),
-        # red01.py binds proxmox_api itself; an unpatched binding sent the red01 verdict
-        # check LIVE and read back "unknown", which now (correctly) fails the teardown.
         patch("infra.red01.proxmox_api", _OfflinePVE()),
         patch.object(red01_ops, "recorded_identity",
-                     lambda *a, **k: {"vmid": 999, "ip": "", "node": ""}),      # known vmid; live_vmids [] proves it gone
+                     lambda *a, **k: {"vmid": 999, "ip": "", "node": ""}),
     ]
     return patches
 
 
 def _collecting_fake(calls):
-    # A stand-in that creates the folder it claims to — verify_clean demands the evidence dir
-    # exist when the step is journalled.
     def fake(comp_dir, **kwargs):
         calls.append("collect")
         key, _ = alifecycle.latest_run_key(comp_dir, kwargs.get("run_id"))
@@ -99,7 +81,6 @@ class TeardownArtifactsHook(unittest.TestCase):
         self._cwd = os.getcwd()
 
     def _main(self, argv, *, collect=None, red=None, estate=None, cancel=False):
-    # Run main() with every destructive call replaced by a log entry.
         calls = self.log
         collect = collect or _collecting_fake(calls)
         red = red or (lambda *a, **k: calls.append("red_destroy") or
@@ -119,8 +100,6 @@ class TeardownArtifactsHook(unittest.TestCase):
             patch.object(ao, "collect_for_teardown", side_effect=collect),
             patch.object(tlaloc_ops, "destroy_tlaloc_red", side_effect=red),
             ] + _offline_api_patches() + [
-            # The entry point refuses without the ambient estate identity (verify_clean needs it);
-            # this harness tests the hook, not the refusal.
             patch.dict(os.environ, {"TEZ_PROXMOX_ENDPOINT": "https://pve.invalid:8006"}),
             patch.object(sys, "argv", argv),
         ]
@@ -155,8 +134,6 @@ class TeardownArtifactsHook(unittest.TestCase):
             self.log.append("collect")
             raise RuntimeError("estate on fire")
 
-        # The destroy is NOT blocked — but the exit contract is honest: a crashed collection means
-    # the evidence was not archived.
         with self.assertRaises(SystemExit) as ctx:
             self._main(["--yes"], collect=boom)
         self.assertTrue(ctx.exception.code)
@@ -177,11 +154,7 @@ class TeardownArtifactsHook(unittest.TestCase):
         self.assertEqual(self.log, [])
 
 
-
 class CrashedHarnessRecovery(unittest.TestCase):
-    # The headline case: a dead harness, so teardown is the only thing left that can save the
-    #     run's reports. The REAL collector runs — only the transport is faked.
-
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -197,7 +170,6 @@ class CrashedHarnessRecovery(unittest.TestCase):
         self.comp, self.log = comp, []
         self._cwd = os.getcwd()
 
-        # What the harness recorded before it died: identity, a run dir, and a red agent.
         run = self.root / "run"
         (run / "evidence").mkdir(parents=True)
         (run / "run.json").write_text(json.dumps({"competition": "demo", "teams": 1}))
@@ -221,7 +193,6 @@ class CrashedHarnessRecovery(unittest.TestCase):
         ao.record_phase(path, "stage_red")
 
     def _transport(self):
-        # Only red01's report exists; everything else is reachable-but-empty.
         transport = dict(_REAL_DEFAULT_TRANSPORT())
 
         def scp(ssh, remote, dest, timeout=120):
@@ -254,16 +225,13 @@ class CrashedHarnessRecovery(unittest.TestCase):
                   side_effect=lambda *a, **k: calls.append("estate_destroy") or
                   {"destroyed": [], "skipped": [], "refused": [], "kept": []}),
             patch.object(ao, "default_transport", side_effect=lambda: transport),
-            # stage_red_artifacts shells out to ssh OUTSIDE the transport dict; a test must not dial
-            # the manifest's IP (it blackholes for the full 75s subprocess timeout).
+            # stage_red_artifacts shells out to ssh OUTSIDE the transport dict; a test must not dial the manifest's IP.
             patch("artifacts_lib.lifecycle.stage_red_artifacts",
                   side_effect=lambda manifest: calls.append("stage_red")),
             patch.object(tlaloc_ops, "destroy_tlaloc_red",
                          side_effect=lambda *a, **k: calls.append("red_destroy") or
                          __import__("subprocess").CompletedProcess(["x"], 0, "", "")),
             ] + _offline_api_patches() + [
-            # The entry point refuses without the ambient estate identity (verify_clean needs it);
-            # this harness tests recovery, not the refusal.
             patch.dict(os.environ, {"TEZ_PROXMOX_ENDPOINT": "https://pve.invalid:8006"}),
             patch.object(sys, "argv", ["destroy-competition.py", "--competition", "demo",
                                        "--yes"]),
@@ -286,8 +254,6 @@ class CrashedHarnessRecovery(unittest.TestCase):
                          "# red after-action\n\nTook the DC at T+22.\n")
         self.assertTrue((self.path / "evidence" / "red" / "report.md").exists())
 
-
-
     def test_an_unreachable_red01_leaves_an_honest_stub_not_a_lie(self):
         def dead(ssh, remote, dest, timeout=120):
             raise ao.Unreachable("host is down")
@@ -298,7 +264,7 @@ class CrashedHarnessRecovery(unittest.TestCase):
         text = (self.path / "RED-TEAM.md").read_text()
         self.assertIn("status: unreachable", text)
         report = (self.path / "REPORT.md").read_text()
-        self.assertIn("RED-TEAM.md", report)  # named in the caveats/warnings, not silently absent
+        self.assertIn("RED-TEAM.md", report)
 
 
 if __name__ == "__main__":

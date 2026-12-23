@@ -1,5 +1,3 @@
-"""Phase 4: plant the golden set, then clone every team box from it."""
-
 from functools import partial
 
 import providers
@@ -15,7 +13,7 @@ from common.ssh_ops import wait_for_boxes_ssh, wait_for_cloud_init
 from engine.template_freeze import load_template_hashes, save_template_hashes
 from common.timing import timed
 from common.utils import is_unmanaged, record_degradation, run_concurrent
-from common.windows_ops import bootstrap_windows_box  # bound here: tests patch the phase's proxmox call
+from common.windows_ops import bootstrap_windows_box
 
 from guests.converge_ops import record_coverage
 from deploy_lib.golden_plan import golden_rebuild_gate  # noqa: F401  (patch seam for the resume tests)
@@ -37,8 +35,7 @@ def boot_win(ctx, t):
 
 
 def golden_coverage_recorder(ctx):
-    # None = skip path (disk proven by hash): ensure the record, never erase a prior failure.
-    # Tolerated plant failures are a real golden-disk gap and must reach verify's gate.
+    # None = skip path (disk proven by hash): ensure the record, never erase a prior failure; tolerated plant failures are a real golden-disk gap and must reach verify's gate.
     def _golden_coverage(machines, result):
         if result is None or not getattr(result, "machines", None):
             ctx.state.setdefault("plant_coverage_failed", {})
@@ -52,8 +49,6 @@ def golden_coverage_recorder(ctx):
 
 
 def build_goldens(ctx, stored):
-    # Slot-0 build had no timed() wrapper, so a phase-4 golden build was invisible in the
-    # timings and read as dead time (an 83-minute hole in one deploy went unattributed).
     with timed(ctx.comp_dir, 4, "golden_build"):
         return providers.of_ctx(ctx).build_golden_sets(ctx, stored,
                                                        golden_coverage_recorder(ctx))
@@ -80,7 +75,6 @@ def record_golden_set(ctx, golden_ids, golden_ids_by_slot):
 
 
 def apply_team_boxes(ctx, golden_ids, golden_ids_by_slot):
-    # keyed by vm_name: two box types can share a base template; any other key cross-wires golden disks
     from deploy_lib.phases._estate import create_team_boxes
     by_slot = {int(key): value for key, value in golden_ids_by_slot.items()}
     templates_by_node = {}
@@ -97,7 +91,6 @@ def apply_team_boxes(ctx, golden_ids, golden_ids_by_slot):
 
 
 def bootstrap_clones(ctx):
-    # a stale .postclone-swept marker lets a phase-5 resume skip the pre-domain pass on fresh clones
     (ctx.comp_dir / ".postclone-swept").unlink(missing_ok=True)
 
     win_results = run_concurrent(ctx.windows_targets, partial(boot_win, ctx), max_workers=4)
@@ -105,15 +98,10 @@ def bootstrap_clones(ctx):
         if isinstance(r, Exception):
             raise r
 
-    # managed only: unmanaged appliances take no SSH/cloud-init, and the in-path firewall
-    # isn't routed until phase 5's cutover (its SNAP_BASE is taken there)
     with timed(ctx.comp_dir, 4, "wait_boxes_ssh"):
         wait_for_boxes_ssh(ctx.tf_ctx, ctx.managed_targets, timeout=300)
     with timed(ctx.comp_dir, 4, "wait_cloud_init"):
-        # 900s allows slow unattended-upgrades on first boot through the apt cache.
         wait_for_cloud_init(ctx.tf_ctx, ctx.managed_targets, timeout=900)
-    # The clone's cloud-init rewrites resolv.conf/sudoers state; auth then DNS then apt is
-    # the order the DNS fix's sudo calls need (docs/architecture.md phase 4).
     with timed(ctx.comp_dir, 4, "ubuntu_auth"):
         setup_ubuntu_auth(ctx.linux_targets, ctx.tf_ctx)
     with timed(ctx.comp_dir, 4, "fix_dns"):

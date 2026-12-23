@@ -1,6 +1,3 @@
-"""build_golden_set's per-box passes run on a bounded pool, without weakening the
-snapshot/conversion ordering."""
-
 import contextlib
 import io
 import json
@@ -83,7 +80,6 @@ class GoldenBuildHarness:
         self.boxes = [{"name": f"box{i}", "template": "base-linux"} for i in range(n)]
         self.vmids = [golden_target_ops.golden_vmid_for(1000, i) for i in range(n)]
         self.ips = [golden_target_ops.golden_ip_for("104", i) for i in range(n)]
-        # no plantable configurations -> the nakon plant is skipped outright (score-only lineup)
         self.golden_config = self.comp_dir / "golden-config.json"
         self.golden_config.write_text(json.dumps(
             {"machines": [{"name": f"box{i}-golden", "configurations": []}
@@ -110,8 +106,6 @@ class GoldenBuildHarness:
         if method == "GET" and path.endswith("/qemu"):
             return {"data": []}
         if method == "GET" and path.endswith("/config"):
-            # planted-VM reads: every fake clone came from base-linux, vmid 900 in the map —
-            # and it was placed, so reuse is judged on provenance and snapshots alone here
             idx = self.vmids.index(int(vmid)) if vmid.isdigit() and int(vmid) in self.vmids else 0
             return {"data": {"description": "tezcatlipoca-clone comp from-template=900",
                              "net0": "virtio=AA:BB,bridge=vmbr104",
@@ -120,7 +114,7 @@ class GoldenBuildHarness:
 
     def _snapshot(self, node, vmid, name, description="", timeout=900):
         if str(vmid) in self.snapshot_false:
-            return False  # take_snapshot's warn-and-continue path
+            return False
         self.events.record("snapshot", str(vmid), sleep=self.snapshot_sleep)
         return True
 
@@ -138,10 +132,7 @@ class GoldenBuildHarness:
             P("rollback_snapshot",
               side_effect=lambda _n, vmid, _s: self.events.record("rollback", str(vmid)))
             P("retag_ownership")
-            # the real build_nakon_bundle shells `python -m nakon build` against the
-            # live vulndb — every golden path test must stub it (the plant helper
-            # did; the conversion tests didn't, so the first build call raised
-            # 'vulndb unreachable' on any host without cached bundles)
+            # build_nakon_bundle shells `python -m nakon build` against the live vulndb; every golden-path test must stub it.
             P("build_nakon_bundle", return_value="bundles/test.zip")
             P("destroy_vm_if_exists")
             P("gc_orphan_volumes")
@@ -182,7 +173,6 @@ class GoldenBuildHarness:
 
 
 class GoldenParallelism(unittest.TestCase):
-    # 8 box types must not open 8 concurrent converting Proxmox tasks
     def test_pool_is_bounded_at_four(self):
         harness = GoldenBuildHarness(n=8, snapshot_sleep=0.02, template_sleep=0.02)
         _, events, exc = harness.run()
@@ -190,8 +180,6 @@ class GoldenParallelism(unittest.TestCase):
         self.assertLessEqual(events.peak.get("snapshot"), 4, "snapshot pool exceeded its bound")
         self.assertLessEqual(events.peak.get("template"), 4, "conversion pool exceeded its bound")
 
-    # SNAP_BASE is the pre-plant rollback guard; the pool joins before the plant
-    # even begins, so no conversion can race a snapshot.
     def test_all_snapshots_exist_before_conversion_starts(self):
         harness = GoldenBuildHarness(n=8, snapshot_sleep=0.1)
         _, events, exc = harness.run()
@@ -202,7 +190,6 @@ class GoldenParallelism(unittest.TestCase):
         self.assertLess(max(snapped), min(converted),
                         "a conversion started before every snapshot existed")
 
-    # qm template refuses a VM holding snapshots — per box, delete must come first.
     def test_snapshot_is_deleted_before_its_template_post(self):
         harness = GoldenBuildHarness(n=8)
         _, events, exc = harness.run()
@@ -214,7 +201,6 @@ class GoldenParallelism(unittest.TestCase):
             self.assertLess(deletes[vmid], idx,
                             f"vmid {vmid} was converted before its SNAP_BASE was deleted")
 
-    # Full clones are crash-consistent disk copies onto one datastore, so the loop stays serial.
     def test_full_clone_loop_stays_serial(self):
         harness = GoldenBuildHarness(n=8, missing=True, clone_sleep=0.05)
         _, events, exc = harness.run()
@@ -228,12 +214,7 @@ class GoldenParallelism(unittest.TestCase):
         self.assertIsInstance(exc, RuntimeError)
         self.assertIn("500 converting", str(exc))
 
-    # take_snapshot never raises (it warns and returns False); the parallel pass must keep that
-    # warn-and-continue behaviour, not turn it into an abort.
 
-
-# A golden that already passed its plant is not redone; the conversion barrier (every golden
-# stopped before ANY POST /template) must survive the checkpoint.
 class GoldenCheckpoint(unittest.TestCase):
     def _seed(self, harness, mapping):
         save_template_hashes(
@@ -265,8 +246,6 @@ class GoldenCheckpoint(unittest.TestCase):
         self.assertIn(str(harness.vmids[0]), events.keys("rollback"),
                       "another run's checkpoint must not skip this run's plant")
 
-    # A fresh clone has no tz-base snapshot, so a leftover checkpoint entry must
-    # not make it look planted — that is the destroy-and-redeploy path.
     def test_a_golden_with_no_tz_base_is_not_treated_as_checkpointed(self):
         harness = GoldenBuildHarness(n=2, golden_hashes={"box0": "h0", "box1": "h1"},
                                      snapshots_empty=[golden_target_ops.golden_vmid_for(1000, 0)])
@@ -275,8 +254,6 @@ class GoldenCheckpoint(unittest.TestCase):
         self.assertIsNone(exc)
         self.assertIn(str(harness.vmids[0]), events.keys("snapshot"))
 
-    # Every plant is recorded before the conversion barrier, so a conversion failure
-    # does not throw away the plants that already happened.
     def test_a_plant_is_recorded_before_the_conversion_barrier(self):
         harness = GoldenBuildHarness(
             n=2, golden_hashes={"box0": "h0", "box1": "h1"},
@@ -288,14 +265,8 @@ class GoldenCheckpoint(unittest.TestCase):
                          {"box0": {"hash": "h0", "run": ""},
                           "box1": {"hash": "h1", "run": ""}})
 
-    # Without golden hashes there is no identity to key on, so nothing is skipped.
 
-
-# Phase 4 emits its plant-coverage verdict through the `coverage` callback on EVERY completion
-# path — keyed for verify's '-golden' mapping, slot-qualified on satellite slots. The
-# alpine_services tolerated-failure path is load-bearing: those failures must reach the record,
-# not vanish as a warning, or verify's coverage gate cannot see a golden disk that provably
-# lacked the failed configs.
+# The coverage verdict fires on EVERY completion path; tolerated failures must reach the record, not vanish as a warning.
 class GoldenCoverageRecords(unittest.TestCase):
     STAGE = [{"name": "box0-golden", "configurations": ["apache", "roundcube"]},
              {"name": "box1-golden", "configurations": ["Enable WinRM"]}]
@@ -315,8 +286,6 @@ class GoldenCoverageRecords(unittest.TestCase):
         return p_nakon, p_shim, exc
 
 
-    # A non-strict plant whose steps FAILED must reach the coverage callback carrying the
-    # failures, not vanish as a WARNING, and ensure_alpine_services must run after the record.
     def test_an_alpine_tolerated_failure_still_reaches_the_record(self):
         harness = self._harness()
         partial = NakonResult(
@@ -332,13 +301,10 @@ class GoldenCoverageRecords(unittest.TestCase):
         self.assertTrue(seen.failed)
         self.assertEqual([m["name"] for m in machines],
                          ["box0-golden", "box1-golden"])
-        # the shim owns the failed service AFTER the verdict is on record
         p_shim.assert_called_once()
         self.assertEqual(p_nakon.call_args.kwargs["strict"], False)
 
 
-    # An interrupted POST /template left a golden with template=1 on a plain vm- volume; every
-    # linked clone of it then died with HTTP 500 "Linked clone feature is not supported".
     def test_a_half_converted_golden_fails_the_conversion_loudly(self):
         harness = self._harness(golden_hashes={"box0": "h0", "box1": "h1"})
         doc = estate_state.EstateState.load(harness.comp_dir)
@@ -354,10 +320,7 @@ class GoldenCoverageRecords(unittest.TestCase):
                                  "ide2": "local-lvm:vm-1412-cloudinit,media=cloudinit"}}
             return real(method, path, **kw)
 
-        # run_nakon must be stubbed: a reused-hash lineup skips conversion here and
-        # reaches the PLANT stage, whose raw `ssh scoring-ip import paramiko` probe
-        # is real subprocess I/O no harness stub covers — the test then failed on
-        # whatever 10.0.0.1 answered (green only on a host with a live engine).
+        # run_nakon must be stubbed: the plant stage's raw ssh probe is real subprocess I/O no harness stub covers.
         with patch.object(harness, "_proxmox", side_effect=half_converted), \
                 patch("time.sleep", lambda *_: None), \
                 patch.object(golden_ops, "run_nakon",
@@ -366,8 +329,6 @@ class GoldenCoverageRecords(unittest.TestCase):
         self.assertIsNotNone(exc)
         self.assertIn("never became base- volumes", str(exc))
 
-    # The all-templates re-entry returns before the plant section reads the stage config — the
-    # coverage verdict must still fire.
     def test_a_fully_converted_resume_records_a_skip_verdict(self):
         harness = self._harness(all_templates=True)
         _r, _e, exc = harness.run()
@@ -378,11 +339,6 @@ class GoldenCoverageRecords(unittest.TestCase):
         self.assertEqual([m["name"] for m in machines],
                          ["box0-golden", "box1-golden"])
 
-    # Every golden checkpointed (planted on this hash): the plant
-    # must not run, and the verdict must be a skip, not an absent record.
-
-    # Every slot's stage config names its golden machine identically, so a satellite slot's
-    # coverage keys must carry the slot suffix.
     def test_satellite_slot_keys_are_slot_qualified(self):
         harness = self._harness(slot=2, anchor="105")
         clean = NakonResult(
@@ -393,8 +349,6 @@ class GoldenCoverageRecords(unittest.TestCase):
         self.assertEqual([m["name"] for m in machines],
                          ["box0-golden-slot2", "box1-golden-slot2"])
 
-    # Strict mode (no alpine shim): a failed step aborts the build, so no coverage verdict
-    # fires and verify never runs against it.
     def test_a_strict_failure_raises_before_any_verdict_is_recorded(self):
         harness = self._harness()
         failed = NakonResult(

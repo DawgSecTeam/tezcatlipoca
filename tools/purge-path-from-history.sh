@@ -1,18 +1,6 @@
 #!/usr/bin/env bash
-# Purge a path from ALL git history, then verify it is really gone.
-#
-# The step everybody forgets is the last one: filter-branch leaves the blob alive under
-# refs/original/* and in the reflog, so without dropping those and `gc --prune=now` the
-# secret stays in the object store and stays cloneable. This script does all of it.
-#
-# Usage: purge-path-from-history.sh <path-relative-to-repo-root>
-# Run from the repo root. TAKE A BUNDLE BACKUP FIRST:
-#   git bundle create ../backup.bundle --all
-#
-# AFTERWARDS (manual, outside this script):
-#   * rotate every credential that was exposed — purging history does NOT un-leak it
-#   * force-push each rewritten branch:  git push --force-with-lease origin <branch>
-#   * tell every collaborator to re-clone (their old clones still contain the secret)
+# purge a path from ALL git history, then verify it is really gone (run from the repo root); filter-branch leaves the blob alive under refs/original/* and in the reflog — without dropping those and `gc --prune=now` the secret stays cloneable. TAKE A BUNDLE BACKUP FIRST: git bundle create ../backup.bundle --all
+# afterwards (manual): rotate every exposed credential (purging history does NOT un-leak it), force-push each rewritten branch with --force-with-lease, tell every collaborator to re-clone
 set -euo pipefail
 
 TARGET="${1:?usage: $0 <path-relative-to-repo-root>}"
@@ -27,8 +15,7 @@ fi
 echo "==> verifying '$TARGET' is actually present before rewriting"
 git log --oneline --all -- "$TARGET" | head -5 || true
 
-# Capture the blobs BEFORE the rewrite: afterwards the path is gone from every tree, so the
-# old "is it pruned?" check could only ever find nothing and always printed ok.
+# capture the blobs BEFORE the rewrite: afterwards the path is gone from every tree, so a post-hoc check finds nothing
 old_blobs=$(git rev-list --all | while read -r c; do
   git rev-parse "$c:$TARGET" 2>/dev/null || true
 done | sort -u)
@@ -56,7 +43,6 @@ for r in $(git for-each-ref --format='%(refname)' refs/heads refs/remotes refs/t
 done
 [ "$fail" -eq 0 ] && echo "  ok: no ref contains $TARGET"
 
-# Object-level check: the file may be gone from trees while its blob survives.
 echo "  checking every blob that carried $TARGET is really gone..."
 for blob in $old_blobs; do
   if git cat-file -e "$blob" 2>/dev/null; then

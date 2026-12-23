@@ -1,7 +1,4 @@
-"""freeze/unfreeze: record (or remove) the freeze record after a passing verify."""
-
-# A freeze attests the COMPLETE gate set, never the flag-dependent subset a normal verify may
-# pass over: a gate that did not run, or was waived, refuses the freeze. No override exists.
+# A freeze attests the COMPLETE gate set, never the flag-dependent subset a normal verify may pass over: a gate that did not run, or was waived, refuses the freeze. No override exists.
 
 import subprocess
 import time
@@ -10,20 +7,16 @@ from pathlib import Path
 from verifier.context import REPO_ROOT
 from verifier.model import Status
 
-# These gates exist only when their opt-in flag ran, so a freeze needs each one PRESENT and PASS:
-# a default verify's subset is not a freeze-grade verify, and the assessment says fail closed.
 _FREEZE_GATES = ("services(strict)", "red_identity", "red_teams")
 _PACKET_GATES = ("packet_creds", "packet_accounts")
 
-# do_freeze outcomes, mapped by the caller onto the exit status.
-FROZEN = "frozen"          # the record was written
-FAILED = "failed"          # a gate FAILED
-INCOMPLETE = "incomplete"  # a required gate did not run / never produced a verdict
-REFUSED = "refused"        # a freeze precondition (hashes, coverage, dirty code) refused
+FROZEN = "frozen"
+FAILED = "failed"
+INCOMPLETE = "incomplete"
+REFUSED = "refused"
 
 
 def packet_source(comp_dir):
-# The Compfile's packet_source line: a packet-driven comp must freeze with its packet gates.
     try:
         lines = (Path(comp_dir) / "Compfile").read_text().splitlines()
     except OSError:
@@ -36,8 +29,6 @@ def packet_source(comp_dir):
 
 
 def freeze_gaps(results, packet_required=False):
-# (did_not_run, unproven, failing) for a freeze: every gating result must PASS, and the
-#     flag-dependent gates must be present — a waived SKIP is not a pass.
     required = _FREEZE_GATES + (_PACKET_GATES if packet_required else ())
     by_name = {r.name: r for r in results}
     missing = [name for name in required if name not in by_name]
@@ -70,8 +61,6 @@ def freeze_hashes(comp_dir):
 
 
 def do_freeze(comp_dir, results, coverage_passed):
-# Records the template hashes this verify just passed against plus the code commit; refused unless
-#     the COMPLETE gate set passed. Returns one of the outcome constants above.
     from engine.template_freeze import code_path_dirty, git_commit_info
 
     source = packet_source(comp_dir)
@@ -98,8 +87,7 @@ def do_freeze(comp_dir, results, coverage_passed):
     if not coverage_passed:
         print("  FREEZE refused — plant-coverage did not pass.")
         return REFUSED
-    # A freeze taken while deploy-path CODE is uncommitted pins a commit that does not contain the
-    # verified code; generated/run state is expected to be dirty after a run and only noted.
+    # A freeze taken while deploy-path CODE is uncommitted pins a commit that does not contain the verified code; generated/run state is expected to be dirty after a run and only noted.
     dirty = git_dirty_lines()
     if dirty is None:
         print("  FREEZE warning — could not read the git worktree state (git unavailable "

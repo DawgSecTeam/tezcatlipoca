@@ -1,5 +1,3 @@
-"""Resolve --teams/--boxes/--platform selections into the target list."""
-
 import pipeline_api
 
 from common.targets import load_targets
@@ -40,7 +38,6 @@ def parse_box_selector(raw, boxes):
 
 
 def box_platform(box):
-# Platform via pipeline_api.os_to_platform — the single map nakon also uses.
     return pipeline_api.os_to_platform(box.get("template", ""))
 
 

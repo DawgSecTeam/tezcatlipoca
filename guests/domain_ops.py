@@ -1,5 +1,3 @@
-"""AD forest promotion and domain-join orchestration."""
-
 import contextlib
 import json
 import shlex
@@ -29,22 +27,19 @@ JOIN_RETRY_WAIT = 60
 
 
 def team_domain(comp_dir, identifier):
-# Compfile knobs domain_prefix/domain_suffix ('mira-{team}.corp.sus'); default team<identifier>.local.
     prefix = compfile_value(Path(comp_dir) / "Compfile", "domain_prefix", "team")
     suffix = compfile_value(Path(comp_dir) / "Compfile", "domain_suffix", ".local")
     return f"{prefix}{identifier}{suffix}"
 
 
 def _realm_probe_cmd(domain):
-# The whole grep pattern is quoted as one word: a quote, space or ';' in the domain must stay
-# inside the regex, not become shell command text (Compfile values are competition-authored).
+# The whole grep pattern is quoted as one word: a quote, space or ';' in the domain must stay inside the regex, not become shell command text (Compfile values are competition-authored).
     pattern = shlex.quote(f"domain-name: *{domain}")
     return f"realm list 2>/dev/null | grep -qi {pattern} && echo JOINED || echo NOT"
 
 
 def _disable_complexity_script(domain):
-# PowerShell single-quoted literal (ps_quote doubles the quote): a double-quoted form would
-# expand $() / backticks out of a competition-authored domain.
+# PowerShell single-quoted literal (ps_quote doubles the quote): a double-quoted form would expand $() / backticks out of a competition-authored domain.
     return (f"Set-ADDefaultDomainPasswordPolicy -Identity {ps_quote(domain)} "
             "-ComplexityEnabled $false")
 
@@ -53,7 +48,6 @@ def _dc_promoted(node, dc_vmid, domain, marker_present, *, engine_ctx=None, box_
                  box_user=None):
     script = "$cs = Get-WmiObject Win32_ComputerSystem; \"$($cs.DomainRole)|$($cs.Domain)\""
     try:
-        # gcp has no PVE guest agent — the deploy key over sshd is the box's channel there.
         if engine_ctx is not None:
             r = ssh_windows(engine_ctx, box_ip, script, user=box_user, timeout=60)
             rc, out = r.returncode, r.stdout
@@ -95,8 +89,7 @@ def _probe_joined(node, member_box, member_vmid, domain, *, member_ip=None, engi
                 return True
         except Exception as e:
             print(f"      (membership probe via agent failed, trying SSH: {e})")
-    # SELinux confines qemu-guest-agent on RHEL-family images (Rocky 9: no realm on PATH,
-    # systemd D-Bus denied), so the agent's "NOT" is not evidence of a failed join.
+    # SELinux confines qemu-guest-agent on RHEL-family images (Rocky 9: no realm on PATH, systemd D-Bus denied), so the agent's "NOT" is not evidence of a failed join.
     if member_ip and engine_ctx:
         try:
             r = ssh_via_gateway(
@@ -109,8 +102,6 @@ def _probe_joined(node, member_box, member_vmid, domain, *, member_ip=None, engi
 
 
 def password_trips_ad_complexity(username, password, full_name=""):
-# AD's default complexity rejects a password containing the account name or any 3+ char token of
-# the display name (the CDE packet's `Red123!` for `Red`).
     low = password.lower()
     tokens = [username] + [t for t in full_name.replace(",", " ").split()]
     return any(len(t) >= 3 and t.lower() in low for t in tokens)
@@ -119,10 +110,7 @@ def password_trips_ad_complexity(username, password, full_name=""):
 def deploy_domain_configs(teams, boxes, comp_dir, nakon_config_path, key, scoring_user,
                           scoring_ip, box_password, promote_dc=True, force_member_join=False,
                           engine_ctx=None):
-# force_member_join bypasses the members' "already joined" self-report: a reset DC re-promoted a
-# fresh AD database, so a member's trust is unknown to the new DC.
-# engine_ctx is the running engine's connection dict: on gcp it is the ONLY channel to a box
-# (there is no PVE guest agent), so every guest-agent call below has an ssh form.
+# force_member_join bypasses the members' "already joined" self-report: a reset DC re-promoted a fresh AD database, so a member's trust is unknown to the new DC.
     roles_path = comp_dir / "domain_roles.json"
     if not roles_path.exists():
         return
@@ -133,8 +121,6 @@ def deploy_domain_configs(teams, boxes, comp_dir, nakon_config_path, key, scorin
     box_user = (engine_ctx or {}).get("box_username") or "ubuntu"
 
     def _box_ready(ip, timeout):
-        # sshd answering through the engine is the gcp readiness proof (post-promotion and
-        # post-join reboots both leave a box that accepts the hop long before ADWS answers).
         deadline = time.time() + timeout
         while time.time() < deadline:
             try:
@@ -146,8 +132,6 @@ def deploy_domain_configs(teams, boxes, comp_dir, nakon_config_path, key, scorin
             time.sleep(15)
         return False
 
-    # Each team may live on its own host: the guest-agent channel is node-scoped, so every
-    # per-box call resolves the box's own node (the frozen roster knows it).
     from common.targets import target_nodes
     default_node = config.active().proxmox.node
     box_nodes = target_nodes(comp_dir)
@@ -205,9 +189,7 @@ def deploy_domain_configs(teams, boxes, comp_dir, nakon_config_path, key, scorin
                             comp_dir, tag=f"{team_key}-adds",
                         )
                     except RuntimeError:
-                        # Install-WindowsFeature AD-Domain-Services returns SuccessRestartNeeded
-                        # when the box has a pending reboot, leaving ADDSDeployment unloaded until
-                        # after a restart. Reboot once and retry the promotion.
+                        # Install-WindowsFeature AD-Domain-Services returns SuccessRestartNeeded when the box has a pending reboot, leaving ADDSDeployment unloaded until after a restart. Reboot once and retry the promotion.
                         with PRINT_LOCK:
                             print(f"    [{team_key}] ADDS failed (likely pending reboot for "
                                   f"AD-Domain-Services) — rebooting {dc_box['name']} and retrying once...")
@@ -231,7 +213,6 @@ def deploy_domain_configs(teams, boxes, comp_dir, nakon_config_path, key, scorin
                     print(f"    Waiting for {dc_box['name']} to reboot and come back (AD DS "
                           f"promotion is slow — budgeting up to 20 min)...")
                 if gcp:
-                    # GCP has no PVE guest agent; wait for SSH with the deploy key instead.
                     if not _box_ready(dc_ip, 1200):
                         with PRINT_LOCK:
                             print(f"  WARNING: {dc_box['name']} never answered SSH after ADDS — "
@@ -254,7 +235,6 @@ def deploy_domain_configs(teams, boxes, comp_dir, nakon_config_path, key, scorin
                         print(f"  WARNING: [{team_key}] AD Web Services never answered on "
                               f"{dc_box['name']} — AD-flavored plants will likely fail")
 
-            # Keyed on their OWN marker: a resume finding the domain up would otherwise skip these.
             if (comp_dir / f".nakon-domain-{team_key}-ad-misconfigs.json").exists():
                 with PRINT_LOCK:
                     print(f"  [{team_key}] AD misconfigs already planted (resume marker)")
@@ -351,7 +331,6 @@ def deploy_domain_configs(teams, boxes, comp_dir, nakon_config_path, key, scorin
 
                 with PRINT_LOCK:
                     print(f"  [{team_key}] Joining {member_box['name']} to {domain}...")
-                # A DC that just answered DNS can still refuse a join, and a failed join looks good.
                 for attempt in range(1, JOIN_ATTEMPTS + 1):
                     try:
                         with timed(comp_dir, 7, "domain_join", f"{team_key}/{member_box['name']}"):
@@ -372,7 +351,7 @@ def deploy_domain_configs(teams, boxes, comp_dir, nakon_config_path, key, scorin
                     with PRINT_LOCK:
                         print(f"    Waiting for {member_box['name']} to reboot and come back "
                               f"(domain join)...")
-                    time.sleep(30)  # Add-Computer -Restart: let the reboot begin first
+                    time.sleep(30)
                     if gcp:
                         came_back = _box_ready(member_ip, 900)
                     else:
@@ -399,8 +378,6 @@ def deploy_domain_configs(teams, boxes, comp_dir, nakon_config_path, key, scorin
                         print(f"  WARNING: [{team_key}] {member_box['name']} NOT joined to "
                               f"{domain} after {JOIN_ATTEMPTS} attempts")
             else:
-                # The deploy's own engine dict when it has one (the gcp key/user live there),
-                # else the proxmox shape this branch grew up with.
                 linux_ctx = dict(engine_ctx or {"ssh_key_path": str(config.ssh_key_path()),
                                                 "vm_username": scoring_user,
                                                 "scoring_engine_ip": scoring_ip})
@@ -465,7 +442,6 @@ def deploy_domain_configs(teams, boxes, comp_dir, nakon_config_path, key, scorin
                               f"{domain} after {JOIN_ATTEMPTS} attempts")
 
     results = run_concurrent(list(teams.items()), _deploy_team_domains, max_workers=4)
-    # run_concurrent never raises; a chain that blew up mid-flight would only surface as a verify FAIL.
     failures = [(item[0], r) for item, r in zip(list(teams.items()), results)
                 if isinstance(r, Exception)]
     for team_key, exc in failures:

@@ -1,9 +1,3 @@
-"""Offline tests for the template builders' SSH transport.
-
-No test dials a node: `subprocess.run` is a recording fake and each builder's
-`proxmox_api` is a fake that only reports VM status/config.
-"""
-
 import importlib.util
 import os
 import tempfile

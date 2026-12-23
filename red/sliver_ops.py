@@ -1,5 +1,3 @@
-"""Sliver C2 on the competition's C2 box — server install, operator profile, listeners and the transport port map the engine DNATs."""
-
 import base64
 import contextlib
 import fcntl
@@ -19,16 +17,12 @@ INSTALL_DIR = "/opt/sliver"
 SERVER_BIN = f"{INSTALL_DIR}/sliver-server"
 OPERATOR_CONFIG = "/etc/tlaloc/sliver.cfg"
 DAEMON_PORT = 31337
-# Sliver's Go importer is not re-entrant across concurrent Generate calls on one
-# server, so parallel payload compilation uses additional build-only servers,
-# each with its own HOME (separate .sliver data/source tree) and gRPC port.
+# Sliver's Go importer is not re-entrant across concurrent Generate calls on one server — parallel payload compilation uses build-only servers, each with its own HOME and gRPC port.
 BUILD_DAEMON_PORT_BASE = 31338
 MAX_BUILD_SERVERS = 3
 DEFAULT_BUILD_SERVERS = 1
-# v1.7.8 has no QUIC transport; these are all of them.
 TRANSPORTS = ("mtls", "http", "https", "dns", "wg", "named-pipe", "tcp-pivot")
-# gateway port -> server port. DNS is the odd one: the implant resolver is
-# pinned at 53, so the gateway takes 53 and the server keeps 5353.
+# gateway port -> server port. DNS is the odd one: the implant resolver is pinned at 53, so the gateway takes 53 and the server keeps 5353.
 PORTS = {
     "mtls": {"gateway": 8888, "server": 8888, "proto": "tcp"},
     "http": {"gateway": 8080, "server": 8080, "proto": "tcp"},
@@ -77,10 +71,6 @@ def c2_plan(comp_dir, *, red_ip=None, comp_id=None):
 
 
 def build_server_count(comp_dir):
-    """Extra build-only Sliver servers beside the main C2 server.
-
-    The main server owns the listeners and callbacks; these only run Generate, so
-    each gets its own HOME/port and never binds the transport ports."""
     raw = compfile_value(Path(comp_dir) / "Compfile", "red.c2_build_servers", "")
     try:
         count = int(str(raw).strip()) if str(raw).strip() else DEFAULT_BUILD_SERVERS
@@ -206,15 +196,13 @@ systemctl enable sliver.service
 
 
 def _boot_off(units):
-    """Build servers run on demand, never at boot: they share the main server's database, so
-    one enabled at boot restores the transport listeners beside it and wins the ports."""
+    """Build servers run on demand, never at boot — they share the main server's DB, and one enabled at boot would restore the transport listeners and win the ports."""
     if not units:
         return ""
     return ("systemctl disable " + " ".join(units) + " >/dev/null 2>&1 || true\n")
 
 
 def build_servers_script(box_ip, specs, bind_ip=None):
-    """Start build-only servers beside an already-running main daemon."""
     if not specs:
         return "true"
     units = [spec["unit"] for spec in specs]
@@ -234,8 +222,7 @@ def build_servers_script(box_ip, specs, bind_ip=None):
 
 
 def operator_script(box_ip, specs=(), dial_ip=None):
-    # The operator profile is created ON the box, so its --lhost must be reachable from
-    # there (loopback behind NAT), not the public address an external operator would use.
+    # The operator profile is created ON the box, so its --lhost must be reachable from there (loopback behind NAT), not the public address an external operator would use.
     dial_ip = dial_ip or box_ip
     extra = ""
     for spec in specs:
@@ -269,8 +256,6 @@ test -s {spec['operator_config']}
 
 def prepare_sliver(comp_dir, *, box_ip, ssh_user, ssh_key, runner=None,
                    plan=None, log=print, bind_ip=None):
-    # `bind_ip` set means the address is NAT'd (gcp): daemons bind wildcard and everything
-    # that dials FROM THE BOX uses loopback instead of the public address.
     dial = "127.0.0.1" if bind_ip else None
     comp_dir = Path(comp_dir)
     runner = runner or _default_runner
@@ -289,9 +274,7 @@ def prepare_sliver(comp_dir, *, box_ip, ssh_user, ssh_key, runner=None,
     with sliver_lock(box_ip):
         running = sliver_running(ssh_key, box_ip, runner=runner)
         if running:
-            # A scrim's stage_red calls phase 7 again on a live range: restarting
-            # the daemon would kill every checked-in implant. Build-only servers
-            # carry no implants, so they may be (re)started beside it.
+            # A scrim's stage_red calls phase 7 again on a live range: restarting the daemon would kill every checked-in implant. Build-only servers carry no implants, so they may be (re)started beside it.
             result["reached"].append("install (already running)")
             result["install_output"] = "skipped: daemon answers on 31337"
             if specs:
@@ -312,7 +295,6 @@ def prepare_sliver(comp_dir, *, box_ip, ssh_user, ssh_key, runner=None,
                 result["degradations"].append(f"sliver server install: {_tail(proc)}")
                 return result
 
-        # On NAT'd boxes (dial set), regenerate the profile so it dials loopback rather than public IP.
         main_present = dial is None and _remote_ok(ssh_key, box_ip,
                                                    f"test -s {OPERATOR_CONFIG}", runner=runner)
         if running and main_present:
@@ -340,9 +322,7 @@ def prepare_sliver(comp_dir, *, box_ip, ssh_user, ssh_key, runner=None,
 
     spread = compfile_value(comp_dir / "Compfile", "red.c2_implant_spread", "") or ""
     wait = compfile_value(comp_dir / "Compfile", "red.c2_callback_wait_sec", "") or ""
-    # The config's base_url is DIALED by tlaloc ON the box: a NAT'd public address is not
-    # reachable from the box itself (gcp has no hairpin), so a wildcard-bind deployment
-    # dials loopback there while external operators keep the public address.
+    # The config's base_url is DIALED by tlaloc ON the box: a NAT'd public address is not reachable from the box itself (gcp has no hairpin), so a wildcard-bind deployment dials loopback there while external operators keep the public address.
     result["c2"] = sliver_c2_block(comp_dir, server=dial or box_ip,
                                    operation=plan["operation"],
                                    domain=plan["domain"], ports=plan["ports"],
@@ -361,7 +341,6 @@ def prepare_sliver(comp_dir, *, box_ip, ssh_user, ssh_key, runner=None,
 
 
 def apply_c2_to_config(config_path, c2_block):
-    """The deploy renders the config first and pushes later, so the C2 step must merge into that same file."""
     import yaml
     path = Path(config_path)
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
@@ -375,7 +354,6 @@ def apply_c2_to_config(config_path, c2_block):
 
 
 def sliver_running(ssh_key, box_ip, *, runner=None):
-    """Check over SSH so a management-network ACL cannot make a live daemon look absent."""
     return _remote_ok(ssh_key, box_ip, "ss -ltn | grep -q ':31337 '", runner=runner)
 
 
@@ -399,7 +377,6 @@ def sliver_lock_path(box_ip):
 
 @contextlib.contextmanager
 def sliver_lock(box_ip):
-    """Serialize one C2 box's install/configure sequence across processes."""
     path = sliver_lock_path(box_ip)
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "a+") as handle:

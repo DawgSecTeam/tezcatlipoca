@@ -1,5 +1,3 @@
-"""Deploy timing instrumentation: per-op JSONL sidecar."""
-
 import json
 import threading
 import time
@@ -16,9 +14,6 @@ def timings_path(comp_dir):
 
 
 def read_timings(path):
-# `start` is a float epoch stamp: reconstructing it from a 1-second `ts` minus a
-#     millisecond duration shifted a parent's span by up to a second, which broke the
-#     containment test in top_level and double-counted nested ops.
     rows = []
     try:
         fh = open(path)
@@ -39,7 +34,6 @@ def read_timings(path):
             except (KeyError, TypeError, ValueError):
                 start = None
             if start is None:
-                # Rows written before `start` existed: the end stamp still bounds the span.
                 try:
                     end = time.mktime(time.strptime(record["ts"], "%Y-%m-%dT%H:%M:%S"))
                     start = end - seconds
@@ -52,7 +46,6 @@ def read_timings(path):
 
 
 def top_level(rows):
-# Parent and child are peers in the file, so summing every row double-counts wall clock.
     return [row for i, row in enumerate(rows)
             if row["start"] is None or not any(
                 other["start"] is not None

@@ -1,5 +1,3 @@
-"""The collector: fetch/seal every planned target, write collection.json."""
-
 import json
 import subprocess
 from pathlib import Path
@@ -27,7 +25,6 @@ def _previous_items(collection, target_name, label):
 
 
 def _still_good(test_path, items):
-# A re-run re-verifies by hash instead of re-fetching; a hand-edited artifact is re-collected.
     if not items:
         return False
     for item in items:
@@ -59,7 +56,6 @@ def collect(test_path, targets, *, transport=None, skip_existing=True, dry_run=F
     unknown = sorted({t.get("route") for t in targets if t.get("route") and not t.get("status")}
                      - set(transport))
     if unknown:
-        # No transport is a wiring bug; a per-file `failed` would read as a no-evidence run.
         raise RuntimeError(f"no transport for route(s) {unknown} — refusing to record a "
                            "collection that cannot even be attempted")
     previous = load_collection(test_path)
@@ -72,7 +68,6 @@ def collect(test_path, targets, *, transport=None, skip_existing=True, dry_run=F
         entry = {"name": target.get("name"), "route": target.get("route"),
                  "node": target.get("node"), "vmid": target.get("vmid"),
                  "note": target.get("note"), "files": [], "errors": [], "status": OK,
-                 # "Why is RED-TEAM.md missing?" must stay answerable from collection.json alone.
                  "canonical_documents": [w["canonical"] for w in (target.get("want") or [])
                                          if w.get("canonical")]}
         if target.get("status"):
@@ -97,7 +92,6 @@ def collect(test_path, targets, *, transport=None, skip_existing=True, dry_run=F
             if dry_run:
                 records.append({"want": label, "status": SKIPPED, "reason": "dry run"})
             elif _still_good(test_path, already):
-                # A "skipped" stub would drop the sha256 provenance the re-run exists to confirm.
                 records.extend({**item, "reverified_at": iso()} for item in already)
                 counters["reverified"] = counters.get("reverified", 0) + 1
             else:
@@ -130,8 +124,6 @@ def collect(test_path, targets, *, transport=None, skip_existing=True, dry_run=F
                     entry["errors"].append(f"{label}: {record.get('reason')}")
             # A dead box must not burn the per-file timeout on every remaining want during teardown.
             if stop_on_unreachable and any(r["status"] == UNREACHABLE for r in records):
-                # Only the wants AFTER this one: the old label filter re-marked the ones
-                # already collected as "skipped", double-counting them.
                 remaining = all_wants[index + 1:]
                 entry["files"].extend({"want": want_label(w), "canonical": w.get("canonical"),
                                        "status": SKIPPED,
@@ -140,7 +132,6 @@ def collect(test_path, targets, *, transport=None, skip_existing=True, dry_run=F
                 counters[SKIPPED] += len(remaining)
                 break
 
-        # Worst record wins; target status never comes from matching error strings.
         statuses = {record["status"] for record in entry["files"]}
         if UNREACHABLE in statuses:
             entry["status"] = UNREACHABLE
@@ -169,8 +160,7 @@ def derive_canonical(test_path, previous, want, records):
                   if r.get("status") == OK and r.get("local")]
     if not candidates:
         return records, None
-    # Same-tick files share identical st_mtime on this estate (verified ns-equal on ext4), so
-    # max alone can seal an older report; red's report-YYYYMMDD-HHMM.md name orders recency.
+    # same-tick files share identical st_mtime on this estate (verified ns-equal on ext4), so max alone can seal an older report; red's report-YYYYMMDD-HHMM.md name orders recency
     newest = max(candidates, key=lambda p: (p.stat().st_mtime, p.name))
     facts = seal_local_file(newest, Path(test_path) / canonical)
     return records, {"path": canonical, "from": relative_to_test(test_path, newest),

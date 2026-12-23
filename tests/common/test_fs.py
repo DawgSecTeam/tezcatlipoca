@@ -1,5 +1,3 @@
-"""common/fs.py: the one atomic writer every state/secret file goes through."""
-
 import os
 import stat
 import sys
@@ -25,8 +23,7 @@ class AtomicWrite(unittest.TestCase):
         self.root = Path(self.tmp.name)
 
     def test_a_stale_world_readable_tmp_cannot_loosen_the_published_mode(self):
-        # A crash leftover/planted tmp keeps its own mode through os.replace; the target must
-        # still come out 0600 or the state document (every run secret) is world-readable.
+        # A leftover tmp keeps its own mode through os.replace; the target must still come out 0600 or every run secret is world-readable.
         path = self.root / "estate-state.json"
         stale = self.root / "estate-state.json.tmp"
         stale.write_text("stale")

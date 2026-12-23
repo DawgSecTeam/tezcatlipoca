@@ -14,11 +14,9 @@ def _load_sync_module():
 
 def test_portal_ui_kit_matches_manifest_and_dashboard():
     mod = _load_sync_module()
-    # Always verify vendored files match their manifest (catches direct edits to portal copy).
     errors = mod.check(source=None)
     assert not errors, "\n".join(errors)
 
-    # When the sibling dashboard repo has web/src/ui-kit, also verify zero drift across repos.
     sibling_kit = REPO_ROOT.parent / "tezcatlipoca-dashboard" / "web" / "src" / "ui-kit"
     if sibling_kit.is_dir():
         drift = mod.check(source=sibling_kit)

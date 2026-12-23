@@ -1,5 +1,3 @@
-"""Pin/var validation and identity-var filling for nakon machine configs."""
-
 import json
 import re
 import subprocess
@@ -42,13 +40,11 @@ def _is_identity_kind(kind):
 
 
 def _identity_banned_configs():
-    # a config writing an address bakes it into every linked clone; single source of truth for both golden paths
     return {name for name, kinds in REQUIRED_VARS.items()
             if any(_is_identity_kind(kind) for kind in kinds.values())}
 
 
 def _fill_identity_vars(machine, machines):
-    # The bundle is built from THIS base list, and its lint rejects a config reading an undeclared identity var.
     for c in machine["configurations"]:
         if isinstance(c, str):
             continue
@@ -95,7 +91,6 @@ def _validate_windows_local_user_pins(configurations, where):
 
 
 def _validate_pin_vars(configurations, where):
-    # turns a mid-plant rc=2 into a generate-time error; identity ("ip") vars are exempt — filled per machine at staging
     for c in configurations:
         name = _config_name(c)
         required = REQUIRED_VARS.get(name)
@@ -137,7 +132,6 @@ def _validate_known_broken_pins(configurations, where, exempt=frozenset()):
 
 
 def catalog_required_var_names(timeout=180):
-    # the curated REQUIRED_VARS table is an incomplete mirror of what the catalog declares
     global _CATALOG_VAR_NAMES
     if _CATALOG_VAR_NAMES is None:
         try:
@@ -172,7 +166,6 @@ def _drop_catalog_var_bare(names, where, banned):
 
 
 def _bare_unplantable_reason(name):
-    # randomize returns bare names with no vars, so a config needing literals cannot be planted bare
     if _known_broken_config(name):
         return "known-broken"
     required = REQUIRED_VARS.get(name)
@@ -182,7 +175,6 @@ def _bare_unplantable_reason(name):
 
 
 def _drop_unplantable_bare(names, where):
-    # nakon's randomize (>= d5a443a) already skips these; a vendored copy may predate it
     kept, dropped = [], []
     for c in names:
         name = _config_name(c)

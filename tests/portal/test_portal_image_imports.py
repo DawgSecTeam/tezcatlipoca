@@ -1,5 +1,3 @@
-"""The portal image must be self-contained: unshipped or undeclared imports crash the container."""
-
 import ast
 import re
 import sys
@@ -8,8 +6,7 @@ from pathlib import Path
 
 _REPO = Path(__file__).resolve().parents[2]
 
-# Guaranteed by a declared direct dependency, so not listed in requirements.txt by design:
-# starlette rides fastapi, urllib3 rides requests.
+# starlette rides fastapi, urllib3 rides requests — guaranteed by declared direct dependencies
 _TRANSITIVE = {"starlette", "urllib3"}
 
 _FALLBACK_SHIP = ("Dockerfile", "compose.yaml", "requirements.txt", "auth.py", "console.py",
@@ -44,7 +41,6 @@ def _declared_requirements():
 
 
 def _guarded_import_nodes(tree):
-    """try/except ImportError arms are optional fallbacks, not runtime requirements."""
     guarded = set()
     for node in ast.walk(tree):
         if not isinstance(node, ast.Try):
@@ -87,7 +83,6 @@ def _image_python_files():
 
 
 def _driver_modules():
-    """Repo-root modules/packages that only exist on the deploy side."""
     mods = {p.stem for p in _REPO.glob("*.py")}
     mods |= {p.name for p in _REPO.iterdir() if p.is_dir() and not p.name.startswith(".")}
     return mods

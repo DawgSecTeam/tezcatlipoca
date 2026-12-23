@@ -1,5 +1,3 @@
-"""Run nakon deploy on the scoring engine and parse its structured result."""
-
 import json
 import os
 import re
@@ -17,7 +15,6 @@ from pathlib import Path
 # A seen step line proves the plant started executing; from there a dead ssh session leaves the outcome unknown.
 _STEP_LINE_RE = re.compile(r"\bstep \d+/\d+\b")
 
-# First seconds' transport death = cold ssh (auth, handshake, staging): nothing ran, the 20 s retry is safe.
 COLD_DEATH_WINDOW = 120
 
 
@@ -51,7 +48,6 @@ def _nothing_answered(machines):
 
 
 def _machines_from_line(line):
-    # The JSON is sometimes glued onto the status line or prefixed "[nakon] ".
     if '"machines"' not in line:
         return None
     idx = line.find("{")
@@ -66,7 +62,6 @@ def _machines_from_line(line):
 
 
 def _nakon_hashing():
-    """nakon's own canonical hashing (vendor/nakon), imported from the operator checkout."""
     import sys
     root = str(Path(__file__).resolve().parents[1] / NAKON_DIR)
     if root not in sys.path:
@@ -76,12 +71,6 @@ def _nakon_hashing():
 
 
 def _verify_bundle(bundle):
-    """Refuse a bundle whose manifest does not describe its own content (F-057).
-
-    The build records `tarball_sha256` and derives the directory name from `bundle_id`, but
-    deploy trusted the manifest: a cached bundle poisoned on disk, or a cross-process build
-    race (the builder's only lock is an in-process threading.Lock), planted unchanged.
-    """
     path = Path(bundle)
     try:
         manifest = json.loads((path / "manifest.json").read_text())
@@ -117,14 +106,12 @@ def _verify_bundle(bundle):
 
 def run_nakon(key, scoring_user, scoring_ip, bundle, config_path, only=None, timeout=2400,
               strict=True, jobs=1, run_tag=None):
-    # jobs > 1 is safe because per-machine plant work in nakon is atomic.
     ssh_base = [
         "ssh", "-i", str(key), *_engine_opts(host=scoring_ip),
         f"{scoring_user}@{scoring_ip}",
     ]
 
-    # paramiko is baked into the engine template, so this probes instead of installing — a pip
-    # install mutated the engine's python mid-deploy and raced concurrent runs.
+    # paramiko is baked into the engine template, so this probes instead of installing — a pip install mutated the engine's python mid-deploy and raced concurrent runs
     probe = subprocess.run(ssh_base + ["sudo python3 -c 'import paramiko'"],
                            capture_output=True, timeout=60)
     if probe.returncode != 0:
@@ -138,12 +125,10 @@ def run_nakon(key, scoring_user, scoring_ip, bundle, config_path, only=None, tim
     tmp_dir = f"/tmp/nakon-{run_tag}"
     opt_dir = f"/opt/nakon/{run_tag}"
 
-    # Every real bundle is the directory build_nakon_bundle returns (nakon needs the directory,
-    # not an archive), so only an existing path is verified; a stray non-bundle fails at deploy.
     if Path(bundle).exists():
         _verify_bundle(bundle)
 
-    # 0700/0600 below: bundle manifests carry box/admin passwords (F-054).
+    # 0700/0600 below: bundle manifests carry box/admin passwords.
     subprocess.run(ssh_base + [f"rm -rf {tmp_dir} && mkdir -p -m 700 {tmp_dir}"],
                    check=True, timeout=60)
 
@@ -158,7 +143,6 @@ def run_nakon(key, scoring_user, scoring_ip, bundle, config_path, only=None, tim
         ],
         check=True, timeout=600,
     )
-    # scp writes the source modes (0644/0755); make the staged config root-only before sudo.
     subprocess.run(ssh_base + [f"chmod -R go-rwx {tmp_dir} && "
                                f"find {tmp_dir} -type f -exec chmod 600 {{}} +"],
                    check=True, timeout=60)
@@ -173,13 +157,10 @@ def run_nakon(key, scoring_user, scoring_ip, bundle, config_path, only=None, tim
     setup_cmd = (
         f"sudo mkdir -p {opt_dir} && "
         f"sudo cp -r {tmp_dir}/. {opt_dir}/ && "
-        # nakon deploy runs as root, so root-only 0700/0600 is enough for the plant.
         f"sudo find {opt_dir} -type d -exec chmod 700 {{}} + && "
         f"sudo find {opt_dir} -type f -exec chmod 600 {{}} +"
     )
-    # No `cd {opt_dir}`: the staging dir is root-only (0700) while this shell is not, so entering
-    # it failed (run-e1d455bf-run2). The staged tree also carries the nakon package the deploy run
-    # imports, which the cd used to put on sys.path — PYTHONPATH replaces it (run-e1d455bf-run3).
+    # No `cd {opt_dir}`: the staging dir is root-only (0700) while this shell is not; PYTHONPATH (not cd) puts the staged nakon package on sys.path
     deploy_cmd = (
         f"sudo PYTHONPATH={opt_dir} python3 -m nakon deploy "
         f"--bundle {opt_dir}/{bundle.name} --config {remote_config}{only_args}{strict_arg}{jobs_arg}"
@@ -271,7 +252,6 @@ def run_nakon(key, scoring_user, scoring_ip, bundle, config_path, only=None, tim
             pass
         raise
     finally:
-        # This run owns its staging dirs; only it removes them.
         try:
             subprocess.run(ssh_base + [f"rm -rf {tmp_dir} && sudo rm -rf {opt_dir}"],
                            check=False, timeout=60)
@@ -280,7 +260,6 @@ def run_nakon(key, scoring_user, scoring_ip, bundle, config_path, only=None, tim
 
 
 def _preserve_failed_run(ssh_base, opt_dir, failed_steps, runner=None):
-    # The per-machine .log is the ONLY record of why a step failed, and the finally deletes staging.
     if not failed_steps:
         return None
     run = runner or (lambda argv, timeout=90:
@@ -300,7 +279,6 @@ def _preserve_failed_run(ssh_base, opt_dir, failed_steps, runner=None):
         if m and m.group(1) not in machines:
             machines.append(m.group(1))
     for machine in machines[:5]:
-        # Root-only since F-054: the logs are read through sudo, never by making them public.
         read_logs = (f"for f in {keep}/*/runs/*/{machine}.log "
                      f"{keep}/runs/*/{machine}.log; do "
                      f'[ -f "$f" ] && echo "--- $f" && tail -n 50 "$f"; done | head -120')

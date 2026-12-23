@@ -1,5 +1,3 @@
-"""A freshly cloned box is not settled until cloud-init is done: bounded gate before long apt/build sessions, loud failure past the bound."""
-
 import sys
 import unittest
 from pathlib import Path
@@ -38,8 +36,7 @@ class Verdict(unittest.TestCase):
         self.assertEqual(box_settle_ops._cloud_init_verdict(0, "status: error"), "error")
 
     def test_rc_two_does_not_outvote_a_named_text_state(self):
-        # cloud-init returns rc 2 for a boot that finished with recorded errors: the text
-        # state wins; rc only decides when the text names no state
+        # cloud-init returns rc 2 for a boot with recorded errors; the text state wins — rc only decides when the text names no state.
         self.assertEqual(box_settle_ops._cloud_init_verdict(2, "status: done"), "done")
         self.assertEqual(box_settle_ops._cloud_init_verdict(2, "status: running"), "running")
         self.assertEqual(box_settle_ops._cloud_init_verdict(2, "status: disabled"), "done")
@@ -62,7 +59,6 @@ class WaitDecisions(unittest.TestCase):
 
         self.assertEqual(len(calls), 1)
         self.assertEqual(clock.sleeps, [])
-        # without the `command -v` guard a non-cloud-init box reads as "running" for the whole bound
         self.assertIn("command -v cloud-init", calls[0][1])
 
 
@@ -109,9 +105,6 @@ class SettleWaiterCarriesTheGuarantee(unittest.TestCase):
         gate.assert_called_once_with(CTX, [TARGET], timeout=123, run=None)
 
     def test_gcp_settles_via_the_ssh_probe_and_never_dials_the_agent(self):
-        # A dead channel reads False ("not settled"), not the None that arms the
-        # fallback — so pre-fix the loop idled its whole deadline on PVE dials against
-        # a box no qemu agent ever answers (live, gcp-acc14).
         probes = []
 
         def fallback(t):

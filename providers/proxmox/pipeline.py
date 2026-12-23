@@ -1,12 +1,3 @@
-"""The proxmox provider: the estate ops the deploy phases call.
-
-The platform split (7c88059) moved the phase bodies out of deploy_lib/phases/ and
-dispatches them through `providers.of_ctx(ctx)`; this package is the proxmox side of
-that surface. Every op is the pre-split body (22decb92), verbatim: the bridges/engine
-VM lifecycle, the golden plant/clone flow, the snapshot restore points, and the
-teardown helpers.
-"""
-
 import json
 from functools import partial
 from pathlib import Path
@@ -125,8 +116,7 @@ def engine_build_ctx(ctx):
 
 
 def reclaim_interrupted(ctx):
-    """Only the MARKER verdict (clone marker, no tags) is destroyed: OWNED is a live
-    range (preflight refused it), MISSING/UNPROVEN is another run's or unknowable."""
+    """Only the MARKER verdict (clone marker, no tags) is destroyed: OWNED is a live range, MISSING/UNPROVEN another run's or unknowable"""
     from infra.client import proxmox_api
     from infra.ownership import destroy_vm_if_exists, ownership_verdict
     wanted = planned_vmids(ctx)
@@ -171,8 +161,7 @@ def engine_template(ctx):
     rebuild = True
     if tmpl:
         entry = stored.get("engine") or {}
-        # the node's own hash stamp decides reuse, not this worktree's file — a fresh
-        # workspace still adopts the template a --teams-only teardown kept
+        # the node's own hash stamp decides reuse, not this worktree's file — a fresh workspace still adopts a kept template
         if template_stamp_current(ctx.node, tmpl, engine_hash):
             if entry.get("hash") != engine_hash:
                 print("  Engine template reuses on the node's hash stamp (no local hash "
@@ -182,16 +171,13 @@ def engine_template(ctx):
             rebuild = False
         elif not frozen_gate(ctx.comp_dir, entry.get("inputs"), engine_inputs,
                              "engine template"):
-            # frozen + code-only drift: frozen_gate warned; keep the frozen template.
             rebuild = False
     if rebuild:
         if tmpl:
             print("  Engine template hash differs — rebuilding...")
-            # the build VM needs the planned mgmt IP and on a phase-2 resume the old engine
-            # still holds it (phase 1 leaves a run's VMs alone); apply #1 recreates it as a clone
+            # the build VM needs the planned mgmt IP; on a phase-2 resume the old engine still holds it (phase 1 leaves a run's VMs alone)
             destroy_vm_if_exists(ctx.node, ctx.engine_vmid, expect_tags=ctx.reclaim_tags)
-            # The kept template carries the run that BUILT it, not the one replacing it, so a
-            # rebuild reclaims this competition's template rather than refusing its own cache.
+            # The kept template carries the run that BUILT it, so a rebuild reclaims this competition's template rather than refusing its own cache
             left = destroy_engine_template(
                 ctx.node, ctx.engine_vmid,
                 expect_tags=ownership_tags(ctx.comp_name, None, "engine-template"))
@@ -222,8 +208,7 @@ def engine_template(ctx):
                     mgmt_bridge=resolved_mgmt_bridge(ctx.placement))
             ctx.state["engine_build_info"] = build_info
     elif tmpl:
-        # a kept template carries the earlier run's tag; re-stamp to THIS run so the next
-        # teardown's strict guard and preflight recognize it
+        # a kept template carries the earlier run's tag; re-stamp to THIS run so the next teardown's strict guard recognizes it
         from infra.ownership import retag_ownership
         retag_ownership(ctx.node, tmpl, ctx.comp_tags | {"engine-template"})
     from engine.template_freeze import save_template_hashes
@@ -231,16 +216,13 @@ def engine_template(ctx):
     ctx.state["engine_template_vmid"] = tmpl
     ctx.state["engine_template_hash"] = engine_hash
     ctx.save_state()
-    # the teardown destroys what the document records, in the one order linked clones survive
     document = ctx.document()
     document.record("engine_template", ctx.node, ENGINE_TEMPLATE_NAME, vmid=tmpl)
     document.save()
     return tmpl
 
 
-
 def create_estate(ctx):
-    # Bridges before the engine; the cold boot surfaces the engine's team NICs.
     from estate import apply as estate_apply, engine_setup
     from common.utils import stages_red
     from estate import config
@@ -251,9 +233,7 @@ def create_estate(ctx):
     transit = teams if has_in_path_firewall(ctx) else []
     in_path = has_in_path_firewall(ctx)
     _team_bridges(ctx, document, ctx.node, teams, in_path)
-    # A satellite's team boxes live on ITS host: vmbr<id> must exist there or the clone's
-    # NIC cannot attach (qmstart: "bridge does not exist"). Preflight already requires the
-    # name to be free on that host.
+    # A satellite's team boxes live on ITS host: vmbr<id> must exist there or the clone's NIC cannot attach (qmstart: "bridge does not exist")
     from multinode.placement_record import record_of
     for sat in (ctx.placement or {}).get("satellites", []):
         sat_node = record_of(ctx.placement, sat["name"]).node
@@ -277,13 +257,10 @@ def create_estate(ctx):
         ssh_public_key=cfg.ssh.public_key,
         red_bridge=red_bridge)
     engine_setup.cold_boot(ctx.node, ctx.engine_vmid)
-    # Read back after the cold boot: the NICs exist in the config from the PUT, but the
-    # MAC list is what the netplan pins, and it must match the guests the boot surfaces.
     ctx.engine_nic_macs = estate_apply.engine_nic_macs(ctx.node, ctx.engine_vmid)
 
 
 def configure_engine_network(ctx, engine_ctx):
-    # The satellite routes keep router traffic alive across an engine reboot mid-event.
     from estate import engine_setup
     from multinode.placement_record import satellite_routes_for
     from common.constants import RED_SEGMENT_GW, RED_SEGMENT_SUBNET
@@ -296,7 +273,6 @@ def configure_engine_network(ctx, engine_ctx):
         red_segment=({"subnet": RED_SEGMENT_SUBNET, "gw": RED_SEGMENT_GW}
                      if stages_red(ctx.comp_dir) else None),
         macs=getattr(ctx, "engine_nic_macs", ()))
-
 
 
 def boot_win(ctx, t):
@@ -312,8 +288,6 @@ def boot_win(ctx, t):
 
 
 def golden_coverage_recorder(ctx):
-    # None = skip path (disk proven by hash): ensure the record, never erase a prior failure.
-    # Tolerated plant failures are a real golden-disk gap and must reach verify's gate.
     from guests.converge_ops import record_coverage
     def _golden_coverage(machines, result):
         if result is None or not getattr(result, "machines", None):
@@ -328,9 +302,6 @@ def golden_coverage_recorder(ctx):
 
 
 def build_golden_sets(ctx, stored, coverage_recorder, rebuild_gate=None):
-    """Slot 0 is the engine node's map; drift rebuilds unless frozen, matching hashes
-    short-circuit. Satellites build ON each satellite from their own templates — linked
-    clones can't cross hosts on separate storages."""
     from common.ssh_ops import wait_for_boxes_ssh  # noqa: F401 (import parity with pre-split)
     from golden.golden_ops import build_golden_set
     from nakonops.nakon_config_ops import generate_slot_golden_config
@@ -338,7 +309,6 @@ def build_golden_sets(ctx, stored, coverage_recorder, rebuild_gate=None):
         from deploy_lib.golden_plan import golden_rebuild_gate as rebuild_gate
 
     _golden_coverage = coverage_recorder or golden_coverage_recorder(ctx)
-    # slot-0 goldens exist only when the engine node hosts teams — its vmbr<id> bridges live on the satellite hosts
     engine_has_teams = bool(
         ctx.placement is None
         or ctx.placement["team_nodes"] and any(
@@ -357,8 +327,6 @@ def build_golden_sets(ctx, stored, coverage_recorder, rebuild_gate=None):
                                       run_id=ctx.run_id, coverage=_golden_coverage)
     golden_ids_by_slot = {0: golden_ids}
     if ctx.placement and ctx.placement["satellites"]:
-        # built ON each satellite from its own templates — linked clones can't cross hosts
-        # on separate storages. The plant rides the engine's gateway path; the jump routes + SNATs it there.
         for sat in ctx.placement["satellites"]:
             sat_rec = record_of(ctx.placement, sat["name"])
             slot = sat["slot"]
@@ -403,14 +371,6 @@ def record_golden_set(ctx, golden_ids, golden_ids_by_slot):
 
 
 def apply_team_boxes(ctx, sources):
-    """Clone every team box from its golden template.
-
-    `sources` is the vm_name -> source-template-vmid map built by the phase (golden.py), which owns
-    the golden-set bookkeeping. The provider owns only the estate mutation, matching the gcp
-    implementation of this same contract. (The pre-split code lived in
-    deploy_lib/phases/_estate.py:create_team_boxes; the platform split moved its BODY here and left
-    the sources computation in the phase.)
-    """
     from estate import apply as estate_apply
     from estate import config
     cfg = config.active()
@@ -432,14 +392,12 @@ def bootstrap_clones(ctx):
         if isinstance(r, Exception):
             raise r
 
-    # managed only: unmanaged appliances take no SSH/cloud-init, and the in-path firewall
-    # isn't routed until phase 5's cutover (its SNAP_BASE is taken there)
+    # managed only: unmanaged appliances take no SSH/cloud-init, and the in-path firewall isn't routed until phase 5's cutover (its SNAP_BASE is taken there)
     with timed(ctx.comp_dir, 4, "wait_boxes_ssh"):
         wait_for_boxes_ssh(ctx.tf_ctx, ctx.managed_targets, timeout=300)
     with timed(ctx.comp_dir, 4, "wait_cloud_init"):
         wait_for_cloud_init(ctx.tf_ctx, ctx.managed_targets, timeout=240)
-    # The clone's cloud-init rewrites resolv.conf/sudoers state; auth then DNS then apt is
-    # the order the DNS fix's sudo calls need (docs/architecture.md phase 4).
+    # The clone's cloud-init rewrites resolv.conf/sudoers state; auth then DNS then apt is the order the DNS fix's sudo calls need
     with timed(ctx.comp_dir, 4, "ubuntu_auth"):
         setup_ubuntu_auth(ctx.linux_targets, ctx.tf_ctx)
     with timed(ctx.comp_dir, 4, "fix_dns"):
@@ -564,9 +522,6 @@ def red01_occupant_verdict(vmid, comp, run_id=None):
 
 
 def windows_bootstrap(ctx, target, features=()):
-    """The proxmox Windows bootstrap rides the golden phase's own call site (the phase
-    imports common.windows_ops directly); the provider op exists so a caller that only
-    has the provider surface still gets the real behavior."""
     from common.windows_ops import bootstrap_windows_box
     gw = f"192.168.{target['identifier']}.1"
     box_name = (target.get("box") or {}).get("name") or target.get("name")

@@ -37,19 +37,14 @@ def down_windows(snaps):
     return out
 
 
+# Every down→up instant recorded — observed, NOT attributable to blue (auto-restarts credit like blue fixes).
 def restores(down):
-    """Every down→up instant the scoreboard recorded — observed, NOT attributable to blue.
-
-    The engine's samples carry no actor: a systemd auto-restart (or the fire test's own
-    restore recipe) credits exactly like a blue fix, so these are self-reported evidence.
-    """
     if not down:
         return []
     return sorted(up for d in down.values() for (_, up, _) in d.get("windows") or [])
 
 
 def reactions_after_restores(down, timeline, window_s=900):
-    """Takedowns within `window_s` of a restore, matched greedily (one take, one restore)."""
     if not down or not timeline:
         return 0
     takes = sorted(tp for tp, *_ in timeline)
@@ -66,7 +61,6 @@ def reactions_after_restores(down, timeline, window_s=900):
 
 
 def pins_down_without_a_takedown(down, timeline, slack_s=300):
-    """Scored pins down with no booked takedown near it — reported, not yet gated."""
     if not down:
         return []
     takes = [(tp, (svc or "").lower()) for tp, _host, svc, _mode in timeline]
@@ -85,8 +79,6 @@ def blue_metrics(run_dir):
     m = {"cycles_rc0": 0, "cycles_total": 0, "manual_rc0": 0, "timeouts": 0,
          "window_cuts": 0, "injects": 0,
          "notebook_entries": 0, "eradication": 0, "evictions_logged": 0}
-    # Artifact names are drawn per family (tlaloc/effects/artifactnames.py), so eradication
-    # attribution matches behavior classes, not red's literals.
     erad_re = re.compile(
         r"(tznet|svc-netupdate|TzNet|red_key|authorized_keys|backdoor|rogue|"
         r"uid\s*=?\s*0|unauthorized|cron\.d|chattr|ld\.so\.preload|"
@@ -127,8 +119,7 @@ def blue_metrics(run_dir):
         for line in log_text.splitlines():
             if erad_re.search(line) and erad_verbs.search(line):
                 m["eradication"] += 1
-        # Red's health checks only see SSH-class footholds; the EVICTED: lines are the only
-        # record of removed persistence, so without this real evictions score 0.
+        # Red's health checks only see SSH-class footholds; EVICTED: lines are the only record of removed persistence.
         m["evictions_logged"] += sum(1 for l in log_text.splitlines()
                                      if "EVICTED:" in l)
         m["injects"] += count_inject_submissions(wd)
@@ -139,7 +130,6 @@ def blue_metrics(run_dir):
 _SUB_FILE_RE = re.compile(r"^sub(?:-?\d+|-[\w.-]+)?\.(?:md|txt)$", re.IGNORECASE)
 
 
-# Anything under submissions/ counts too: teams following the documented path must not lose work.
 def count_inject_submissions(team_dir):
     found = {p for p in team_dir.glob("sub*") if p.is_file() and _SUB_FILE_RE.match(p.name)}
     subs = team_dir / "submissions"

@@ -1,5 +1,3 @@
-"""Redeploy gate: load a deployed range and refuse one this pipeline cannot safely drive."""
-
 import json
 
 from common.constants import PIPELINE_VERSION
@@ -7,8 +5,7 @@ from estate import state as estate_state
 
 
 def load_deployed_range(comp_dir):
-# Refuse a range written by an older pipeline: redeploy's ownership-tagged destroys cannot
-#     be proven safe against it.
+# Refuse a range written by an older pipeline: ownership-tagged destroys cannot be proven safe against it.
     teams_path = comp_dir / "teams.json"
     boxes_path = comp_dir / "boxes.json"
     state_path = estate_state.state_path(comp_dir)
@@ -36,8 +33,6 @@ def load_deployed_range(comp_dir):
 
 
 def range_identity(state, node=""):
-# The banner describes THIS range: the ambient profile is not the range's identity, and it
-#     printed a different engine address than the one the run then operated on.
     return (f"endpoint={state.get('endpoint') or '?'} node={state.get('node') or node or '?'} "
             f"datastore={state.get('datastore') or '?'} "
             f"engine-mgmt={state.get('engine_mgmt_ip') or '?'}")

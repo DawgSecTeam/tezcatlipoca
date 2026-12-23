@@ -1,9 +1,3 @@
-"""Scrim harness stages that the live runs rarely reach, exercised with no infra: the
-generated blue helper scripts are syntax-checked, the run-folder / resume rules run against a
-temp competition, the scoreboard monitor and evidence capture parse canned Quotient bodies,
-and the red tunnel argv is built without spawning anything. (release 0.2.0 split coverage)"""
-
-
 import json
 import os
 import shutil
@@ -21,18 +15,15 @@ from unittest import mock
 REPO = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(REPO))
 
-# A checked-in fixture, not the live comps root: this suite claims "no infra", and the host's
-# ./competitions entries are symlinks whose target can move (it did) — which took down 10 tests.
+# A checked-in fixture, not the live comps root: the host's ./competitions entries are symlinks whose targets can move
 FIXTURE = REPO / "tests" / "scrim" / "fixtures" / "min-scrim-comp"
 
 from scrim import blue_agent, blue_helpers, blue_watchdog, core, evidence, staging, quotient_api, red_tunnel, run_manifest, scoreboard_monitor
 from scrim.runfiles import FINAL_SCOREBOARD, SCOREBOARD_STATE  # noqa: E402
 from estate import state as estate_state  # noqa: E402
 
-# staging copies the agent's key into the workdir: it must exist
 _KEY_PATH = Path(tempfile.mkdtemp()) / "key"
 _KEY_PATH.write_text("KEY")
-
 
 
 def _args(run_dir, **kw):
@@ -110,7 +101,7 @@ class MonitorAndEvidence(Base):
         recs = [json.loads(l) for l in (self.run_dir / SCOREBOARD_STATE).read_text().splitlines()]
         self.assertEqual(len(recs), 1)
         rows = {r["service"]: r["up"] for r in recs[0]["teams"]["team1"]}
-        self.assertEqual(rows, {"web": True, "ssh": False})  # empty in-flight round skipped
+        self.assertEqual(rows, {"web": True, "ssh": False})
         self.assertIn("DOWN ssh", (self.run_dir / "monitor.log").read_text())
 
     def test_stage_capture_writes_final_scoreboard_and_engine_copy(self):
@@ -121,7 +112,7 @@ class MonitorAndEvidence(Base):
                                                                         self._fake_run):
             try:
                 evidence.stage_capture(args, creds)
-            except Exception as e:  # pause/other steps need the live engine; the dump is first
+            except Exception as e:
                 self.skipTest(f"post-dump steps need live engine: {e!r}")
         ev = self.run_dir / "evidence"
         final = json.loads((ev / FINAL_SCOREBOARD).read_text())
@@ -130,17 +121,9 @@ class MonitorAndEvidence(Base):
         self.assertTrue(any(Path(p).name == FINAL_SCOREBOARD for p in copied))
 
 
-
-
 class StageManifest(Base):
-# The dashboard emits one stage event per entry in run.json `phases` (runner._scrim_phases),
-    # in the order the harness lists them — so every stage the harness runs must record itself.
-    # Before this the run manifest only ever held the latest `phase`, so every scrim run showed
-    # zero stages on the run page no matter how far it got.
 
     def _record_clock(self, *a, **k):
-        # the event clock and the scoring clock must start together — a scrim that skips the
-        # engine leaves the range scoring nothing while its lanes play (run-7998e766)
         self.clock_calls.append(a)
         return self.clock_rc
 
@@ -171,10 +154,6 @@ class StageManifest(Base):
             cli.main()
 
     def test_a_restage_leaves_red01s_address_to_the_compfile(self):
-        # A re-stage must leave red01's address to the Compfile: the CLI leaves red_ip
-        # unset so `_resolve_red_ip`'s Compfile lookup runs, or a re-stage would move
-        # red01 off the address the deploy recorded and the realm C2 still points at
-        # (caught live: scrim-one-light).
         seen = {}
         self._run_main(["--competition", "c1", "--teams", "1", "--duration-min", "30"],
                        on_red=lambda args, *a, **k: seen.update(args=args))
@@ -185,8 +164,6 @@ class StageManifest(Base):
         self.assertEqual(self._recorded(), ["deploy", "verify", "blues", "red", "event"])
 
     def test_t0_starts_the_scoring_engine_clock_with_the_event_clock(self):
-        # preflight rounds check the pins but record nothing: an event that never flips the
-        # engine plays against an empty scoreboard (cde-2026 run-7998e766)
         self._run_main(["--competition", "c1", "--teams", "1", "--duration-min", "30"])
         self.assertEqual(len(self.clock_calls), 1)
         with self.assertRaises(RuntimeError):
@@ -194,8 +171,7 @@ class StageManifest(Base):
                            clock_rc=1)
 
     def test_the_live_event_guard_and_engine_lock_are_wired(self):
-        # F-075: every start passes the live-event guard; only a no-deploy scrim takes the
-        # engine lock itself (a full deploy's child takes the same lock and would self-refuse).
+        # Only a no-deploy scrim takes the engine lock itself; a full deploy's child takes the same lock and would self-refuse
         from scrim import cli, staging
         noop = lambda *a, **k: None  # noqa: E731
 
@@ -221,8 +197,6 @@ class StageManifest(Base):
         self.assertEqual(run_main("--skip-deploy"), ["guard", "engine"])
 
     def test_the_range_lock_is_taken_before_anything_is_staged(self):
-        # the deploy's engine lock does not cover a --skip-deploy scrim, so the range's own
-        # workspace flock is what refuses a second concurrent scrim (caught live)
         from scrim import cli, staging
         calls = []
         noop = lambda *a, **k: None  # noqa: E731
@@ -239,8 +213,6 @@ class StageManifest(Base):
                 cli.main()
         self.assertEqual(calls, ["lock", "deploy"])
 
-
-
     @staticmethod
     def _recorded_at(run_dir):
         return [p["phase"] for p in
@@ -252,12 +224,6 @@ if __name__ == "__main__":
 
 
 class DeployStagingHoldsRed(unittest.TestCase):
-    """The scrim owns T0, so its deploy child must pass --hold-start.
-
-    run-2cd2e47c: a scrim-with-deploy started tlaloc's loop at phase 8 (03:06:27), red
-    masked mysql at 03:11, and the pre-T0 gate then (correctly) refused a range whose pins
-    were already down — twelve minutes of unscored play.
-    """
 
     def test_the_deploy_child_is_told_to_hold_the_red_loop(self):
         seen = {}

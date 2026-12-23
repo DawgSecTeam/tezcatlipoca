@@ -1,5 +1,3 @@
-"""gaia_ops — the Mythic install/configure step (engine side, no live C2)."""
-
 import contextlib
 import sys
 import tempfile
@@ -39,12 +37,10 @@ class Runner:
     def __call__(self, argv, **kwargs):
         argv = [str(a) for a in argv]
         self.calls.append({"argv": argv, "kwargs": kwargs})
-        # the C2 box's own .env lookup (the admin-password fallback)
         if argv[0] == "ssh":
             return Completed(0, f"{self.box_password}\n" if self.box_password else "")
         is_gaia = len(argv) > 2 and argv[1].endswith("gaia.py")
         sub = argv[2] if is_gaia else argv[0]
-        # fail_on names a gaia SUBCOMMAND exactly: the pip setup argv also says "install".
         if self.fail_on and is_gaia and argv[2] == self.fail_on:
             return Completed(1, "", f"boom {self.fail_on}")
         if sub == "install":
@@ -54,7 +50,6 @@ class Runner:
         if sub == "auth":
             self._auths += 1
             if self._auths <= self.connect_failures:
-                # what aiohttp says when Mythic's nginx is not serving :7443 yet
                 return Completed(1, "", "Cannot connect to host 10.0.0.198:7443 "
                                         "ssl:False [Connect call failed]")
             if (kwargs.get("input") or "").strip() in self.reject_passwords:
@@ -68,7 +63,6 @@ class Runner:
 
 
 class FakeLock:
-    """Stand-in for the per-box flock; records the window the real one would hold."""
 
     def __init__(self):
         self.state = {"locked": False, "entered": 0, "exited": 0}
@@ -98,7 +92,7 @@ class CommandShapeTest(unittest.TestCase):
                             "--install-deps", "--install-mythic"]
 
     def test_auth_uses_the_prompt_flag_and_https(self):
-        # Regression: -k makes Gaia auth over http; Mythic serves TLS on 7443 -> 400-HTML auth.
+        # -k makes Gaia auth over http; Mythic serves TLS on 7443, so auth gets 400-HTML
         argv = g.auth_argv("/tmp/gaia", "10.0.0.198")
         assert argv[2:] == ["auth", "-S", "10.0.0.198", "-P", "7443",
                             "-u", "mythic_admin", "-p"]
@@ -107,8 +101,6 @@ class CommandShapeTest(unittest.TestCase):
     def test_the_install_lock_is_per_c2_box(self):
         assert g.gaia_lock_path("10.0.0.198").name == "gaia-10.0.0.198.lock"
         assert g.gaia_lock_path("10.0.0.198") != g.gaia_lock_path("10.0.0.199")
-
-
 
 
 class HandoffTest(unittest.TestCase):
@@ -122,7 +114,6 @@ class HandoffTest(unittest.TestCase):
 
 
     def test_setup_builds_the_venv_and_runs_on_it(self):
-        # Gaia's deps are not in the engine's interpreter: gaia.py runs on the venv python.
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "gaia"
             path.mkdir()
@@ -157,8 +148,6 @@ class HandoffTest(unittest.TestCase):
             assert ok is False and "pip exploded" in detail
 
 
-
-
 class CallbackAddressTest(unittest.TestCase):
     def test_port_comes_from_the_compfile_firewall_dnat(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -181,14 +170,11 @@ class CallbackAddressTest(unittest.TestCase):
             assert block["callback_port"] == 4470
 
     def test_an_in_path_firewall_keeps_the_gateway_as_the_callback(self):
-        """The firewall owns the gateway address and DNATs the callback port to
-        red01; the transit address is Quotient, not the C2."""
         with tempfile.TemporaryDirectory() as tmp:
             comp = comp_dir(tmp, "firewall_dnat 4470->10.0.0.198\n")
             (comp / "boxes.json").write_text(
                 '[{"name": "pfsense", "last_octet": 1, "in_path": true, "unmanaged": true}]')
             assert g.callback_host_for(comp) == "192.168.2.1"
-
 
 
 class PrepareTest(unittest.TestCase):
@@ -213,7 +199,6 @@ class PrepareTest(unittest.TestCase):
             assert result["api_key"] == "api-key-123"
             assert result["c2"]["base_url"] == "https://10.0.0.198:7443"
             assert result["c2"]["operation"] == Path(tmp).name
-            # the agent's OWN password travels, not the admin's
             assert f"{g.PASSWORD_ENV}=a-gent-pw" in result["env"]
             assert "s3cret-pw" not in result["env"]
 
@@ -234,8 +219,6 @@ class PrepareTest(unittest.TestCase):
             assert result["c2"] is None and result["env"] is None
 
     def test_a_stale_creds_password_falls_back_to_the_boxs_own_env(self):
-        # Regression: an install re-run desyncs the creds handoff from Mythic's DB —
-        # fall back to the box's own MYTHIC_ADMIN_PASSWORD.
         with tempfile.TemporaryDirectory() as tmp:
             with mock.patch("time.sleep"):
                 result, _ = self._prepared(tmp, creds="mythic_admin:stale-pw\n",
@@ -254,7 +237,6 @@ class PrepareTest(unittest.TestCase):
                                                 reject_passwords={"only-pw"})
         assert result["ok"] is False
         assert any("gaia auth" in d for d in result["degradations"]), result["degradations"]
-        # the user/operation steps still ran — the chain degrades, it does not crash
         assert "user" in result["reached"] and "operation" in result["reached"]
 
 
@@ -269,7 +251,6 @@ class PrepareTest(unittest.TestCase):
             assert subs.index("auth") < subs.index("operation"), subs
 
     def test_a_failing_auth_is_retried_before_it_degrades(self):
-        """Install can return while the web UI is up but not yet serving JSON."""
         with tempfile.TemporaryDirectory() as tmp:
             with mock.patch("time.sleep"):
                 result, runner = self._prepared(tmp, fail_on="auth")
@@ -279,7 +260,6 @@ class PrepareTest(unittest.TestCase):
             assert len(auths) == g.AUTH_ATTEMPTS, len(auths)
             assert result["ok"] is False
             assert any("gaia auth" in d for d in result["degradations"])
-
 
 
 class ResumedInstall(unittest.TestCase):
@@ -308,7 +288,6 @@ class ResumedInstall(unittest.TestCase):
 
 
 class LockedPrepareTest(unittest.TestCase):
-    """Two prepare_mythic processes on one C2 box must not race two installs."""
 
     @staticmethod
     def _gaia(tmp):
@@ -355,12 +334,9 @@ class LockedPrepareTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             comp, gaia = self._gaia(tmp)
             lock = FakeLock()
-            # the other process's handoff file survives on this host
             (gaia / "mythic_admin_creds.txt").write_text("mythic_admin:first-pw\n")
 
             def answering(box_ip, runner):
-                # the first probe (outside the lock) says "not yet"; the re-check
-                # after acquisition sees the process that held the lock finish.
                 return lock.state["locked"]
 
             runner = Runner(gaia)
@@ -390,13 +366,7 @@ if __name__ == "__main__":
 
 
 class MythicNotServingYet(unittest.TestCase):
-    """The installer returns before Mythic's nginx serves :7443.
-
-    Auth straight after install died on "Cannot connect to host <ip>:7443" and every auth
-    attempt was spent inside that window (live: scrim-one, run-4b8903eb). A connection failure
-    means "the stack is coming up", so it must not spend the retry budget — while a rejected
-    password still must.
-    """
+    """A connection failure means the stack is coming up: it must not spend the retry budget; a rejected password still must."""
 
     def test_a_connection_failure_does_not_spend_the_auth_budget(self):
         with tempfile.TemporaryDirectory() as tmp:

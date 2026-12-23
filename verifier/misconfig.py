@@ -1,5 +1,3 @@
-"""Misconfig gates: one planted misconfig confirmed (SSH, guest-agent fallback) and survival across team clones."""
-
 import json
 import subprocess
 from pathlib import Path
@@ -53,9 +51,7 @@ def _target_vmid(comp_dir, box):
 
 
 def misconfig_via_guest_agent(comp_dir, box, verifiable):
-# SSH-dead fallback: the guest agent (virtio-serial, no network) reaches the box anyway.
-#     Returns the set of configs it CONFIRMED present (so the caller can record them as
-#     verified instead of leaving them "unreachable").
+# SSH-dead fallback: the guest agent (virtio-serial, no network) reaches the box anyway; returns the set of configs it CONFIRMED present so the caller records them as verified.
     from estate import state as estate_state
     if (estate_state.read_flat(comp_dir) or {}).get("platform") == "gcp":
         return set()
@@ -92,8 +88,6 @@ def misconfig_via_guest_agent(comp_dir, box, verifiable):
 
 
 def comp_is_clean(comp_dir, boxes):
-# True for a deliberately-clean comp: nothing pinned AND no machine carries a verifiable misconfig;
-#     pinned-but-lost is drift, a FAIL in check_misconfig.
     try:
         pinned = json.loads((Path(comp_dir) / "box_vulns.json").read_text())
     except (OSError, ValueError):
@@ -105,8 +99,7 @@ def comp_is_clean(comp_dir, boxes):
 
 
 def misconfigs_unverifiable(comp_dir, boxes):
-# Pinned misconfigs with no probe here (Windows-only, catalog rows without a check) → non-gating
-#     SKIP; plant_coverage is the gate that proves those pins were planted.
+# Pinned misconfigs with no probe here (Windows-only, catalog rows without a check) → non-gating SKIP; plant_coverage is the gate that proves those pins were planted.
     try:
         pinned = json.loads((Path(comp_dir) / "box_vulns.json").read_text())
     except (OSError, ValueError):
@@ -119,9 +112,7 @@ def misconfigs_unverifiable(comp_dir, boxes):
 
 
 def check_misconfig(ctx, boxes, comp_dir):
-# Every team's copy of a box must carry the configs its clones share (clone-race guard), and at
-#     least one planted misconfig must be confirmed somewhere — over SSH or via the guest agent.
-#     With one team the confirmation alone decides; unprovable everywhere is SKIP, never a pass.
+# Every team's copy of a box must carry the configs its clones share (clone-race guard), and at least one planted misconfig must be confirmed somewhere; unprovable everywhere is SKIP, never a pass.
     print("\n[4/5] MISCONFIG SPOT-CHECK")
     candidates = []
     for box in boxes:
@@ -164,8 +155,6 @@ def check_misconfig(ctx, boxes, comp_dir):
     confirmed = any(r == "present" for r in outcome.values())
     for box, verifiable in candidates:
         if all(outcome[(box["ip"], c)] == "unreachable" for c in verifiable):
-            # Record every config the guest agent proved: leaving them "unreachable" made a
-            # working fallback read as an unprovable range.
             for config in misconfig_via_guest_agent(comp_dir, box, verifiable):
                 outcome[(box["ip"], config)] = "present"
                 confirmed = True

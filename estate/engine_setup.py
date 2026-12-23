@@ -1,5 +1,3 @@
-"""Guest-side engine configuration and the cold boot that makes its NICs appear."""
-
 import time
 
 from common.ssh_ops import ssh_on_gateway, wait_for_ssh
@@ -16,18 +14,15 @@ def engine_ctx(comp_dir):
             "vm_username": config.active().engine.username,
             # Box probes/gateway calls use this account (non-Ubuntu boxes don't have "ubuntu").
             "box_username": box_username,
-            # The readiness probe picks its channel by platform: gcp has no guest agent and
-            # probes a Windows box over the ssh its startup script installs.
+            # The readiness probe picks its channel by platform: gcp has no guest agent, so a Windows box is probed over the ssh its startup script installs.
             "platform": flat.get("platform") or "proxmox"}
 
-# Hard-stop settle between stop and start: long enough for the VM to be fully down.
 COLD_BOOT_SETTLE_S = 15
-# Readiness probe's tail settle before nakon dials the boxes.
 READY_SETTLE_S = 30
 
 
 def cold_boot(node, vmid):
-    """Hard-stop then start: only a cold boot triggers the PCI rescan that reveals newly added VirtIO NICs."""
+    # Only a cold boot triggers the PCI rescan that reveals newly added VirtIO NICs.
     upid = proxmox_api("POST", f"/nodes/{node}/qemu/{vmid}/status/stop")["data"]
     wait_for_proxmox_task(node, upid)
     time.sleep(COLD_BOOT_SETTLE_S)
@@ -43,7 +38,6 @@ def wait_engine_ready(ctx, timeout=300, settle=READY_SETTLE_S):
 
 
 def satellite_route_commands(routes):
-    """Static routes to each satellite's team subnets, plus the oneshot unit that re-asserts them after an engine reboot."""
     commands = [f"ip route replace {r['subnet']} via {r['via']} || true" for r in routes]
     script_lines = ["#!/bin/sh", *commands]
     commands_quoted = " ".join(f"'{line}'" for line in script_lines)
@@ -70,13 +64,11 @@ def satellite_route_commands(routes):
 
 
 def _iface_name(index, platform="proxmox"):
-    """PVE numbers NICs from PCI slot 0x13 (ens19+); GCE's udev names nic0.. as ens4+."""
     import providers
     return providers.resolve(platform or providers.PROXMOX).engine_nic_name(index)
 
 
 def _team_route(identifier, platform="proxmox"):
-    """Route team subnets via the GCE gateway with on-link: true (required for /32 addresses)."""
     return [] if platform == "proxmox" else [
         f"      routes:",
         f"        - to: 192.168.{identifier}.0/24",
@@ -86,14 +78,7 @@ def _team_route(identifier, platform="proxmox"):
 
 
 def _iface(name, mac, platform="proxmox"):
-    """Pin the interface by MAC when the MAC is known.
-
-    `ens<N>` is positional and only holds while every NIC sits on PCI bus 0 (slots 0x12-0x1f,
-    `net0..net13`). Past that udev names the interface something else and every address in
-    this file lands on nothing — a silent loss of engine→team routing on a big range.
-    On gcp the API exposes no MAC at all: the CREATE order is the udev order (ens4+), so
-    the name pin is the deterministic one.
-    """
+    # Pin by MAC when known: ens<N> is positional and silently misroutes past PCI bus 0 (slots 0x12-0x1f); on GCE there is no MAC, so create order (ens4+) is the pin.
     lines = [f"    {name}:"]
     if mac:
         lines += [f'      match:\n        macaddress: "{mac}"', f"      set-name: {name}"]
@@ -102,7 +87,6 @@ def _iface(name, mac, platform="proxmox"):
 
 def netplan_yaml(team_identifiers, transit_identifiers=(), red_segment=None, macs=(),
                  platform="proxmox"):
-    """The engine's team-interface netplan; addresses follow create_engine's NIC order (mgmt, teams, transit, then red_segment)."""
     from common.utils import engine_team_gateway
     macs = list(macs or ())
     lines = ["network:", "  version: 2", "  ethernets:"]
@@ -110,10 +94,7 @@ def netplan_yaml(team_identifiers, transit_identifiers=(), red_segment=None, mac
     def mac(index):
         return macs[index] if index < len(macs) else ""
 
-    # The image's netplan (1.1.2) ignores this key when generating networkd configs, so the
-    # real guard against the extra NICs gating the boot is the RequiredForOnline drop-in
-    # configure_engine_network writes; it stays because it is the documented intent and newer
-    # netplan versions honour it.
+    # netplan 1.1.2 ignores optional: true when generating networkd configs; the real boot guard is the RequiredForOnline drop-in below — this stays as documented intent for newer netplan.
     optional = ["      optional: true"] if platform == "gcp" else []
 
     def _iface_opt(index):
@@ -144,7 +125,7 @@ def netplan_yaml(team_identifiers, transit_identifiers=(), red_segment=None, mac
 
 def configure_engine_network(ctx, team_identifiers, transit_identifiers=(), satellite_routes=(),
                              red_segment=None, macs=(), platform="proxmox"):
-    """Address the engine's team bridges and enable forwarding over SSH; with neither teams nor a red segment there is no interface to write (an empty ethernets map is a netplan error)."""
+    # With neither teams nor a red segment there is no interface to write: an empty ethernets map is a netplan error.
     if team_identifiers or red_segment:
         _run(ctx, "sudo tee /etc/netplan/60-team-ifaces.yaml << 'EOF'\n"
                   + netplan_yaml(team_identifiers, transit_identifiers, red_segment, macs,
@@ -154,11 +135,7 @@ def configure_engine_network(ctx, team_identifiers, transit_identifiers=(), sate
         _run(ctx, "sudo chmod 600 /etc/netplan/60-team-ifaces.yaml")
         _run(ctx, "sudo netplan apply")
         if platform != "proxmox":
-            # netplan 1.1.2 (the Ubuntu GCE image) does not map `optional: true` to a networkd
-            # setting, so every interface this file configures stays REQUIRED for
-            # systemd-networkd-wait-online. The image guards its own wildcard interface with a
-            # [Link] RequiredForOnline=no drop-in; the deploy's extra NICs need the same, or a
-            # stop/start (every prepared restore point) waits on them forever.
+            # netplan 1.1.2 does not map optional: true to a networkd setting, so these NICs stay REQUIRED for networkd-wait-online; without this drop-in a stop/start (every prepared restore) waits on them forever.
             count = (len(team_identifiers) + len(transit_identifiers)
                      + (1 if red_segment else 0))
             for index in range(count):

@@ -1,5 +1,3 @@
-"""Phase 7: AD domains, the final disruption/boot-hostile pass, red staging, trail wipe."""
-
 import json
 from guests.converge_ops import record_clean_coverage, record_stage, run_stage, stage_machines
 from guests.domain_ops import deploy_domain_configs
@@ -10,11 +8,7 @@ from red import c3rberus_ops, tlaloc_ops
 
 
 def _publish_red_intel_state(ctx):
-    """tlaloc's sensors read the scoreboard as admin; the file holds box passwords.
-
-    It is a staged INPUT to tlaloc's intel contract (tlaloc/intel/base.py), not a second copy
-    of the state document: the agent only ever sees what the deploy stages onto red01.
-    """
+    """Staged INPUT to tlaloc's intel contract, not a copy of the state document: the agent only ever sees what the deploy stages onto red01 (the file holds box passwords)."""
     from config.config_ops import write_text_atomic
     write_text_atomic(ctx.comp_dir / ".deploy_state.json", json.dumps({
         "box_password": ctx.box_password,
@@ -23,11 +17,7 @@ def _publish_red_intel_state(ctx):
     }))
 
 
-
 def _ensure_pinned_ftp(ctx):
-    """The IIS FTP helper starts FTPSVC before setting it Automatic; if the feature
-    install leaves it running, the start type stays Disabled and the next boot loses
-    the scored port."""
     import providers
     from common.windows_ops import ssh_windows
     from infra.guest_exec import guest_agent_exec_windows
@@ -43,8 +33,6 @@ def _ensure_pinned_ftp(ctx):
             continue
         script = "Set-Service FTPSVC -StartupType Automatic; Start-Service FTPSVC"
         if ctx.platform == providers.GCP:
-            # No PVE guest agent exists on a gcp windows box, and the zone is not a PVE node
-            # (this call with ctx.node = the zone was a 500 on every gcp deploy).
             r = ssh_windows(ctx.tf_ctx, target["ip"], script,
                             user=ctx.tf_ctx.get("box_username", "ubuntu"), timeout=180)
             rc, err = r.returncode, (r.stderr or "")
@@ -66,8 +54,7 @@ def phase7_domains_and_final(ctx):
                               ctx.ssh_key, ctx.scoring_user, ctx.scoring_ip, ctx.box_password,
                               engine_ctx=ctx.tf_ctx)
 
-    # AFTER domain promotion on purpose: these configs break the DNS/apt realmd joins need and
-    # would brick a member box's domain-join reboot; nothing downstream reboots or needs apt.
+    # AFTER domain promotion on purpose: these configs break the DNS/apt realmd joins need and would brick a member box's domain-join reboot; nothing downstream reboots or needs apt.
     final_machines = stage_machines(ctx.final_config_path)
     if not final_machines:
         record_clean_coverage(ctx)
@@ -80,17 +67,12 @@ def phase7_domains_and_final(ctx):
                            comp_dir=ctx.comp_dir)
         record_stage(ctx.state, final_machines, result, ctx.save_state, "final")
 
-    # Re-ensure scored Linux services and credlist users BEFORE the late account-mode pass
-    # and trail wipe: running fix_services_on_boxes in phase 8 clobbered `/etc/shadow` mode
-    # misconfigs (`chpasswd` resets `/etc/shadow` to 0640) and left post-wipe SSH/sudo logs.
     from guests.service_fixup_ops import fix_services_on_boxes
     if (ctx.comp_dir / "box_services.json").exists() and ctx.linux_targets:
         with timed(ctx.comp_dir, 7, "reensure_services"):
             fix_services_on_boxes(ctx.comp_dir, ctx.linux_targets, ctx.tf_ctx,
                                   box_creds=ctx.box_creds)
 
-    # The mysql final-stage plants rebuild the auth tables and take the credlist SQL accounts
-    # fix_services created with them, failing the auth-based sql check on every team copy.
     reensure_mysql_credlist_users(ctx.comp_dir, ctx.linux_targets, ctx.tf_ctx, ctx.box_creds)
 
     if compfile_flag(ctx.comp_dir / "Compfile", "team_beacons"):
@@ -100,26 +82,17 @@ def phase7_domains_and_final(ctx):
 
     _ensure_pinned_ftp(ctx)
 
-    # Red is STAGED before the snapshot, not deployed: the restore point every box carries
-    # must be a built range nobody has compromised yet. A range with no red team still aborts
-    # the deploy rather than degrade. The loop starts at the END of this phase: a live agent
-    # would generate traffic while the late pass writes account files, the trail wipe runs and
-    # tz-ready is taken.
+    # Red is STAGED before the snapshot, not deployed — the restore point must be a built range nobody has compromised yet, and the loop starts at the END of this phase so a live agent generates no traffic while the late pass, trail wipe and tz-ready run.
     print("  Preparing assume-breach red presence (tlaloc: red01 + C2 + payload matrix)...")
     with timed(ctx.comp_dir, 7, "red_prepare"):
         red_summary = tlaloc_ops.plant_assume_breach(
             ctx, start_loop=False, deploy_implants_now=False)
-    # The c3rberus platform installs beside tlaloc on the same red01, and its day-0
-    # IOC catalog must be inside tz-ready too — blue restores ONTO the IOCs, and the
-    # platform scores exactly that remediation.
     if c3rberus_ops.selected(ctx.comp_dir):
         with timed(ctx.comp_dir, 7, "red_c3rberus"):
             red_summary["c3rberus"] = c3rberus_ops.stage(
                 ctx.comp_dir, ssh_key=ctx.ssh_key, red_ip=red_summary["red_ip"],
                 box_pw=ctx.box_password)
 
-    # Last of the account writers (useradd resets /etc/{passwd,shadow,group} to default modes,
-    # undoing any earlier plant), but before the trail wipe so this pass leaves no SSH trace.
     late_machines = stage_machines(ctx.late_config_path)
     if late_machines:
         print(f"  Account-file mode pass on {len(late_machines)} machine(s) "
@@ -130,8 +103,7 @@ def phase7_domains_and_final(ctx):
                            comp_dir=ctx.comp_dir)
         record_stage(ctx.state, late_machines, result, ctx.save_state, "late")
 
-    # The wipe belongs inside the prepared restore point: without it a reset hands blue
-    # every deploy log back.
+    # The wipe belongs inside the prepared restore point: without it a reset hands blue every deploy log back.
     _wipe_trails(ctx)
 
 
@@ -146,7 +118,6 @@ def _wipe_trails(ctx):
 
 
 def begin_red_after_delivery(ctx, red_summary):
-    # Honor --hold-start (including on resume via persisted state) so red stays stopped until T0.
     if not red_summary:
         return
     if ctx.state.get("hold_start") or ctx.state.get("red_loop_held"):
@@ -165,6 +136,5 @@ def begin_red_after_delivery(ctx, red_summary):
         tlaloc_ops.start_director(ctx.ssh_key, red_summary["red_ip"])
     print(f"  tlaloc      : loop started on red01 ({red_summary['red_ip']})")
     if c3rberus_ops.selected(ctx.comp_dir):
-        # the platform's own T0: box-touching loops on, comp started, scheduler fires
         c3rberus_ops.begin(ctx.comp_dir, ssh_key=ctx.ssh_key,
                            red_ip=red_summary["red_ip"])

@@ -1,10 +1,4 @@
-"""The reset ladder's /dev/tcp probe: a box address is validated before it becomes shell text.
-
-Box addresses reach this probe from boxes.json/the frozen roster on the redeploy and verify
-paths, where the deploy-boundary validator is not in front of them. The probe runs on the
-engine as root inside `bash -c`, so a non-IPv4 string must never be interpolated into it.
-"""
-
+# Box addresses reach this probe from paths where the deploy-boundary validator is not in front: it runs as root inside `bash -c`, so a non-IPv4 string must never be interpolated into it.
 import shlex
 import sys
 import unittest
@@ -46,13 +40,11 @@ class PortsClosedProbeTests(unittest.TestCase):
 
     def test_the_inner_bash_command_is_one_quoted_word(self):
         _, seen = self._probe("192.168.104.10", (22,))
-        # shlex.split models the remote shell: the `bash -c` script stays one argv word.
         self.assertIn("echo > /dev/tcp/192.168.104.10/22", shlex.split(seen[0]))
 
     def test_a_hostile_address_never_reaches_the_probe(self):
         closed, seen = self._probe("1.2.3.4; id")
         self.assertEqual(seen, [])
-        # An unprobeable box is treated exactly like an unreachable one: every port closed.
         self.assertEqual(closed, {22, 80})
 
     def test_an_address_that_breaks_the_path_is_refused_not_quoted_in(self):

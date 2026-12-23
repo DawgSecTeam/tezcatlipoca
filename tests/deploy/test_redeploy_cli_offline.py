@@ -1,9 +1,3 @@
-"""redeploy-competition.py's main() end to end with Proxmox replaced by fakes.
-
-Nothing exercised this entrypoint after the split into redeploy_*_ops: the gate, selectors,
-dry-run/reset-ladder printout, snapshot refusal and the dispatch table are all reached only
-through main(). Every Proxmox/engine call is patched in the script's own namespace."""
-
 import contextlib
 import importlib.util
 import io

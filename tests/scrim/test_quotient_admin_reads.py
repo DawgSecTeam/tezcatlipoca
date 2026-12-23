@@ -1,8 +1,3 @@
-"""The fire test's scoreboard read used the team1 account; Quotient answers
-"unauthorized" to a team login on /api/teams, so the fire test could never see
-the service come back (live: cde-2026 verify, 2026-10-19). The admin session can
-read every team."""
-
 import sys
 import unittest
 from pathlib import Path
@@ -32,10 +27,6 @@ class AdminRead(unittest.TestCase):
 
 
 class HeldRangePreflight(unittest.TestCase):
-    """A range whose clock has never run has no scoreboard rows: /api/services/<tid> answers
-    literal null while the engine drives the same pins as preflight rounds. The pre-T0 fire
-    test read the null and died — every fire test that ever passed had run on a range that
-    had already been started at least once (cde-2026 run-84c0e45d, first fresh deploy)."""
 
     PF = {"round": 3, "checks": [
         {"team_id": 1, "team_name": "team1", "service_name": "web01-http", "result": False,

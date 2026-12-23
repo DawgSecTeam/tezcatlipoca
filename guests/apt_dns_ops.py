@@ -1,5 +1,3 @@
-"""Per-box apt quiesce/index refresh and DNS fix, run before a nakon plant."""
-
 import shlex
 
 from infra.guest_exec import (diagnose_unreachable_box, guest_agent_exec_root, wait_for_guest_agent,)
@@ -36,7 +34,6 @@ apt-get -o DPkg::Lock::Timeout=120 update
 
 
 def _apt_prep_script(gateway=None):
-# gateway=None removes the proxy file, so toggling Compfile apt_cache cannot leave stale proxying.
 # The proxy is an IP (the engine's team NIC), so apt works after a planted null-DNS breaks the box's DNS.
     if gateway:
         proxy_lines = (
@@ -50,18 +47,14 @@ def _apt_prep_script(gateway=None):
 
 
 def prep_apt_on_boxes(targets, ctx, use_proxy=True):
-# SSH+sudo is primary: the guest agent is unreliable in the minute after a tz-base rollback/reboot. Non-fatal per box.
     box_username = ctx.get("box_username", "ubuntu")
     default_node = config.active().proxmox.node
     print("  Prepping apt on Linux boxes (disable apt-daily/unattended-upgrades, refresh index)...")
-    # On agentless-data nodes (realm) the settle check falls back to SSH.
     unsettled = wait_boxes_settled(targets, default_node, timeout=240,
                                    ssh_fallback=lambda t: _box_settled_via_ssh(ctx, t),
                                    cloud_init_ctx=ctx)
     if unsettled:
         print(f"    WARNING: {len(unsettled)} box(es) never settled after boot — proceeding")
-        # wait_boxes_settled returns vmids, not targets — the settle loop has no
-        # target left to name (a box unwound from the SSH probe is what the log carries).
         record_degradation("boxes never settled after boot",
                            ", ".join(str(v) for v in sorted(unsettled))[:200])
 
@@ -73,8 +66,6 @@ def prep_apt_on_boxes(targets, ctx, use_proxy=True):
         script = _apt_prep_script(gateway)
         remote_cmd = f"sudo bash -c {shlex.quote(script)}"
         box_node = t.get("node") or default_node
-        # No guest-agent channel on gcp: the wait is a dead 120s stall there, and the
-        # SSH retry below is the whole channel.
         if (ctx or {}).get("platform") != "gcp":
             wait_for_guest_agent(box_node, t["vmid"], timeout=120)
         ok, _ = box_ssh_retry(ctx, ip, box_username, remote_cmd,
@@ -115,7 +106,6 @@ def fix_dns_on_boxes(targets, ctx):
                 print(f"    DNS fixed on {ip}")
             return True
         if ctx_platform(ctx) == "gcp":
-            # GCP has no Proxmox guest-agent fallback; report the SSH error directly.
             with PRINT_LOCK:
                 print(f"  WARNING: DNS fix failed for {ip} after 8 attempts "
                       f"({(ssh_err or '').strip()[:200]}) — no guest agent on gcp, proceeding anyway")

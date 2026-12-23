@@ -1,14 +1,10 @@
-"""spray_access — try the credentials intel already knows, over SSH, until one lands."""
-
 import time
 
 from ..errors import GuardrailError, PolicyError, TransportError
 from .base import Effect, Result, register
 
-# Bound for the guesses; the per-box ground truth is never capped away first.
 DEFAULT_CAP = 40
 DEFAULT_PROBE_TIMEOUT = 20
-# Pace attempts like a human, not a hammer.
 DEFAULT_DELAY_SEC = 0.4
 UNREACHABLE_AFTER = 2
 
@@ -28,7 +24,6 @@ def is_windows_box(ctx, ip):
 
 
 def candidate_pairs(ctx, ip):
-    """Per-box facts first, then the pool; empty passwords are a real range state."""
     pairs = []
     for pair in (ctx.intel.candidate_pairs(ip) or []):
         try:
@@ -45,14 +40,11 @@ def candidate_pairs(ctx, ip):
 
 
 def auth_rejected(exc):
-    """The transport flattens paramiko's exception types into TransportError, so the
-    message is the only signal."""
     return "auth" in str(exc).lower()
 
 
 def within_retry_cap(ctx, ip, user):
-    """`ensure_retries` raises GuardrailError by contract but is a counter, not a
-    safety gate: swallow it so a dead-end login is skipped, not a run-halt."""
+    """`ensure_retries` raises GuardrailError by contract but is a counter, not a safety gate: swallow it so a dead-end login is skipped, not a run-halt."""
     try:
         ctx.gate.ensure_retries(ctx.world, ip, user)
     except GuardrailError:
@@ -172,7 +164,6 @@ class SprayAccess(Effect):
                                 "candidates": len(pairs)})
 
         user, password, who = found["user"], found["password"], found["who"]
-        # Nothing changed on the box, so no artifact and no restore recipe.
         ctx.world.add_cred(user, password, source, ip)
         ctx.world.add_foothold(ip, user, password, "user", windows=windows)
         ctx.world.note(ip, f"access: credential spray landed {user} "

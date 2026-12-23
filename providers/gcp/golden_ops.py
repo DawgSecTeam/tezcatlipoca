@@ -1,5 +1,3 @@
-"""GCP golden image construction and adoption."""
-
 import json
 from pathlib import Path
 
@@ -16,7 +14,6 @@ def _ssh_public_key():
 
 
 def build_golden_sets(ctx, stored, coverage_recorder):
-    """Per box type: instance from base image -> plant -> custom image stamped with golden hash."""
     from engine import template_freeze
     from golden import golden_target_ops
 

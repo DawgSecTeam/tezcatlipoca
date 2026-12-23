@@ -1,14 +1,3 @@
-"""A1 — a resumed deploy must not keep scoring a pre-fix pin set.
-
-run-14ac7f14: attempt-1 baked event.conf at phase 3, the box_services fix (IIS→SMB)
-landed at the failure boundary, phases 4–8 resumed — and run-bd70a985 started every
-team with a phantom win01-iis pin while win01-smb never scored. ensure_event_conf_current
-compares parsed TOML and re-pushes on drift; format-only differences are not drift.
-
-F-081: unreadable inputs refuse instead of silently skipping the check, credlist contents
-are compared too, and a rewrite invalidates the `seeded` resume flag.
-"""
-
 import base64
 import json
 import sys
@@ -104,7 +93,7 @@ class DriftGuard(unittest.TestCase):
         self.assertEqual(len(calls), 3)
 
     def test_pin_drift_repushes_and_restarts(self):
-        stale = json.loads(json.dumps(  # old pin set: win01 scored on IIS, not SMB
+        stale = json.loads(json.dumps(
             {"RequiredSettings": {"EventName": "c1", "EventType": "rvb",
                                   "BindAddress": "0.0.0.0"},
              "MiscSettings": {"StartPaused": True, "Delay": 60, "Jitter": 10, "Points": 5},
@@ -121,9 +110,9 @@ class DriftGuard(unittest.TestCase):
         self.assertNotIn("push quotient .env", steps)   # never rewrite db secrets on drift
         pushed = base64.b64decode(_pushed(calls, "push event.conf")).decode()
         conf = toml.loads(pushed)
-        self.assertIn("Tcp", conf["box"][0])            # SMB pin present
-        self.assertNotIn("Web", conf["box"][0])         # phantom IIS gone
-        # F-055: the payload travels on stdin, never in the (world-readable) ssh command line
+        self.assertIn("Tcp", conf["box"][0])
+        self.assertNotIn("Web", conf["box"][0])
+        # The payload travels on stdin, never in the (world-readable) ssh command line.
         blob = _pushed(calls, "push event.conf").decode()
         self.assertFalse(any(pushed in cmd or blob in cmd for _s, cmd, _i in calls))
 
@@ -132,7 +121,7 @@ class DriftGuard(unittest.TestCase):
             "win01.credlist": "analyst,pw\n", "linux.credlist": "analyst,oldpw\n"})
         self.assertIs(out, False)
         steps = _steps(calls)
-        self.assertNotIn("push event.conf", steps)       # the pins already match
+        self.assertNotIn("push event.conf", steps)
         self.assertIn("push linux.credlist", steps)
         self.assertIn("restart quotient server", steps)
         pushed = _pushed(calls, "push linux.credlist")

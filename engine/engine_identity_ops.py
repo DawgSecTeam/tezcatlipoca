@@ -1,5 +1,3 @@
-"""Engine-template build identity stamp, template cleaning, and re-prepare from template."""
-
 import time
 
 from engine.engine_cmd_ops import _run_engine_cmd, start_quotient
@@ -8,7 +6,6 @@ from engine.engine_bootstrap_ops import _install_firewall_and_healthcheck, push_
 
 
 def clean_engine_for_template(ctx, vmid):
-# The apt-cacher-ng package cache is deliberately KEPT — a warm cache speeds every later run.
     assert_engine_build_identity(ctx, vmid)
     _run_engine_cmd(ctx, (
         "cd /opt/quotient && sudo docker compose down -v --remove-orphans 2>/dev/null; "
@@ -25,10 +22,7 @@ def clean_engine_for_template(ctx, vmid):
     ), timeout=300, step="clean engine for template")
 
 
-# The build VM boots on the PLANNED engine mgmt IP and is cleaned over SSH to it: with two
-# engines up on one node, ARP flaps can land the cleanup on a LIVE foreign engine (observed:
-# lost host keys, .env and containers). Written on first SSH, removed by the clean, so it
-# never gets baked into the template.
+# With two engines up on one node, ARP flaps can land the cleanup on a LIVE foreign engine; the stamp makes the clean refuse the wrong host.
 ENGINE_BUILD_STAMP = "/etc/tezcatlipoca-build-id"
 
 
@@ -58,14 +52,11 @@ def assert_engine_build_identity(ctx, vmid):
 
 
 def prepare_engine_from_template(ctx, postgres_password, redis_password):
-# .env goes down BEFORE compose up: the fresh postgres volume must initialize with this
-# competition's credentials — up-then-rewrite leaves it initialized with an empty password.
+# .env goes down BEFORE compose up: the fresh postgres volume must initialize with this competition's credentials.
     print("  Preparing engine from template (.env + fresh-volume compose up)...")
     from guests.root_disk_ops import grow_root_command
     _run_engine_cmd(ctx, grow_root_command(), check=False, timeout=120,
                     step="grow engine root filesystem")
-    # Same baked-in 8.8.8.8 as the build path: the clone inherits the image's resolved drop-in,
-    # so the placement list must be written before anything resolves a name.
     _run_engine_cmd(ctx, dns_fix_cmd(ctx_platform(ctx)), timeout=60, step="fix engine DNS")
     push_quotient_env(ctx, postgres_password, redis_password)
     start_quotient(ctx)
@@ -73,5 +64,4 @@ def prepare_engine_from_template(ctx, postgres_password, redis_password):
         "ss -ltn | grep -q ':3142 ' && echo '  apt-cacher-ng listening on 3142' "
         "|| sudo systemctl enable --now apt-cacher-ng"
     ), check=False, timeout=60, step="ensure apt-cacher-ng")
-    # Kernel iptables state does not survive cloning; install rules now so team NAT is active immediately.
     _install_firewall_and_healthcheck(ctx)

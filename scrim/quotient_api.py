@@ -7,15 +7,12 @@ import threading
 from pathlib import Path
 
 
-# Cookie jars live per-run, not in the shared /tmp.
 JAR_DIRNAME = ".jars"
 
 
 _JAR_LOCKS = {}
 
 
-# Name must stay deterministic (the generated qlogin/score.py helpers agree on one file); the 0700
-# run-dir + mkstemp+rename give 0600 by construction, not by umask luck, out of shared-/tmp reach.
 def jar_path(run_dir, account):
     d = Path(run_dir) / JAR_DIRNAME
     d.mkdir(parents=True, exist_ok=True)
@@ -28,14 +25,12 @@ def jar_path(run_dir, account):
     return str(path)
 
 
-# Quotient allows ONE session per account: concurrent refreshers clobber each other's cookie.
-# RLock because qget -> _qlogin re-enters the same account lock.
+# ONE session per account; RLock because qget -> _qlogin re-enters the same lock.
 def jar_lock(account):
     return _JAR_LOCKS.setdefault(account, threading.RLock())
 
 
-# A JSON error object, not substring "error": a service or inject may be named error*.
-# A non-JSON body is not an error: callers json.loads() it and fail loudly.
+# A JSON error object, not substring "error" (a service may be named error*); non-JSON is not an error.
 def json_error(body):
     try:
         data = json.loads(body or "")
@@ -44,8 +39,6 @@ def json_error(body):
     return isinstance(data, dict) and "error" in data
 
 
-# curl -c truncates the jar in place — partial reads, and a failed refresh wipes a working
-# session — so write a temp file and rename over. Loops already hold jar_lock; this covers one-off callers.
 def _qlogin(creds, user, jar):
     with jar_lock(user):
         fd, tmp = tempfile.mkstemp(prefix=f".{Path(jar).name}.", dir=str(Path(jar).parent))
@@ -81,7 +74,6 @@ def qget(creds, user, jar, path):
         return _get()
 
 
-# Without the isinstance guard, next(...) raises StopIteration/TypeError in a silently-dead monitor thread.
 def _team_tid(creds, user, jar, team):
     r = qget(creds, user, jar, "/api/teams")
     try:
@@ -96,8 +88,7 @@ def _team_tid(creds, user, jar, team):
     return str(tid)
 
 
-# Last10Rounds is newest-first; a mid-round poll puts an empty-Checks round at [0] — a phantom DOWN.
-# Take the newest round with checks; with none, unmeasured stays down (fail closed).
+# Newest-first rounds: skip empty-Checks rounds (phantom DOWN); with none, unmeasured stays down (fail closed).
 def services_to_rows(services):
     rows = []
     for s in services or []:
@@ -113,8 +104,6 @@ from quotient.preflight import preflight_to_services
 
 
 def parsed_status(creds, team):
-    # Team logins get "unauthorized" on /api/teams (and their teams.json password
-    # need not match the engine's); the admin session can read every team.
     user = "admin"
     jar = jar_path(creds["RUN_DIR"], user)
     r = qget(creds, user, jar, f"/api/services/{_team_tid(creds, user, jar, team)}")
@@ -123,8 +112,6 @@ def parsed_status(creds, team):
     except Exception:
         raise ValueError(f"non-JSON body: {(r.stdout or '')[:80]!r}")
     if not isinstance(services, list):
-        # null scoreboard rows on a range that has never started are not "no scoring
-        # path" — the preflight round proves the identical checks, per same pin.
         pf = qget(creds, user, jar, "/api/engine/preflight")
         services = preflight_to_services(json.loads(pf.stdout or "null"), team)
         if not services:

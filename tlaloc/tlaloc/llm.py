@@ -1,5 +1,3 @@
-"""The LLM's only three jobs — author a command, arbitrate, write narrative; it is never the decider, chat returns content (never reasoning_content), and a read timeout is terminal (no retry)."""
-
 import json
 import os
 import re
@@ -42,10 +40,8 @@ class LLM:
         self.last_reasoning = message.get("reasoning_content")
         content = message.get("content") or ""
         if not content and self.last_reasoning:
-            # keep the trace for the decision path, but never hand it to prose
             if self.log is not None:
                 self.log.emit("llm_reasoning_only", chars=len(self.last_reasoning))
-            # Reasoning models spend max_tokens on reasoning_content first; escalate up to 4096 if content is empty.
             asked = int(max_tokens or self.max_tokens)
             budget = min(asked * 4, 4096)
             if budget > asked:
@@ -68,7 +64,6 @@ class LLM:
         return response.json()
 
     def choose(self, options, context=None, *, max_tokens=256):
-        """The returned id is not checked against `options` here; decide.py matches it or falls back to deterministic."""
         listing = "\n".join(
             f"- id={o['id']} effect={o['effect']} reason={o.get('reason', '')} "
             f"params={json.dumps(o.get('params', {}), separators=(',', ':'))}"
@@ -125,7 +120,6 @@ class LLM:
 
 
 def extract_json(text):
-    """The first balanced JSON object/array in `text`, else None."""
     if not text:
         return None
     text = text.strip()

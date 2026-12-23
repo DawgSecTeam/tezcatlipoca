@@ -1,5 +1,3 @@
-"""Every refusal the deploy makes before it builds or destroys anything."""
-
 import contextlib
 import fcntl
 import json
@@ -18,8 +16,6 @@ _DEPLOY_LOCKS = {}  # path -> open fh (keep referenced so flock survives)
 
 
 def acquire_deploy_lock(comp_dir):
-    """One driver per competition: concurrent deploys share the engine's /opt/nakon staging
-    dir and each one's `rm -rf /opt/nakon/*` wipes the other's plan archives mid-plant."""
     lock_fh = open(comp_dir / ".deploy.lock", "w")
     try:
         fcntl.flock(lock_fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -34,7 +30,6 @@ def acquire_deploy_lock(comp_dir):
 
 
 def release_deploy_lock(comp_dir):
-    """Drop this process's deploy flock on `comp_dir` (a run that never began must not hold it)."""
     lock_fh = _DEPLOY_LOCKS.pop(str(comp_dir), None)
     if lock_fh is None:
         return
@@ -44,8 +39,6 @@ def release_deploy_lock(comp_dir):
 
 
 def check_resume_gates(comp_dir, state_path, previous_state, from_phase, force=False):
-    """Resume refusals, in order: missing state, foreign pipeline version, phases that
-    never completed, a checkpoint whose machines are gone. `force` relaxes the last two."""
     if from_phase > 1 and not state_path.exists():
         raise SystemExit(
             f"  ERROR: --from-phase {from_phase} but {state_path} doesn't exist — there are no "
@@ -63,12 +56,9 @@ def check_resume_gates(comp_dir, state_path, previous_state, from_phase, force=F
 
 
 def _check_pipeline_version(state_path, previous_state, from_phase):
-    """A state document from another pipeline is never adopted — it is also what a fresh
-    deploy would inherit the run id and the structured sections from."""
     _pv = previous_state.get("pipeline_version")
     if (from_phase <= 1 and not _pv and previous_state.get("last_phase") in (None, 0)):
-        # Same pipeline, but written before its first checkpoint (the version is stamped with
-        # the first completed phase): a fresh retry of a run that died in prepare is not foreign.
+        # Same pipeline, but written before its first checkpoint (the version is stamped with the first completed phase): a fresh retry of a run that died in prepare is not foreign
         return
     if _pv == PIPELINE_VERSION:
         return
@@ -81,8 +71,6 @@ def _check_pipeline_version(state_path, previous_state, from_phase):
 
 
 def check_stale_estate_state(comp_dir, comp_name, previous_state, engine_vmid, from_phase):
-    """Refuse to point a deploy at a host the competition's state did not come from: the
-    ownership proof would aim at absent VMs and the real range would stand. Runs before any secret mint."""
     from estate import config as estate_config
     if from_phase > 2 or not previous_state:
         return
@@ -108,7 +96,6 @@ def check_stale_estate_state(comp_dir, comp_name, previous_state, engine_vmid, f
 
 
 def reserve_planned_slots(ctx, comp_dir, plan):
-    """Atomically claim planned vmids and bridges in the host ledger before cloning."""
     from infra import reservations
     from infra.collisions import expected_slots, expected_bridges
     wanted = []
@@ -134,10 +121,8 @@ def reserve_planned_slots(ctx, comp_dir, plan):
 
 
 def run_capacity_preflight(ctx, comp_dir, from_phase):
-    """Phase-2 boundary only: a later resume must not re-refuse against an already-deployed range."""
     if from_phase <= 2:
-        # "Ours" is run-aware: the prior state's run id marks this comp dir's leftovers; with no
-        # prior state, comp-tagged leftovers classify foreign and the gate refuses (fail-closed).
+        # "Ours" is run-aware: the prior state's run id marks this comp dir's leftovers; with no prior state, comp-tagged leftovers classify foreign and the gate refuses (fail-closed)
         reclaim_tag = ctx.previous_state.get("run_id") or ctx.run_id
         from infra.plan import multinode_plan, single_node_plan
         if ctx.placement:
@@ -153,8 +138,6 @@ def run_capacity_preflight(ctx, comp_dir, from_phase):
 
 
 def run_range_gates(ctx, comp_dir, from_phase):
-    """Local stale-estate check first, then the platform's capacity/collision preflight; both
-    before the fresh-secret mint, so a refusal never leaves a desynced credential set."""
     platform = providers.platform_of_ctx(ctx)
     check_stale_estate_state(comp_dir, ctx.comp_name, ctx.previous_state,
                              ctx.engine_vmid, from_phase)
@@ -166,8 +149,6 @@ def run_range_gates(ctx, comp_dir, from_phase):
 
 
 def guard_resume_from_phase(from_phase, last_phase, state_path, force=False):
-    """Refuses a --from-phase beyond last_phase + 1 — the skipped phases built the machines
-    later ones target. A missing last_phase reads as 0; --force-from-phase is the escape hatch."""
     if force:
         return
     last = last_phase if isinstance(last_phase, int) and last_phase >= 0 else 0
@@ -183,11 +164,6 @@ def guard_resume_from_phase(from_phase, last_phase, state_path, force=False):
 
 
 def _artifact_probes(comp_dir):
-    """Test seam for guard_resume_existence's probes; resolved at call time so a patch lands.
-
-    The liveness probe is platform-typed: a recorded range's own identity decides which
-    backend can see its machines.
-    """
     import inspect
     from providers import platform_from_state, resolve
     platform = platform_from_state(comp_dir)
@@ -211,8 +187,6 @@ def _artifact_probes(comp_dir):
 
 def guard_resume_existence(from_phase, comp_dir, state, force=False,
                            vmids_from_state=None, vm_exists=None):
-    """A checkpoint is a claim about work done; before trusting a skipped phase, verify its
-    output: >2 needs the engine live, >4 every recorded team box. --force-from-phase skips this."""
     if force:
         return
     probes = _artifact_probes(comp_dir)
@@ -273,12 +247,9 @@ def guard_resume_existence(from_phase, comp_dir, state, force=False,
 
 
 def catalog_check_paths(comp_dir):
-    """Paths for `nakon catalog check`, rewritten only when the bundle uses constructs the
-    catalog can't know: score-only pins name no config; baseline pins plant like vulns."""
     services_path = comp_dir / "box_services.json"
     vulns_path = comp_dir / "box_vulns.json"
     if not services_path.exists() and not vulns_path.exists():
-        # A fresh competition's pins are generated after these gates; None means "no pins to check".
         return (None, None, None)
     services = json.loads(services_path.read_text()) if services_path.exists() else {}
     vulns = json.loads(vulns_path.read_text()) if vulns_path.exists() else {}
@@ -332,8 +303,6 @@ def catalog_gate(comp_dir):
 
 
 def remote_access_gate(plan):
-    """Headscale env contract present and the host reachable. Remote access ships with every
-    deploy, so a dead host stops it at the gate, before any Proxmox mutation."""
     from net import remote_access_ops
 
     identifiers = sorted({str(t["identifier"])
@@ -342,7 +311,7 @@ def remote_access_gate(plan):
                           if isinstance(t, dict) and t.get("identifier") is not None})
     if not identifiers:
         return
-    remote_access_ops._headscale_env()  # SystemExit naming the missing vars
+    remote_access_ops._headscale_env()
     try:
         reachable = remote_access_ops.hs_cli("health", timeout=30, check=False).returncode == 0
     except (subprocess.TimeoutExpired, OSError):
@@ -359,10 +328,8 @@ def remote_access_gate(plan):
 
 
 def run_preflight(plan):
-    """The single pre-Proxmox-mutation entry point."""
     if compfile_flag(plan.comp_dir / "Compfile", "remote_access", 1):
         remote_access_gate(plan)
-    # Self-collision first: no vmid in two of this run's bands, no team block over one.
     check_placement(plan.placement)
     for share in plan.shares:
         share.raw_vms = share.fetch_vms()

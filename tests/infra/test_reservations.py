@@ -28,7 +28,6 @@ def test_claim_then_second_owner_conflicts(ledger, tmp_path):
 
 
 def test_same_workspace_reclaims_its_own_slots(ledger, tmp_path):
-    # A resume is the same competition and must not collide with itself.
     comp = tmp_path / "comp"
     assert reservations.claim(comp, [2000], run_id="run-1") == []
     assert reservations.claim(comp, [2000], run_id="run-2") == []
@@ -58,7 +57,6 @@ def test_release_is_scoped_to_the_owner(ledger, tmp_path):
 
 
 def test_preflight_refusal_names_the_holder(ledger, tmp_path, monkeypatch):
-    """The refusal must keep the "vmid collisions: [...]" shape AND say who holds the slot."""
     from infra import gates
     import infra.collisions as collisions
 

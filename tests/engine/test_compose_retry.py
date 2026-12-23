@@ -1,7 +1,3 @@
-"""compose up can miss docker compose's fresh-Postgres health window on a loaded
-node; the containers keep starting, so the engine bootstrap retries instead of
-failing the deploy (live: run-3d569d1f)."""
-
 import sys
 import unittest
 from pathlib import Path
@@ -25,7 +21,6 @@ class Retry(unittest.TestCase):
             return SimpleNamespace(stdout="")
 
         ctx = SimpleNamespace()
-        # The retry now lives in engine_cmd_ops.start_quotient: patch the OWNING module.
         with patch.object(engine_cmd_ops, "_run_engine_cmd", side_effect=fake), \
              patch.object(ebo, "_run_engine_cmd", side_effect=fake), \
              patch.object(ebo, "push_quotient_env"), \
@@ -37,8 +32,6 @@ class Retry(unittest.TestCase):
 
 
     def test_the_explicit_pull_skips_locally_built_images(self):
-        # `server` carries `image: quotient-server` AND a build stanza; a bare pull asked a
-        # registry for it and died "pull access denied for quotient-server" (run-7b648ae3).
         calls = []
 
         def fake(ctx, cmd, **kw):

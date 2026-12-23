@@ -1,11 +1,3 @@
-"""The C2 layer: Mythic GraphQL mapping, callback freshness, planting, tasking.
-
-Every test drives the client through its injected `graphql`/`http` seams, so
-nothing here touches a network — which is exactly what the plan asks for: the C2
-path has to be verifiable offline because the live Mythic only exists during a
-comp.
-"""
-
 import base64
 import json
 import shutil
@@ -22,12 +14,10 @@ from tlaloc.errors import C2Error
 
 
 class Seq(list):
-    """A queue of responses: each call pops the next one."""
+    pass
 
 
 class StubHTTP:
-    """A scripted Mythic: routes -> response, and records every call."""
-
     def __init__(self, routes):
         self.routes = routes
         self.calls = []
@@ -42,9 +32,8 @@ class StubHTTP:
         raise C2Error(f"unrouted {method} {path}")
 
 
+# Routes by a marker in the query text.
 class StubGQL:
-    """A scripted Mythic GraphQL endpoint: routes by a marker in the query text."""
-
     def __init__(self, routes):
         self.routes = routes
         self.calls = []
@@ -74,7 +63,7 @@ def test_epoch_parses_mythic_timestamps():
 
 
 def test_callbacks_map_description_to_box_and_keep_freshness():
-    now = 1792116000.0        # 2026-10-16T02:00:00Z, just after both check-ins
+    now = 1792116000.0
     graphql = StubGQL({"callback(": {"callback": [
         {"id": 7, "display_id": 7, "description": "web01-1", "host": "192.168.1.10",
          "user": "ubuntu", "last_checkin": "2026-10-16T01:59:30Z",
@@ -173,16 +162,13 @@ def test_login_is_cached_on_the_client():
     assert client._token == "tok"
 
 
-# --- planting -----------------------------------------------------------------
-
 FIXTURE = Path(__file__).parent / "fixtures" / "comp-min"
 INTEL_FILES = ("teams.json", "boxes.json", "users.json", "box_services.json",
                "box_vulns.json", "nakon-config.json", ".deploy_state.json")
 
 
 def _manifest(tmp_path, box_id="web01-1"):
-    # The gate's scope comes from intel, so the fixture's team files travel with
-    # the manifest — a box outside a known subnet is refused (fail closed).
+    # The gate's scope comes from intel, so the fixture's team files travel with the manifest (fail closed).
     for name in INTEL_FILES:
         shutil.copy(FIXTURE / name, tmp_path / name)
     payload_dir = tmp_path / "red" / "payloads"
@@ -226,7 +212,7 @@ def test_planter_records_the_install_even_without_a_callback(tmp_path):
     ssh.on("is-active", rc=0, out="active")
     ctx = make_ctx(tmp_path / "state", ssh=ssh)
     ctx.world.add_foothold("192.168.1.10", "ubuntu", "boxpw-1", "root")
-    ctx.c2 = FakeMythic({})                      # no callback ever
+    ctx.c2 = FakeMythic({})
     planter = Planter(ctx, comp_dir=tmp_path)
     info = planter.plant("192.168.1.10", "web01-1", wait_sec=0)
     assert info["ok"] is True and info["callback_seen"] is False
@@ -262,7 +248,7 @@ def test_planter_keeps_the_sudo_label(tmp_path):
     info = Planter(ctx, comp_dir=tmp_path).plant("192.168.1.10", "web01-1",
                                                  wait_sec=0)
     assert info["ok"] is True, info
-    assert len(ssh.sent("sudo -n")) >= 6, ssh.calls     # the six install steps (plus redundancy)
+    assert len(ssh.sent("sudo -n")) >= 6, ssh.calls
     assert not ssh.sent("sudo -n systemctl is-active"), "the final check stays plain"
 
 
@@ -305,8 +291,7 @@ def test_implant_channel_effect_needs_the_callback_to_succeed(tmp_path):
     _manifest(tmp_path)
     ssh = FakeSSH().on("is-active", rc=0, out="active").on(
         "journalctl", rc=0, out="error client.Do: Post \"http://http://10.0.0.1:80/data\": invalid URL")
-    # comp_dir points at the manifest; box_id is named explicitly because the
-    # manifest's keys are comp-prep's, not something the agent may guess
+    # box_id is named explicitly: the manifest's keys are comp-prep's, not something the agent may guess
     ctx = make_ctx(tmp_path / "state", ssh=ssh, comp_dir=tmp_path)
     ctx.world.add_foothold("192.168.1.10", "ubuntu", "boxpw-1", "root")
     ctx.c2 = FakeMythic({})
@@ -322,8 +307,6 @@ def test_implant_channel_effect_needs_the_callback_to_succeed(tmp_path):
 
 
 def test_a_full_spread_reports_the_journal_of_every_silent_transport(tmp_path):
-    # A box whose channel stays silent is diagnosed from its payloads' own logs; with the
-    # full spread five units are installed and only one may be the liar.
     for name in INTEL_FILES:
         shutil.copy(FIXTURE / name, tmp_path / name)
     payload_dir = tmp_path / "red" / "payloads"
@@ -358,7 +341,6 @@ def test_task_channel_attributes_an_impact_only_when_classified(tmp_path):
                                       "command": "systemctl stop nginx",
                                       "service": "nginx"}, ctx)
     assert result.ok
-    # no decider attached -> intent unknown -> no impact row (never a guess)
     assert ctx.world.impacts() == []
     assert ctx.c2.tasks and ctx.c2.tasks[0]["command"] == "systemctl stop nginx"
 
@@ -372,8 +354,6 @@ def test_task_channel_rejects_a_box_with_no_live_channel(tmp_path):
 
 
 class StubDecider:
-    """The decision layer's command_intent answer, without a model."""
-
     def __init__(self, intent="takedown", source="clef", prob=0.92):
         self.intent, self.source, self.prob = intent, source, prob
 
@@ -385,7 +365,6 @@ class StubDecider:
 
 
 def test_task_channel_records_the_undo_for_a_tasked_command(tmp_path):
-    """A C2-tasked command is a mutation: it must carry its undo."""
     ctx = make_ctx(tmp_path / "state")
     ctx.c2 = FakeMythic({"web01-1": {"seen_at": ctx.now(), "agent": "poseidon"}})
     from tlaloc.effects import execute
@@ -412,9 +391,8 @@ def test_task_channel_undo_names_the_service_it_took_down(tmp_path):
     assert ctx.world.restore_table()[0].get("secrets") is None
 
 
+# ok=False with the box touched must still record — a record gated on proof would lose it
 def test_a_task_that_ran_but_failed_still_records_its_undo(tmp_path):
-    """ok=False with the box touched is exactly the case a record gated on a
-    proof would lose (the earlier agent's implant did)."""
     class FailingC2(FakeMythic):
         def task(self, box_id, command, timeout=120):
             return {"ok": False, "detail": "task error", "output": "",
@@ -448,9 +426,8 @@ def test_build_payload_carries_the_callback_address():
     assert definition["selected_os"] == "Linux" and definition["commands"] == []
 
 
+# No configured callback = the profile's own value stays; nothing is invented (field absent, not empty).
 def test_build_payload_without_a_callback_keeps_the_profile_default():
-    """No configured callback = the profile instance's own value stays in place;
-    nothing is invented (and the field is absent, not empty)."""
     graphql = StubGQL({"createPayload": {"createPayload": {
         "status": "success", "error": "", "uuid": "uuid-2"}}})
     client = MythicClient(c2_cfg(), graphql=graphql)
@@ -460,7 +437,6 @@ def test_build_payload_without_a_callback_keeps_the_profile_default():
     assert "c2_profile_parameters" not in profile
     assert definition["payload_type"] == "apollo"
     assert definition["selected_os"] == "Windows"
-    # apollo builds only what it is told to; an empty list ships no script command at all.
     assert definition["commands"] == ["powershell", "shell"]
 
 
@@ -519,7 +495,6 @@ def test_a_composite_manifest_key_is_found_by_box():
 
 
 def test_the_plant_rides_the_escalated_foothold_when_sudo_is_broken(tmp_path):
-    """web01's writable-sudoers makes sudo refuse; the escalated path still works."""
     _manifest(tmp_path)
     ssh = FakeSSH().on("is-active", rc=0, out="active")
     ctx = make_ctx(tmp_path / "state", ssh=ssh)
@@ -534,11 +509,8 @@ def test_the_plant_rides_the_escalated_foothold_when_sudo_is_broken(tmp_path):
     assert "/tmp/.x" in install[0] and "sudo -n" not in install[0]
 
 
+# One fixed launcher is a one-look IOC; each plant draws diverse surfaces and the undo covers every one
 def test_the_windows_plant_varies_its_persistence_surfaces(tmp_path):
-    """One ONSTART SYSTEM task is a one-look IOC: blue finds it and the board is
-    clean in a minute. Each plant draws a launcher plus one or two redundant
-    mechanisms from OTHER surfaces (registry, WMI, IFEO, Active Setup, startup),
-    and the plant's undo covers every surface it touched."""
     _manifest(tmp_path)
     out = ("SUCCESS: The scheduled task \"X\" has successfully been created.\r\n")
     ssh = FakeSSH().on("schtasks /Create", rc=0, out=out)
@@ -568,8 +540,6 @@ def test_the_windows_plant_varies_its_persistence_surfaces(tmp_path):
 
 
 def test_the_linux_plant_adds_a_surface_beyond_the_unit(tmp_path):
-    """A lone systemd unit is the first grep a defender runs. The plant draws a
-    second surface (cron watchdog or login hook), and the undo names both."""
     _manifest(tmp_path)
     payload = tmp_path / "web01-1.bin"
     payload.write_bytes(b"\x7fELF fake")
@@ -592,10 +562,8 @@ def test_the_linux_plant_adds_a_surface_beyond_the_unit(tmp_path):
     assert {"systemd", "cron_watch", "profile_hook"} <= seen, seen
 
 
+# A bare /TR starts another copy per re-plant; the stub checks for the image first so surfaces coalesce on one process
 def test_task_persistence_launches_through_a_single_instance_stub(tmp_path):
-    """A bare /TR starts another copy on every re-plant: the live range ended up
-    with ten live agents per Windows box. Tasks run a stub that checks for the
-    image first, so the surfaces coalesce on one process."""
     import base64
     _manifest(tmp_path)
     payload = tmp_path / "dc01.bin"
@@ -624,9 +592,8 @@ def test_task_persistence_launches_through_a_single_instance_stub(tmp_path):
     assert any("-run.cmd" in u for u in info["undo"]), info["undo"]
 
 
+# IFEO stays a registry write (Debugger value), never a copied/replaced sethc.exe file.
 def test_the_sethc_ifeo_change_is_a_registry_write_not_a_file_swap(tmp_path):
-    """Blue reported the sethc change as a File Explorer edit; keep IFEO on the
-    registry (Debugger value), never a copied/replaced sethc.exe file."""
     import base64
     _manifest(tmp_path)
     payload = tmp_path / "dc01.bin"
@@ -645,10 +612,8 @@ def test_the_sethc_ifeo_change_is_a_registry_write_not_a_file_swap(tmp_path):
     assert not any("sethc.exe" in body and "Copy-Item" in body for body in bodies)
 
 
+# Children of an OpenSSH session are killed with it, so the start goes through Win32_Process.Create
 def test_the_immediate_start_is_detached_from_the_ssh_session(tmp_path):
-    """Children of an OpenSSH session are killed with it. `start /b` was the
-    plant's own proof: the process existed while the plant looked and was gone by
-    the next command, so the start goes through Win32_Process.Create."""
     import base64
     _manifest(tmp_path)
     payload = tmp_path / "dc01.bin"

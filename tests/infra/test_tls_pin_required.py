@@ -1,6 +1,3 @@
-"""Unpinned TLS is refused on the estate channel and on the console WSS (a configured pin must
-reach both; the offline suite's TEZ_TEST_OFFLINE marker is the only bypass)."""
-
 import hashlib
 import os
 import sys

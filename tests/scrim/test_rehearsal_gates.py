@@ -1,6 +1,3 @@
-"""Boundary behaviour of the red and blue rehearsal gates (meaning and calibration:
-docs/rehearsal-gates.md)."""
-
 import unittest
 
 from scrim_report import gate_table
@@ -23,16 +20,13 @@ class BlueGateThresholds(unittest.TestCase):
         self.assertEqual(gate_table.op_str(2, "<="), "<= 2")
 
     def test_the_25_minute_scrim_passes_timeouts_but_fails_engagement(self):
-        # 0 rc=0 cycles with no CAP cut: a cycle cut by the event window is reported as
-        # window_cuts and is not a blue failure (docs/rehearsal-gates.md).
         rows = _blue({"cycles_rc0": 0, "timeouts": 0})
         self.assertEqual(rows["cycles_rc0"][4], "FAIL")
         self.assertEqual(rows["timeouts"][4], "PASS")
 
 
 class RedBalanceGate(unittest.TestCase):
-    # run-84c0e45d ended 37 takedowns on team2 and 3 on team1: the aggregate gate was green
-    # and nothing said one blue team had spent the second hour in silence.
+    # The aggregate gate can be green while one team sits in silence — hence the per-team floor
 
     TEAMS = {"127": "team1", "128": "team2"}
 
@@ -56,7 +50,7 @@ class RedBalanceGate(unittest.TestCase):
         rm = self._takedowns({"128": 37, "127": 3})
         self.assertEqual(rm["takedowns_by_team"], {"team1": 3, "team2": 37})
         rows = self._rows(rm)
-        self.assertEqual(rows["takedowns"][4], "PASS")     # the hole this gate exists to plug
+        self.assertEqual(rows["takedowns"][4], "PASS")
         self.assertEqual(rows["min_team_takedowns"][4], "FAIL")
 
     def test_a_fair_split_passes(self):
@@ -64,7 +58,6 @@ class RedBalanceGate(unittest.TestCase):
         self.assertEqual(self._rows(rm)["min_team_takedowns"][4], "PASS")
 
     def test_a_starved_team_of_one_is_the_static_floor_case(self):
-        # small run: 1 to 0 still fails — the untouched team is the whole point
         rm = self._takedowns({"128": 1})
         self.assertEqual(self._rows(rm)["min_team_takedowns"][4], "FAIL")
 

@@ -1,5 +1,3 @@
-"""Run-level verdict: exit-code derivation and SUMMARY lines from GateResults."""
-
 from verifier.model import Status
 
 
@@ -7,8 +5,7 @@ _GATE_LABEL_WIDTH = 18
 
 
 def gate_verdict(results, allow_unverified=()):
-# (gate, passed) derived from GateResults: a SKIP is non-passing (never exit 0) unless the
-#     operator named that gate in --allow-unverified; a FAIL always fails.
+# A SKIP is non-passing (never exit 0) unless the operator named that gate in --allow-unverified; a FAIL always fails.
     allowed = set(allow_unverified)
 
     gate = {r.name: r.passed for r in results if r.gating}

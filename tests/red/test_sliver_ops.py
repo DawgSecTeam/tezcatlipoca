@@ -1,5 +1,3 @@
-"""sliver_ops — the engine-side install/configure step (no live C2)."""
-
 import sys
 import tempfile
 from pathlib import Path
@@ -29,8 +27,7 @@ def test_the_install_pins_the_release_and_runs_the_daemon_on_red01():
     assert "sliver-server_linux-amd64" in script
     assert "--lhost 10.0.0.198 --lport 31337" in script
     assert "systemctl restart sliver.service" in script
-    # the Go/garble assets must exist before the first Generate, or a fresh
-    # daemon rejects windows/amd64 as an "invalid compiler target"
+    # Go/garble assets must exist before the first Generate, or a fresh daemon rejects windows/amd64
     assert "unpack --force" in script
 
 
@@ -84,10 +81,6 @@ def test_build_servers_are_separate_ports_homes_and_profiles():
 
 
 def test_a_build_server_runs_on_demand_and_never_at_boot():
-    # A build-only Sliver server shares the main server's database, and a server restores its
-    # persisted listeners when it starts: enabled at boot, it wins the race for the transport
-    # ports and the implants that dial them check in nowhere the seed reads (kept range,
-    # round 2 — mTLS was live on the wrong process).
     with tempfile.TemporaryDirectory() as tmp:
         specs = s.build_server_specs(comp(tmp, "red.c2_build_servers 2\n"))
     script = s.install_script("10.0.0.198", specs)
@@ -115,7 +108,7 @@ def test_prepare_runs_install_operator_and_returns_the_block():
 
     def runner(argv, **kwargs):
         calls.append((argv, kwargs))
-        if len(calls) == 1:          # the daemon-liveness probe: not running yet
+        if len(calls) == 1:
             return Completed(1, "")
         return Completed(0, "ok")
 
@@ -142,17 +135,13 @@ def test_a_failed_install_fails_the_step():
 
 
 def test_a_natted_box_binds_wildcard_while_operators_dial_the_public_ip():
-    # gcp's external IP is 1:1 NAT — not an interface address — so the daemon must bind
-    # 0.0.0.0 or systemd dies with "bind: cannot assign requested address" (live
-    # 2026-11-29, scrim-one-gcp red01).
+    # GCP's external IP is 1:1 NAT, not an interface address, so the daemon must bind 0.0.0.0
     script = s.install_script("104.197.76.67", bind_ip="0.0.0.0")
     assert "--lhost 0.0.0.0 --lport 31337" in script
     assert "104.197.76.67" not in script
 
 
 def test_a_natted_operator_profile_is_rebuilt_against_loopback():
-    # Presence is not correctness: an earlier attempt baked the public address into the
-    # profile, and the box cannot dial its own NAT address.
     calls = []
 
     class _P:
@@ -177,8 +166,6 @@ def test_a_natted_operator_profile_is_rebuilt_against_loopback():
 
 
 def test_the_red_rules_wait_for_an_engine_that_is_still_rebooting():
-    # The engine's prepared restore point stops and restarts it; installing the red rules into
-    # that window timed out and failed a fully deployed range (live 2026-11-29).
     from red import red01_ops
     calls = []
 
@@ -190,7 +177,6 @@ def test_the_red_rules_wait_for_an_engine_that_is_still_rebooting():
 
     def fake_run(cmd, **kw):
         calls.append(cmd)
-        # first two dials fail (rebooting), the third answers, then the unit writes succeed
         return _P(1 if len(calls) <= 2 else 0)
 
     with patch.object(red01_ops, "_run", side_effect=fake_run), \

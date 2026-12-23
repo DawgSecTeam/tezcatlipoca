@@ -1,5 +1,3 @@
-"""The effect registry: tags, preconditions and the shared execute() template's contract."""
-
 import re
 import shlex
 from dataclasses import dataclass, field
@@ -15,11 +13,10 @@ class Result:
     ok: bool
     detail: str = ""
     data: dict = field(default_factory=dict)
-    impact: dict | None = None   # {"service","mode"} -> impact ledger (template adds)
-    restore: dict | None = None  # {"recipe": str|list, "secrets"?: str} -> restore table
-    artifacts: list = field(default_factory=list)   # add_artifact kwargs
-    # Box was MUTATED even though the objective was not met; bookkeeping reads this, never
-    # ok — a record gated on a channel proof disappears exactly when it is most needed.
+    impact: dict | None = None   # -> impact ledger (template adds; code-side attribution)
+    restore: dict | None = None  # -> restore table (every mutation carries its undo)
+    artifacts: list = field(default_factory=list)
+    # MUTATED even when the objective was not met; bookkeeping reads this, never ok — a record gated on channel proof disappears when most needed.
     installed: bool | None = None
 
 
@@ -27,17 +24,13 @@ class Effect:
     id = ""
     name = ""
     description = ""
-    # {name: {type: str|int|enum|list, required, choices, freeform, max, desc}};
-    # "freeform" marks LLM-authored shell text, which the gate lints per target OS.
+    # param specs; "freeform" marks LLM-authored shell text, linted per target OS by the gate.
     params = {}
     tags = frozenset()
-    # declarative preconditions read by check() default: foothold / root / c2 / os
     needs = {"foothold": None, "root": False, "c2": False, "os": "any"}
-    # param name that scopes the retry budget; None is per box
     failure_scope = None
 
     def check(self, ctx, params):
-        """Default declarative preconditions; override and call super()."""
         from ..errors import PolicyError
         needs = self.needs or {}
         ip = params.get("ip")
@@ -73,16 +66,8 @@ _SHELL_META = re.compile(r"[;&|<>$`(){}\[\]*?\n]")
 
 
 def root_cmd(cmd, fh):
-    """Wrap a command for the foothold's escalation label.
-
-    A shell prefix ends in `-c` and takes its command as ONE quoted argument; a
-    bare binary prefix takes it as argv. Free-form text still does not ride
-    these labels (improvise runs unprivileged or via sudo) — this is only about
-    keeping the routed command intact.
-    """
     if fh.get("windows"):
-        return cmd  # SYSTEM label is not routable; admin rides the session
-    # Wrap shell metacharacters in `sh -c` so sudo elevates the whole command.
+        return cmd
     if _SHELL_META.search(cmd) and not cmd.startswith("sh -c "):
         cmd = f"sh -c {shlex.quote(cmd)}"
     esc = fh.get("escalation") or ""
@@ -123,14 +108,12 @@ def get(effect_id):
 
 
 def catalog():
-    """Machine-readable registry dump (status command, arbiter prompt)."""
     return [{"id": e.id, "name": e.name, "description": e.description,
              "tags": sorted(e.tags), "params": e.params}
             for e in sorted(REGISTRY.values(), key=lambda e: e.id)]
 
 
 def validate_params(effect, params):
-    """Shape validation only; a malformed decision is a bug upstream, not something to run partially."""
     params = dict(params or {})
     clean = {}
     for name, spec in effect.params.items():

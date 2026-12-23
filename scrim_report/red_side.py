@@ -6,8 +6,6 @@ from scrim_report import timefmt
 
 HEALTH_CHECK = "health_check"
 
-# tlaloc v2 writes `effect` + `params` where v1 wrote `tactic` + `data`; reading only
-# the v1 shape scores a fully working red team at zero takedowns.
 V2_TAKEDOWN_EFFECTS = ("takedown",)
 V2_INITIAL_ACCESS_EFFECTS = ("spray_access", "reestablish")
 
@@ -50,9 +48,6 @@ def takedown_fields(ev):
 
 
 def _team_of(ip, teams):
-    # The third octet of a box IP is its team's subnet identifier, and `teams` maps
-    # identifier -> team key, so a takedown's owner is one lookup — the same attribution
-    # host_label uses, kept whole so a per-team count never depends on parsing a label string.
     octets = (ip or "").split(".")
     return (teams or {}).get(octets[2]) if len(octets) == 4 else None
 
@@ -62,13 +57,11 @@ def red_metrics(events, t0, world, labels=None, win_octets=("2", "3"), teams=Non
          "targets": set(), "stalls": [], "restore_reactions": 0, "blue_restore_events": 0,
          "blue_restore_list": [], "windows_footholds": 0, "actions_ok": 0,
          "actions_failed": 0, "evictions": 0,
-         # seeded to zero for every team the comp fielded: a starved team must show as 0
-         # here, not be absent, or the balance gate can't see the silence it exists to catch
+         # Seeded to zero per fielded team: a starved team must show as 0, not absent (the balance gate catches the silence).
          "takedowns_by_team": {k: 0 for k in (teams or {}).values()}}
     takes, ok_stamps = [], []
     dead_keys = set()
     for ev in events:
-        # Count each evicted artifact key once based on red's own artifact_dead events.
         if ev.get("kind") == "artifact_dead":
             key = ev.get("artifact_key") or ev.get("check") or (
                 ev.get("artifact_kind"), ev.get("ip"))
@@ -78,7 +71,6 @@ def red_metrics(events, t0, world, labels=None, win_octets=("2", "3"), teams=Non
             continue
         if ev.get("kind") != "action":
             if ev.get("kind") in ("blue_restore", "blue_restores"):
-                # v2 batches restores under a "restores" list; v1 writes one row per restore.
                 entries = ev.get("restores")
                 if isinstance(entries, list) and entries:
                     for item in entries:
@@ -133,8 +125,7 @@ def red_metrics(events, t0, world, labels=None, win_octets=("2", "3"), teams=Non
         earlier = per_ip.get(dip)
         gap_reaction = (earlier is not None
                         and (tp - earlier) * 60 >= REAKILL_GAP_SEC)
-        # A re-kill soon after blue restored that box is a reaction even with no gap;
-        # restore rows carry target=null, so the match is on the host label.
+        # Restore rows carry target=null, so the reaction match is on the host label.
         follow_reaction = False
         box = host_labels.host_label(dip, labels, teams)
         for rtp, _rteam, rbox in restored:
@@ -148,14 +139,12 @@ def red_metrics(events, t0, world, labels=None, win_octets=("2", "3"), teams=Non
         if earlier is None or tp > earlier:
             per_ip[dip] = tp
     if t0 is None:
-        # No t0: stamps are None and comparing one to the threshold aborted the whole report.
         ok_stamps = [s for s in ok_stamps if s is not None]
     if ok_stamps and ok_stamps[0] >= STALL_SEC / 60.0:
         m["stalls"].append((0.0, ok_stamps[0], ok_stamps[0]))
     for a, b in zip(ok_stamps, ok_stamps[1:]):
         if b - a >= STALL_SEC / 60.0:
             m["stalls"].append((a, b, b - a))
-    # world.json 'footholds' has been dict-keyed-by-ip or a list across versions
     fh = world.get("footholds") or []
     for f in (list(fh.values()) if isinstance(fh, dict) else fh):
         if isinstance(f, dict) and f.get("windows"):

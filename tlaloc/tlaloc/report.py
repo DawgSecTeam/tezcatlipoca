@@ -1,5 +1,3 @@
-"""Reports and the teardown contract."""
-
 import json
 from pathlib import Path
 
@@ -86,7 +84,6 @@ def _fmt_ts(ts):
 
 
 def decision_trace(state_dir, limit=None):
-    """CLEF exchanges from the event log; limit=None keeps every cycle."""
     path = Path(state_dir) / "events.jsonl"
     if not path.exists():
         return []
@@ -123,7 +120,6 @@ def action_trace(state_dir):
 
 
 def c2_matrix(c2, comp_dir):
-    """Every planned implant and whether its own callback name checked in."""
     if not c2 or not comp_dir:
         return []
     from .c2.implant import entry_name, load_manifest

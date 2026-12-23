@@ -1,21 +1,3 @@
-"""verify-competition.py gate correctness: fail-closed plant coverage, tri-state
-SKIP semantics, isolation decision table, strict-services freshness, and the
-SUMMARY/exit-code single source of truth.
-
-Each test corresponds to a reproduced defect:
-  D1 check_services 2-tuple vs main's 3-tuple unpack (half-deployed engine crash)
-  D2 plant_coverage fails OPEN when the state document has no coverage record
-  D3 packet_accounts / misconfig turn a SKIP into a PASS
-  D4 misconfig had no branch for "absent on every team"
-  D5 isolation called a dead target "blocked as expected"
-  D6 tri-state GateResult + SUMMARY generated from it (+ --allow-unverified)
-  D7 --strict-services vacuous with nothing scored / no freshness precondition
-  D8 stale coverage entries failed the gate; f-string/`missing` pyflakes items
-  D9 the tolerated-failure ledger was recorded and promised to be surfaced by verify,
-     and read by nothing — a degraded range (an assume-breach red that never landed)
-     verified clean
-"""
-
 import contextlib
 import pathlib
 import io
@@ -48,13 +30,11 @@ import verifier.scoreboard as v_scoreboard  # noqa: E402
 import verifier.state_gates as v_state_gates  # noqa: E402
 
 
-
 def _proc(returncode=0, stdout="", stderr=""):
     return SimpleNamespace(returncode=returncode, stdout=stdout, stderr=stderr)
 
 
 def _run(fn, *args, **kwargs):
-# Run a check, returning (result, captured stdout).
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         result = fn(*args, **kwargs)
@@ -73,8 +53,6 @@ class _Resp:
 
 
 class _Session:
-# Fake requests session: /api/teams + per-team /api/services/<id>.
-
     def __init__(self, teams, services, teams_error=None):
         self._teams, self._services, self._teams_error = teams, services, teams_error
 
@@ -90,11 +68,7 @@ def _round(start, passed=True):
     return {"StartTime": start, "Checks": [{"Result": passed}]}
 
 
-
 class CheckServicesArity(unittest.TestCase):
-# D1: a failing /api/teams must not crash main's unpacking.
-
-
     def test_api_teams_failure_strict_gates_and_pins_fail(self):
         session = _Session([], {}, teams_error=requests.RequestException("refused"))
         results, _ = _run(v_scoreboard.check_services, "http://e", session, {}, True,
@@ -118,11 +92,7 @@ class CheckServicesArity(unittest.TestCase):
         self.assertFalse(passed)
 
 
-
 class HeldRangePins(unittest.TestCase):
-    # /api/services/<tid> is literal null until the range's FIRST start (the engine runs the
-    # same pins as preflight rounds). Grading only the scoreboard tables told a healthy fresh
-    # estate that all 9 of its pins were missing — cde-2026 run-84c0e45d.
     PF = {"round": 4, "checks": [
         {"team_id": 1, "team_name": "team1", "service_name": "web01-ssh", "result": True,
          "error": ""},
@@ -145,9 +115,6 @@ class HeldRangePins(unittest.TestCase):
 
 
 class InjectsOnAHeldRange(unittest.TestCase):
-    # --hold-start defers create_injects to `start`, so a never-started range has zero injects
-    # rows by design. Grading that as damage refused cde-2026 run-8b3462ff at pre-T0 — on an
-    # estate whose engine answered competition_started:false, which is the fact the gate needs.
     def _check(self, started, engine_injects, local=1):
         session = _Session([{"ID": 1, "Name": "team1"}],
                            {"injects": engine_injects,
@@ -162,7 +129,6 @@ class InjectsOnAHeldRange(unittest.TestCase):
         self.assertIn("SKIP", out)
 
     def test_started_clock_with_no_injects_still_fails(self):
-        # the fallback must not excuse an engine that simply never got its injects
         (relevant, ok, note), out = self._check(True, [])
         self.assertTrue(relevant)
         self.assertFalse(ok)
@@ -175,8 +141,6 @@ class InjectsOnAHeldRange(unittest.TestCase):
 
 
 class StrictServices(unittest.TestCase):
-# D7: --strict-services must not pass an unscored scoreboard.
-
     def _session(self, services):
         return _Session([{"ID": 1, "Name": "team1"}], {"1": services})
 
@@ -188,8 +152,6 @@ class StrictServices(unittest.TestCase):
         self.assertIs(results[0].status, v_model.Status.FAIL)
         self.assertIn("never have run a round", out)
 
-
-
     def test_pins_registered_gates_missing_pin(self):
         now = datetime.now(timezone.utc).isoformat()
         services = [{"ServiceName": "web01-http", "Last10Rounds": [_round(now)]}]
@@ -200,10 +162,7 @@ class StrictServices(unittest.TestCase):
         self.assertIn("never registered", out)
 
 
-
 class RoundLoop(unittest.TestCase):
-# D7: check_round_loop's tri-state is real and consumed by the gate verdict.
-
     def _session(self, payload):
         return _Session(payload, {})
 
@@ -214,7 +173,7 @@ class RoundLoop(unittest.TestCase):
         session.get = lambda url, timeout=None: _Resp(payload)
         result, out = _run(v_engine.check_round_loop, "http://e", session)
         self.assertIs(result.status, v_model.Status.FAIL)
-        self.assertIn("WARN", out)  # diagnostic kept from the old informational message
+        self.assertIn("WARN", out)
         _, passed = v_verdict.gate_verdict([result])
         self.assertFalse(passed)
 
@@ -230,7 +189,6 @@ class RoundLoop(unittest.TestCase):
     def test_unreadable_engine_is_skip(self):
         result, _ = _run(v_engine.check_round_loop, "http://e", None)
         self.assertIs(result.status, v_model.Status.SKIP_UNAVAILABLE)
-
 
 
 MACHINES = [
@@ -252,8 +210,6 @@ def _state(comp_dir, payload):
 
 
 class PlantCoverage(unittest.TestCase):
-# D2: the gate must fail CLOSED when coverage was never recorded.
-
     def test_missing_state_file_fails(self):
         tmp, comp_dir = _comp_dir()
         self.addCleanup(tmp.cleanup)
@@ -265,8 +221,7 @@ class PlantCoverage(unittest.TestCase):
 
 
     def test_a_corrupt_document_refuses(self):
-        # The document holds this competition's secrets and VM ownership: an unreadable one
-        # is a hard refusal, not "no state recorded".
+        # The document holds this competition's secrets and VM ownership: an unreadable one is a hard refusal, not "no state recorded".
         tmp, comp_dir = _comp_dir()
         self.addCleanup(tmp.cleanup)
         estate_state.state_path(comp_dir).write_text("{not json")
@@ -276,13 +231,6 @@ class PlantCoverage(unittest.TestCase):
 
 
     def test_superseded_tally_history_does_not_gate_a_clean_record(self):
-    # A record exists and is clean: the merged tally is history, not state.
-#
-    #         caught live: seven ad-* plants failed in the pre-promotion pre-domain
-    #         stage, the post-domain final pass replanted them green (clearing the record),
-    #         and the merged tally still listed the pre-domain failures — the gate stayed red
-    #         forever on entries a later pass had already fixed. The record side fixed this
-    #         for records (stale-entry clearing); this is the tally twin.
         tmp, comp_dir = _comp_dir()
         self.addCleanup(tmp.cleanup)
         _state(comp_dir, {"plant_coverage_failed": {},
@@ -311,7 +259,6 @@ class PlantCoverage(unittest.TestCase):
         self.assertIn("never recorded", out)
 
     def test_stale_failure_entry_is_filtered(self):
-    # D8: a failure for a config no longer in `configurations` must not fail.
         tmp, comp_dir = _comp_dir()
         self.addCleanup(tmp.cleanup)
         _state(comp_dir, {"plant_coverage_failed": {"web01-team104": ["legacy-config"]},
@@ -337,14 +284,7 @@ class PlantCoverage(unittest.TestCase):
         self.assertIs(result.status, v_model.Status.PASS)
 
 
-
-
-
-
 class Degradations(unittest.TestCase):
-# D9: the tolerated-failure ledger is the deploy's named-cause record, and the only
-#     consumer of it is this gate. Absent is not clean (same fail-closed rule as coverage).
-
     def test_absent_ledger_fails_closed(self):
         tmp, comp_dir = _comp_dir()
         self.addCleanup(tmp.cleanup)
@@ -373,15 +313,12 @@ class Degradations(unittest.TestCase):
         self.assertFalse(passed)
 
 
-
 PACKET_PROFILE = {"credentials": {"out_of_scope": ["scorebot", "blackteam"]}}
 LINUX_BOXES = [{"name": "web01", "ip": "192.168.104.5", "os": "ubuntu"}]
 CTX = {"ssh_key_path": "/k", "scoring_engine_ip": "10.0.0.1", "vm_username": "u"}
 
 
 class PacketAccounts(unittest.TestCase):
-# D3: unprovable out-of-scope accounts are a SKIP, never a pass.
-
     def test_ssh_dead_is_skip(self):
         with patch.object(v_context, "ssh_via_gateway",
                           side_effect=v_model.CheckError("ssh: connect refused")):
@@ -391,8 +328,6 @@ class PacketAccounts(unittest.TestCase):
         self.assertIn("SKIP", out)
         _, passed = v_verdict.gate_verdict([result])
         self.assertFalse(passed)
-
-
 
     def test_missing_account_fails(self):
         with patch.object(v_context, "ssh_via_gateway",
@@ -407,7 +342,6 @@ class PacketAccounts(unittest.TestCase):
         self.assertIs(result.status, v_model.Status.SKIP_UNAVAILABLE)
 
     def test_every_team_gets_probed_not_just_the_first(self):
-        # A second team whose decoy accounts were never planted used to pass on team1's probe.
         two_teams = [{"name": "web01-team104", "ip": "192.168.104.5", "os": "ubuntu"},
                      {"name": "web01-team105", "ip": "192.168.105.5", "os": "ubuntu"}]
         seen = []
@@ -437,7 +371,6 @@ class PacketAccounts(unittest.TestCase):
         self.assertIn("web01-team105", out)
 
 
-
 SURVIVAL_BOXES = [
     {"name": "web01-team104", "ip": "192.168.104.5", "configurations": ["suid-find"]},
     {"name": "web01-team105", "ip": "192.168.105.5", "configurations": ["suid-find"]},
@@ -447,8 +380,6 @@ ABSENT_OUT = "-rwxr-xr-x 1 root root 12345 /usr/bin/find\n"
 
 
 class MisconfigSurvival(unittest.TestCase):
-# D3 (all-unknown SKIP) and D4 (absent-everywhere had no branch).
-
     def _run_with_outputs(self, outputs_by_ip):
         def fake(ctx, ip, cmd, timeout=60):
             value = outputs_by_ip.get(ip)
@@ -459,17 +390,11 @@ class MisconfigSurvival(unittest.TestCase):
             with tempfile.TemporaryDirectory() as d:
                 return _run(v_misconfig.check_misconfig, CTX, SURVIVAL_BOXES, Path(d))
 
-
-
-
-
     def test_a_single_team_unconfirmed_fails(self):
         with tempfile.TemporaryDirectory() as d, \
                 patch.object(v_context, "ssh_via_gateway", return_value=_proc(0, ABSENT_OUT)):
             result, _ = _run(v_misconfig.check_misconfig, CTX, SURVIVAL_BOXES[:1], Path(d))
         self.assertIs(result.status, v_model.Status.FAIL)
-
-
 
 
 FORWARD_OK = "-A FORWARD -s 192.168.0.0/16 -d 192.168.0.0/16 -j DROP\n"
@@ -481,8 +406,6 @@ ISO_BOXES = [
 
 
 class IsolationDecisionTable(unittest.TestCase):
-# D5: "blocked" must be reachable-but-for-the-rule, not just any RC!=0.
-
     def _run(self, *, rule=FORWARD_OK, forward_rc=0, engine_exc=None,
              cross="blocked", cross_exc=None, internet="ok", liveness="live",
              teams=TEAMS, boxes=ISO_BOXES):
@@ -554,25 +477,17 @@ class IsolationDecisionTable(unittest.TestCase):
         self.assertIn("blocked as expected", out)
 
     def test_team_without_identifier_does_not_crash(self):
-    # The old `t["identifier"]` KeyError took the whole verifier down.
         result, _ = self._run(teams={"team1": {}, "team2": {"identifier": 105}})
         self.assertIs(result.status, v_model.Status.PASS)
 
 
     def test_rule_must_cover_derived_subnets(self):
-    # A per-subnet rule doesn't isolate every pair; the old literal check would
-    #         also have missed a renumbered range entirely.
         result, _ = self._run(
             rule="-A FORWARD -s 192.168.104.0/24 -d 192.168.105.0/24 -j DROP\n")
         self.assertIs(result.status, v_model.Status.FAIL)
 
 
-
-
 class TriStateVerdict(unittest.TestCase):
-# D6: GateResult is the single source of truth for SUMMARY + exit code.
-
-
     def test_skip_is_not_passing(self):
         results = [v_model.gate_pass("a"), v_model.gate_skip("b")]
         gate, passed = v_verdict.gate_verdict(results)
@@ -583,7 +498,7 @@ class TriStateVerdict(unittest.TestCase):
         results = [v_model.gate_pass("a"), v_model.gate_skip("b")]
         gate, passed = v_verdict.gate_verdict(results, ["b"])
         self.assertTrue(passed)
-        self.assertEqual(gate["b"], False)  # freeze still refuses on a waived gate
+        self.assertEqual(gate["b"], False)
 
     def test_fail_is_never_waivable(self):
         results = [v_model.gate_fail("isolation")]
@@ -596,27 +511,14 @@ class TriStateVerdict(unittest.TestCase):
         self.assertNotIn("b", gate)
 
 
-
-
-
 class RedTeamsReachability(unittest.TestCase):
-# --red-teams all: red must reach EVERY team, not just one box.
-#
-#     a scale soak: routed red01 could not reach any satellite team box
-#     (15/15 cred_sprays "unreachable over SSH", 0 footholds) and half the range was
-#     never attacked. `--red-identity` proved red's source address on a single box, so
-#     a whole-node routing failure still reported PASS. This gate is the missing one,
-#     and it is what must fail BEFORE T0 rather than at T+40.
-
     CTX = {"ssh_key_path": "/tmp/key"}
 
     def _boxes(self, *teams):
-    # One box per (identifier, last-octet) pair, like nakon-config machines.
         return [{"name": f"box-{ident}-{last}", "ip": f"192.168.{ident}.{last}"}
                 for ident, last in teams]
 
     def _run(self, boxes, reachable, calls=None):
-    # `reachable` = set of IPs red01 can dial; every other probe returns rc=1.
         def fake_run(cmd, **kw):
             target = cmd[-1].split("/dev/tcp/")[1].split("/")[0]
             if calls is not None:
@@ -628,7 +530,6 @@ class RedTeamsReachability(unittest.TestCase):
 
 
     def test_one_unreachable_team_fails_even_if_the_rest_are_fine(self):
-        # This is the soak's exact shape: engine-node teams fine, satellite teams dead.
         boxes = self._boxes((221, 2), (225, 2))
         res = self._run(boxes, {"192.168.221.2"})
         self.assertIs(res.status, v_model.Status.FAIL)
@@ -639,7 +540,7 @@ class RedTeamsReachability(unittest.TestCase):
                  {"name": "c"}]
         res = self._run(boxes, {"192.168.221.2"})
         self.assertIs(res.status, v_model.Status.PASS)
-        self.assertIn("1 teams", res.detail)  # only the usable one is proven
+        self.assertIn("1 teams", res.detail)
 
     def test_no_ip_bearing_boxes_is_a_skip_never_a_pass(self):
         res = self._run([{"name": "a", "ip": ""}], set())
@@ -654,16 +555,12 @@ class RedTeamsReachability(unittest.TestCase):
         self.assertEqual(calls, ["192.168.221.2", "192.168.221.3"])
 
     def test_ssh_spawn_failure_is_a_skip_not_a_fail(self):
-        # Unprovable is SKIP in this file's discipline: an operator without a red01
-        # ssh key must not read as "routing is broken".
         with patch.object(subprocess, "run", side_effect=OSError("no ssh")):
             res = v_red.check_red_teams(self.CTX, self._boxes((221, 2)), "10.0.0.196")
         self.assertIs(res.status, v_model.Status.SKIP_UNAVAILABLE)
 
 
 class MainSummaryWiring(unittest.TestCase):
-# D6 end-to-end: main's SUMMARY and exit code are both derived from the results.
-
     def _comp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -691,8 +588,6 @@ class MainSummaryWiring(unittest.TestCase):
                          return_value=v_model.gate_pass("degradations")),
             patch.object(v_domains, "check_domains",
                          return_value=v_model.gate_skip("domains", gating=False)),
-            # The entry point refuses without the ambient estate identity (every lifecycle
-            # path needs it); this harness exercises the gates, not the refusal.
             patch.dict(os.environ, {"TEZ_PROXMOX_ENDPOINT": "https://pve.invalid:8006"}),
             patch.object(sys, "argv",
                          ["verify-competition.py", str(comp_dir), "--engine-ip",
@@ -715,11 +610,8 @@ class MainSummaryWiring(unittest.TestCase):
         self.assertIn("RESULT: FAIL", out)
 
 
-
 class StateDocumentMissing(unittest.TestCase):
     def test_missing_document_names_the_workspace_not_a_binary(self):
-        """A workspace with no deploy state must say so: naming a missing binary sent a queue
-        verify hunting a PATH bug instead of the real cause (caught live)."""
         with tempfile.TemporaryDirectory() as td:
             with self.assertRaises(v_model.CheckError) as raised:
                 v_context.read_estate_ctx(Path(td))
@@ -731,11 +623,6 @@ if __name__ == "__main__":
 
 
 class RemoteAccessSnatRetry(unittest.TestCase):
-    """The SNAT rule is re-asserted every 30s because a tailscaled rebind drops it, so the
-    gate must sample past one cycle instead of reporting a self-healing range FAIL (live
-    caught live: the rule read present, then MISSING 3 samples running, then
-    present again — the same range, minutes apart)."""
-
     def _check(self, samples):
         import verifier.remote_access as v_ra
         calls = {"n": 0}
@@ -773,11 +660,6 @@ class RemoteAccessSnatRetry(unittest.TestCase):
 
 
 class HeldRangeWithoutPreflight(HeldRangePins):
-    # This Quotient build serves no /api/engine/preflight (404), so a held range's fallback
-    # is unavailable — the pins are unknowable, not missing. FAIL here red-flagged a healthy
-    # prepared range before its first start (live 2026-12-04: sliver-practice-4box verify
-    # reported all 10 pins missing on a range that was correctly held).
-
     def test_a_range_that_never_started_skips_the_pin_gate(self):
         session = _Session([{"ID": 1, "Name": "team1"}], {"1": None, "preflight": None,
                                                           "engine": {"competition_started": False}})
@@ -798,8 +680,6 @@ class HeldRangeWithoutPreflight(HeldRangePins):
 
 
 class BlueToRedIsolationProbe(unittest.TestCase):
-    """F-044: verify must probe blue -> red01 (mgmt + red segment), not only red -> teams."""
-
     def _probe(self, replies):
         calls = []
 
@@ -814,7 +694,7 @@ class BlueToRedIsolationProbe(unittest.TestCase):
 
     def test_both_addresses_blocked_with_a_live_egress_is_a_pass(self):
         verdict, detail, calls = self._probe(
-            [(0, "RC=1"), (0, "RC=124"), (0, "RC=0")])    # mgmt, red segment, control
+            [(0, "RC=1"), (0, "RC=124"), (0, "RC=0")])
         self.assertIs(verdict, True, detail)
         self.assertEqual(len(calls), 3)
         self.assertIn("10.0.0.241", detail)
@@ -830,7 +710,6 @@ class BlueToRedIsolationProbe(unittest.TestCase):
         self.assertIs(verdict, False)
 
     def test_blocked_without_an_egress_control_is_unproven(self):
-        # Blocked could be a dead from-box: no PASS without an egress control.
         verdict, _detail, _ = self._probe([(0, "RC=1"), (0, "RC=1"), (1, "")])
         self.assertIsNone(verdict)
 

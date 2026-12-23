@@ -7,9 +7,7 @@ from common.comp_paths import comps_root
 REPO = Path(__file__).resolve().parent.parent
 
 
-# {} when unresolvable: the raw octet beats inventing a name from another lineup
 def _boxes_candidates(run_dir):
-    """Every place this run's boxes.json may live, best guess first."""
     run_dir = Path(run_dir).resolve()
     name = run_dir.name
     comps = comps_root()
@@ -19,7 +17,6 @@ def _boxes_candidates(run_dir):
         cands.append(Path(*run_dir.parts[:i]) / "boxes.json")
     cands.append(comps / name / "boxes.json")
     if comps.is_dir():
-        # run dirs are often suffixed ("comp-run2"): longest matching comp name wins
         prefixes = sorted((p for p in comps.iterdir()
                            if p.is_dir() and name.startswith(p.name)),
                           key=lambda p: len(p.name), reverse=True)
@@ -58,11 +55,8 @@ def windows_octets(run_dir):
 TEAM_IDENTIFIERS = {}
 
 
+# Team keys -> identifiers, so a label never guesses `octet - 100`; {} when unresolvable.
 def load_teams(run_dir):
-    """The comp's team keys -> identifiers, so a label never guesses `octet - 100`.
-
-    Returns the mapping for the caller to pass to `host_label`; `{}` when unresolvable.
-    """
     run_dir = Path(run_dir).resolve()
     for cand in _boxes_candidates(run_dir):
         teams_path = cand.parent / "teams.json"
@@ -89,7 +83,6 @@ def host_label(ip, labels=None, teams=None):
         if key:
             team, name = str(key).removeprefix("team"), host
         elif 100 < int(octets[2]) < 200:
-            # No teams.json to consult (an archived run): the 101+i convention beats a bare
-            # octet. Real identifiers always win when the lineup is there.
+            # No teams.json (archived run): the 101+i convention beats a bare octet.
             team = str(int(octets[2]) - 100)
     return f"{team}:{name}" if team else host

@@ -1,5 +1,3 @@
-"""Post-plant service fixups (mysql/postfix/dovecot/...) and credlist re-ensure."""
-
 import base64
 import json
 import re
@@ -12,9 +10,6 @@ from estate import config
 
 
 class _ServiceFixup(NamedTuple):
-# One conditional block of the service-hardening script. `triggers` are the catalog config
-# names that select it; the aliasing reproduces the pre-refactor if-chain's deliberate drift.
-
     name: str
     triggers: tuple[str, ...]
     lines: tuple[str, ...] = ()
@@ -34,8 +29,6 @@ def _chpasswd_line(username, password):
 
 
 def _credlist_account_lines(creds):
-# One generator, two call sites (prologue + postfix); the duplicate pair that stays in the
-# emitted lines is part of the captured golden.
     lines = []
     for username, password in creds.items():
         lines.append(f"sudo useradd -m -s /bin/bash {username} 2>/dev/null || true")
@@ -96,9 +89,7 @@ def _dovecot_fixup(creds):
         "# Dovecot: enable plaintext auth, create mail dirs",
         "sudo sed -i 's/^#*disable_plaintext_auth.*/disable_plaintext_auth = no/' /etc/dovecot/conf.d/10-auth.conf 2>/dev/null || true",
         "sudo dovecot --version 2>/dev/null | grep -qE '^(2\\.[4-9]|[3-9]\\.)' && "
-        # 2.4 makes this fatal while ssl is required ("has no effect with ssl=required"),
-        # and the distro default there is ssl=required — the lone cleartext line left
-        # dovecot dead and port 143 closed on both mail boxes (run-e1d455bf-run19's gate).
+        # dovecot 2.4 makes this fatal while ssl is required ("has no effect with ssl=required"), and the distro default there is ssl=required — the lone cleartext line left dovecot dead and port 143 closed.
         "sudo bash -c \"printf 'auth_allow_cleartext = yes\\nssl = no\\n' > "
         "/etc/dovecot/conf.d/99-allow-plaintext.conf\" || true",
     ]
@@ -114,12 +105,9 @@ def _dovecot_fixup(creds):
     return lines
 
 
-# Keyed by canonical group name. SERVICE_FIXUP_ORDER is the emission order and is OUTPUT: a
-# box pinned `bind` gets the named.conf block before the bind9 options block. Never merge the two.
+# Keyed by canonical group name. SERVICE_FIXUP_ORDER is the emission order and is OUTPUT: a box pinned `bind` gets the named.conf block before the bind9 options block. Never merge the two.
 SERVICE_FIXUPS: dict[str, _ServiceFixup] = {
     "apache": _ServiceFixup("apache", ("apache", "httpd"), lines=(
-        # The dnf/yum branches install+start but never touch distro defaults: fedora httpd
-        # serves an empty docroot and named listens on 127.0.0.1 behind systemd-resolved.
         "if [ -d /var/www/html ] && [ ! -f /var/www/html/index.html ]; then "
         "echo '<html><body>tz</body></html>' | sudo tee /var/www/html/index.html >/dev/null; fi || true",
         # Emitted, not a Python comment: this line is part of the generated script.
@@ -161,8 +149,7 @@ SERVICE_FIXUPS: dict[str, _ServiceFixup] = {
     "dovecot": _ServiceFixup("dovecot", ("dovecot", "imap"), build=_dovecot_fixup),
     "bind9": _ServiceFixup("bind9", ("bind", "named", "dns"), lines=(
         "# Bind9: allow queries from anywhere",
-        # The plant declares zone "localhost" in named.conf.local and Ubuntu's default-zones
-        # already declares it, so named refuses to start on the duplicate; the stripped copy is the fix.
+        # The plant declares zone "localhost" in named.conf.local and Ubuntu's default-zones already declares it, so named refuses to start on the duplicate; the stripped copy is the fix.
         "sudo python3 -c \"import re; p='/etc/bind/named.conf.local'; \""
         "\"s=open(p).read(); \""
         "\"open(p,'w').write(re.sub(r'zone \\\"localhost\\\" \\{[^}]*\\};\\\\n?', '', s))\""
@@ -232,7 +219,6 @@ SERVICE_FIXUPS: dict[str, _ServiceFixup] = {
     )),
 }
 
-# Emission order, preserved from the pre-refactor if-chain (output depends on it).
 SERVICE_FIXUP_ORDER: tuple[str, ...] = (
     "apache", "bind_named_conf", "mysql", "postfix", "nginx",
     "vsftpd", "dovecot", "bind9", "telnet", "splunk",
@@ -240,8 +226,7 @@ SERVICE_FIXUP_ORDER: tuple[str, ...] = (
 
 
 def service_fixup_script(services, creds):
-# PURE by design so tests compare it byte for byte against a golden captured from the
-# pre-refactor code — the script runs on live boxes. Block order comes from SERVICE_FIXUP_ORDER.
+# PURE by design: tests compare the output byte for byte against a captured golden — the script runs on live boxes. Block order comes from SERVICE_FIXUP_ORDER.
     names = [s if isinstance(s, str) else s.get("name") for s in services]
 
     lines = ["#!/bin/bash", "set -e", ""]
@@ -287,9 +272,6 @@ def service_fixup_script(services, creds):
         "sudo rm -f /etc/apt/apt.conf.d/99-range-no-proxy",
     ])
 
-    # Prove each scored pin has a listener: the installs above end in `|| true` (a box may
-    # lack the package, or the engine's apt proxy may be wedged), and a pin that never comes
-    # up otherwise stays invisible until an event refuses to start.
     for service in services:
         if not isinstance(service, dict) or not service.get("port"):
             continue
@@ -309,7 +291,6 @@ def fix_services_on_boxes(comp_dir, targets, ctx, box_creds):
     print("  Hardening services on all team boxes...")
     box_services = json.loads((comp_dir / "box_services.json").read_text())
 
-    # Script construction is pure string building and stays serial; per-box execution runs concurrently.
     scripts = [(t, service_fixup_script(box_services.get(t["box_name"], []), box_creds))
                for t in targets]
 
@@ -329,9 +310,6 @@ def fix_services_on_boxes(comp_dir, targets, ctx, box_creds):
                                       user=ctx.get("box_username", "ubuntu"))
             if result.returncode != 0:
                 if (ctx or {}).get("platform") == "gcp":
-                    # No guest-agent channel on gcp (the PVE dial can only fail):
-                    # the SSH retry IS the fallback — the first dial races the
-                    # post-snapshot reboot of the box.
                     retry = ssh_via_gateway(ctx, ip, deploy_cmd, timeout=120,
                                              user=ctx.get("box_username", "ubuntu"))
                     with PRINT_LOCK:
@@ -347,8 +325,6 @@ def fix_services_on_boxes(comp_dir, targets, ctx, box_creds):
                 vmid = t["vmid"]
                 root_script = re.sub(r"\bsudo ", "", script_content)
                 try:
-                    # Detached: this script restarts several services and can outlive the
-                    # agent channel's 120s budget; the guest-side log is the evidence.
                     res = guest_agent_exec_detached(
                         t.get("node") or default_node, vmid, root_script,
                         f"/tmp/tz-harden-{vmid}.log", timeout=900)
@@ -379,8 +355,7 @@ def fix_services_on_boxes(comp_dir, targets, ctx, box_creds):
 
 
 def mysql_credlist_reensure_script(cred_items):
-# Tolerates the post-plant client/server TLS mismatch (final-stage flags disable server TLS
-# while the stock client insists on it) — hence the --skip-ssl fallbacks.
+# Tolerates the post-plant client/server TLS mismatch (final-stage flags disable server TLS while the stock client insists on it) — hence the --skip-ssl fallbacks.
     lines = ["#!/bin/bash", "set -e", ""]
     lines.append("cat > /tmp/tz-credlist.sql << 'SQLEOF'")
     for username, password in cred_items:
@@ -399,7 +374,6 @@ def mysql_credlist_reensure_script(cred_items):
 
 
 def reensure_mysql_credlist_users(comp_dir, targets, ctx, box_creds):
-# The mysql final-stage plants rebuild the auth tables and drop the pre-plant credlist accounts.
     cred_items = list(box_creds.items())
     box_services = json.loads((comp_dir / "box_services.json").read_text())
 

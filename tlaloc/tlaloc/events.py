@@ -1,5 +1,3 @@
-"""The append-only audit log (events.jsonl): every decision record carries its reason."""
-
 import json
 import traceback
 from pathlib import Path
@@ -45,7 +43,6 @@ class EventLog:
                   source=source, duration_s=round(duration_s, 2))
 
     def error(self, where, exc):
-        # Full traceback, not just "type: message" — the consecutive-error breaker needs readable detail.
         self.emit("error", where=where, error=f"{type(exc).__name__}: {exc}",
                   traceback=traceback.format_exc())
 

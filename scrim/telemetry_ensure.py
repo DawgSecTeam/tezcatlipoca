@@ -1,5 +1,3 @@
-"""Run per-comp `telemetry.ensure.sh` while red is stopped before pre-T0 verify."""
-
 import os
 from pathlib import Path
 

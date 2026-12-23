@@ -1,10 +1,3 @@
-"""The prepared probe must not turn its own transient failure into a refused restore.
-
-A rollback reboots every VM. A Windows guest agent needs a while after that boot, and a single
-read against it answers "unreachable:HTTPError" for a box that is coming up fine — compared with
-the reference, that refused a range that had been restored (live: cde-2026 ftp01, run-11fe6541).
-"""
-
 import sys
 import unittest
 from pathlib import Path

@@ -1,11 +1,3 @@
-"""Unbooted-DC golden contract: stage configs and golden build/convert for DC roles.
-
-A DC-role box gets NO golden machine (its otherwise golden-stage configs ride the
-per-team pre-domain stage, still pre-domain), and its golden is a FULL clone of the
-generalized base converted without ever booting — a dead prior attempt is destroyed
-and recloned, never reused, and a selective rebuild touches only unconverted slots.
-All Proxmox/Nakon boundaries are mocked; no API calls."""
-
 import json
 import sys
 import tempfile
@@ -80,13 +72,9 @@ class BuildGoldenSetTests(unittest.TestCase):
                     vmid = int(path.split("/")[-2])
                     where = {t["vmid"]: t for t in golden_ops.golden_targets(
                         1000, TEAMS, boxes)}[vmid]
-                    # The canonical writer, not a copy of its format: the marker is
-                    # "tezcatlipoca-clone " + comp_tag(name), and comp_tag slugs the name
-                    # (a directory with "_" would not match a hardcoded "comp-%s").
                     cfg = {"description": golden_ops.clone_marker(
                         golden_ops.competition_name(comp_dir))}
                     if not placed:
-                        # an interrupted clone: base image's NIC, our marker, no placement PUT
                         return {"data": {**cfg, "net0": "e1000=AA:BB,bridge=vmbr0"}}
                     return {"data": {**cfg, "net0": f"virtio=AA:BB,bridge={where['bridge']}",
                                      "ipconfig0": f"ip={where['ip']}/24,gw={where['gateway']}"}}
@@ -95,8 +83,6 @@ class BuildGoldenSetTests(unittest.TestCase):
             p_api = stack.enter_context(patch.object(golden_ops, "proxmox_api",
                                                      side_effect=_api))
             if source is not None:
-                # What the reused golden's stamp reports; the default (unset) leaves it a mock,
-                # which reads as provenance-never-recorded.
                 stack.enter_context(patch.object(golden_ops, "golden_source_of",
                                                  return_value=source))
             stack.enter_context(patch.object(
@@ -180,9 +166,6 @@ class BuildGoldenSetTests(unittest.TestCase):
 
 
     def test_a_booted_golden_with_no_pre_plant_point_is_not_a_golden(self):
-        # Cancelled mid-bootstrap (run-f49df7ec): the VM exists, answers the guest agent and
-        # carries the right base — and has no `tz-base`, so its plant never ran. Reusing it
-        # bought a connectivity failure 20 minutes into the next deploy.
         web_only = [BOXES[1]]
         result, ctx = self._build({1150: True}, {}, {"web01": "h-web01"}, set(),
                                   boxes=web_only, snapshots={1150: set()}, source=956)
@@ -201,8 +184,6 @@ class BuildGoldenSetTests(unittest.TestCase):
         ctx.destroy.assert_not_called()
 
     def test_a_golden_never_placed_on_the_range_bridge_is_recloned(self):
-        # A clone that died before the placement PUT keeps the base image's NIC on vmbr0, so the
-        # in-guest bootstrap addresses a NIC in the wrong L2 and port 22 stays unreachable.
         web_only = [BOXES[1]]
         _result, ctx = self._build({1150: True}, {}, {"web01": "h-web01"}, set(),
                                    boxes=web_only, snapshots={1150: {golden_ops.SNAP_BASE}},
@@ -213,8 +194,6 @@ class BuildGoldenSetTests(unittest.TestCase):
                           "an unplaced leftover wears the base image's tags — its clone marker is the proof")
 
     def test_box_ssh_gets_more_than_thirty_seconds(self):
-        """A jump-hosted SSH to a freshly booted golden outlasted 30 s and aborted the
-        whole build in phase 4 (live 2026-10-17, run-efb1944f)."""
         hashes = {"dc01": "h1", "web01": "h-web01"}
         _result, ctx = self._build({}, {}, hashes, {"dc01"})
         clean = [c for c in ctx.ssh.call_args_list if "cloud-init clean" in c.args[2]]

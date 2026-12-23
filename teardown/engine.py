@@ -1,5 +1,3 @@
-"""TeardownEngine: gates → journal → steps → verify_clean()."""
-
 import os
 import time
 from dataclasses import dataclass, field
@@ -57,8 +55,7 @@ class TeardownEngine:
         if self.ctx.comp_dir:
             from scrim import lock_ops
             holder = lock_ops.lock_holder(self.ctx.comp_dir)
-            # In-process teardown from the owning scrim itself holds its own pid; refuse
-            # any other process so a concurrent destroy cannot erase a live event.
+            # Refuse any other process so a concurrent destroy cannot erase a live event.
             if holder and holder.get("pid") != os.getpid():
                 from infra.ownership import Refusal
                 raise Refusal(
@@ -111,8 +108,6 @@ class TeardownEngine:
         inv.invalidate()
         problems, notes = [], []
 
-        # a step that refused means the estate was not fully processed, whatever the
-        # current listing says
         if results is not None:
             failed = [r for r in results if r.status == "failed"]
             if failed:
@@ -129,13 +124,11 @@ class TeardownEngine:
         import providers
         platform = providers.platform_from_state(self.ctx.comp_dir)
         if platform == providers.GCP:
-            # Verify cleanliness against GCP label listings; PVE inventory does not cover GCP resources.
             from providers.gcp import pipeline as gcp_pipeline
             problems += gcp_pipeline.standing_owned(
                 self.ctx.ownership.comp, self.ctx.ownership.run_id, full=self.ctx.full)
         else:
-            # The deploy's recorded node(s) are the verified scope. A teardown scoped anywhere
-            # else must not read as clean with the range intact (F-063).
+            # The deploy's recorded node(s) are the verified scope; a teardown scoped elsewhere must not read as clean with the range intact.
             from teardown.machinery import recorded_nodes
             for node in sorted(recorded_nodes(self.ctx.comp_dir) - set(inv.nodes())):
                 problems.append(f"the deploy recorded resources on {node}, which this "
@@ -153,7 +146,6 @@ class TeardownEngine:
                 notes.append(f"templates kept for THIS competition's next run: "
                              f"{v.get('name')} (vmid {v['vmid']}) on {node}")
 
-        # 3. foreign survivors are named, never touched
         for node, v in inv.comp_tagged(self.ctx.ownership.comp):
             tags = parse_vm_tags(v.get("tags"))
             if set(self.ctx.ownership.tags) <= tags:
@@ -165,8 +157,7 @@ class TeardownEngine:
                 notes.append(f"competition-tagged, carries no run tag: "
                              f"{v.get('name')} (vmid {v['vmid']}) on {node}")
 
-        # 4. the clone window: a tagless VM carrying this competition's exact clone marker is an
-        # interrupted clone the tag sweep can never claim — it is NOT clean (F-059).
+        # A tagless VM carrying this competition's exact clone marker is an interrupted clone the tag sweep can never claim — NOT clean.
         for node, v, error in inv.marker_only(self.ctx.ownership):
             if error:
                 problems.append(f"could not read untagged vmid {v['vmid']} on {node} "
@@ -178,8 +169,7 @@ class TeardownEngine:
                                 f"clone marker with no run tags — reclaim it by redeploying "
                                 f"this competition or by hand on the node")
 
-        # 5. bridges carry no tags; only the run's comment proves ownership, and nothing else
-        # would ever report one left by the bridge-create crash window (F-082).
+        # Bridges carry no tags; only the run's comment proves ownership.
         from infra.ownership import bridge_owned_by
         for node in inv.nodes():
             bridges = inv.bridges(node)
@@ -237,7 +227,6 @@ class TeardownEngine:
                 problems.append("no artifact folder for this run — evidence was not "
                                 "archived before destruction")
             else:
-                # a note, never a problem: a wedged box must not hold a destroy hostage
                 from artifacts_lib.collect import load_collection
                 from artifacts_lib.constants import LOST
                 lost = [f"{t.get('name')}/{f.get('want')} ({f.get('status')})"

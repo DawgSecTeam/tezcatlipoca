@@ -1,12 +1,3 @@
-"""The c3rberus OPERATOR — an agented red player driving the platform over its API.
-
-The realistic-competition piece: tlaloc keeps its autonomous campaign, and this
-operator behaves like the human red team that runs C3rberus at a real CDE — reads
-its scoreboard, sees what blue remediated, re-plants, escalates. It runs on the
-driver host exactly like a blue agent (opencode, per-cycle workdir) and talks to
-red01 ONLY through the platform's HTTP API: the same surface a real operator has.
-"""
-
 import json
 import re
 import subprocess
@@ -62,9 +53,6 @@ def _wd(args):
 
 
 def stage_operator(args, comp, run_dir):
-    """Build the operator workdir from the seed document stage() left. Returns the
-    summary dict (event_run spawns the feed on it) or None when the platform was
-    not part of this deploy."""
     from red import c3rberus_ops
     if not c3rberus_ops.selected(comp):
         return None
@@ -144,8 +132,6 @@ OPENCODE_CFG = """{
 
 
 def red_feed_loop(args, stop, t0, first_delay=240.0):
-    """The operator's cycle cadence: same clock discipline as blue feeds (the platform's
-    scheduler covers dwell; cycles are decisions, not polling)."""
     import os
     import socket
     wd = _wd(args)
@@ -154,7 +140,7 @@ def red_feed_loop(args, stop, t0, first_delay=240.0):
     if stop.is_set():
         return
     base_url = args.blue_base_url
-    lock = threading.Lock()          # red runs its own lane on the shared gateway
+    lock = threading.Lock()
     while not stop.is_set() and (time.time() - t0) < (args.duration_min - 2) * 60:
         started = time.time()
         elapsed = int((time.time() - t0) / 60)
@@ -164,7 +150,7 @@ def red_feed_loop(args, stop, t0, first_delay=240.0):
             (home / sub).mkdir(parents=True, exist_ok=True)
         svc_cfg = home / "config" / "opencode"
         svc_cfg.mkdir(parents=True, exist_ok=True)
-        with socket.socket() as sock:                    # fresh port, as blues do
+        with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             svc_cfg.joinpath("service.json").write_text(
                 json.dumps({"port": sock.getsockname()[1]}))
@@ -195,15 +181,13 @@ def red_feed_loop(args, stop, t0, first_delay=240.0):
                 f.write(f"\n===== cycle T+{elapsed} rc={r.returncode} =====\n{out[-2000:]}\n")
             log(f"red-c3rberus cycle T+{elapsed} rc={r.returncode}")
         except subprocess.TimeoutExpired as exc:
-            # A cap timeout costs one cycle, not the red-operator thread.
             blue_agent.write_cycle_timeout(wd, elapsed,
                                            window=getattr(exc, "reason", "") == "window")
             log(f"red-c3rberus cycle T+{elapsed} TIMED OUT"
                 f"{' at the event window' if getattr(exc, 'reason', '') == 'window' else ' at the cycle cap'}")
         except Exception as e:                                   # noqa: BLE001
-            log(f"red-c3rberus feed error: {e}")                  # never fatal
+            log(f"red-c3rberus feed error: {e}")
         took = time.time() - started
-        # slower than blue's 8-min heartbeat: the platform's own 5-min scheduler covers
-        # dwell, and an operator cycle is a handful of API calls, not box-by-box triage
+        # Slower than blue's heartbeat: the platform's own scheduler covers dwell.
         stop.wait(min(900, max(120, int(core.CYCLE_TARGET_PERIOD * 1.5) - took)))
     stop.wait()

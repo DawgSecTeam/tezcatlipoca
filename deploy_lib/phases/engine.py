@@ -1,6 +1,3 @@
-"""Phases 2 and 3: the engine, its template/image lifecycle and bridges, then per-deploy engine prep."""
-
-
 import providers
 
 from common.constants import DEFAULT_ENGINE_MGMT_GW
@@ -33,9 +30,6 @@ def ensure_engine_template(ctx):
 
 
 def build_satellite_jumps(ctx, apply_ctx):
-# fail-loud: nothing downstream (golden plants, nakon, scoring) works without the engine -> jump -> satellite-bridge paths.
-    # A satellite team's gateway is its jump, so the jump needs the C2 callback DNAT to carry
-    # a payload's check-in to red01 (phase 7 would otherwise install it only on the engine).
     from common.utils import stages_red
     from red import c3rberus_ops, gaia_ops, sliver_ops
     callback_port = gaia_ops.c2_plan(ctx.comp_dir)["callback_port"]
@@ -63,12 +57,10 @@ def build_satellite_jumps(ctx, apply_ctx):
 
 
 def phase2_engine_template(ctx):
-# the checkpoint and the engine-context read stay in the caller (deploy), in that order: a
-# phase-2 resume still needs the coordinates; a run dying between them must leave last_phase 2.
+# the checkpoint and the engine-context read stay in the caller (deploy), in that order: a phase-2 resume still needs the coordinates; a run dying between them must leave last_phase 2.
     if ctx.from_phase > 2:
         print("[2/8] Skipped (resume) — not re-creating the engine.")
         return
-    # Print the phase 2 banner before the template build so logs and dashboard track the right phase.
     print("[2/8] Building the engine template, then the team bridges and the scoring engine "
           "(team boxes come in phase 4)...")
     ensure_engine_template(ctx)
@@ -78,7 +70,6 @@ def phase2_engine_template(ctx):
         create_engine_and_bridges(ctx)
 
     apply_ctx = ctx.tf_ctx = engine_context(ctx)
-    # Fresh engine VM => new host key; drop any stale pin so accept-new re-pins it.
     forget_engine_host_key(apply_ctx["scoring_engine_ip"])
     with timed(ctx.comp_dir, 2, "wait_engine_ssh", apply_ctx["scoring_engine_ip"]):
         if wait_for_ssh(apply_ctx["ssh_key_path"], apply_ctx["vm_username"],

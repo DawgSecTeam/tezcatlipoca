@@ -22,8 +22,7 @@ from scrim.core import log
 
 
 LOCAL_BLUE_CTX = 60000
-# A cycle is watched in short slices so the event deadline can abort it: a cycle that ignored stop
-# for the rest of its CYCLE_TIMEOUT would keep the driver alive past the supervisor's window.
+# Poll in short slices so the event deadline can abort a cycle mid-wait.
 CYCLE_POLL_SEC = 1.0
 
 
@@ -39,8 +38,7 @@ def local_endpoint_n_ctx(base_url, timeout=5):
         return None
 
 
-# opencode's own prompt is ~20k tokens: advertising more context than the endpoint really
-# has makes opencode self-compact fatally. Unreadable /props only warns.
+# Advertising more context than the endpoint really has makes opencode self-compact fatally.
 def assert_local_ctx(base_url):
     n_ctx = local_endpoint_n_ctx(base_url)
     if n_ctx is None:
@@ -52,21 +50,11 @@ def assert_local_ctx(base_url):
 
 
 def credlist_literal(box_creds):
-    """`CREDLIST=(...)` for scrim.env: a bash array of quoted "user:password" pairs.
-
-    A bash ARRAY — the helpers iterate "${CREDLIST[@]}", and ";"-separated entries inside `( )`
-    are a syntax error that breaks every helper at `source ./scrim.env`.
-    """
+    """Bash array for scrim.env; semicolon-separated entries inside ( ) are a syntax error."""
     return "(" + " ".join(shlex.quote(f"{u}:{pw}") for u, pw in box_creds.items()) + ")"
 
 
 def assert_model_served(base_url, model):
-    """Refuse unless the endpoint advertises `model`.
-
-    A backend name sent to the gateway (`k2-horizon-7b` vs the group `k2`) staged fine and
-    then every blue cycle died rc=1 `Invalid model name` — an empty room discovered after T0.
-    Fail closed: an unreadable or empty model list is not proof the model is served.
-    """
     import json
     import urllib.request
     request = urllib.request.Request(f"{base_url.rstrip('/')}/models",
@@ -93,11 +81,6 @@ def assert_model_served(base_url, model):
 
 
 def preflight_blue_models(args):
-    """Refuse any (endpoint, model) pair the endpoints do not serve, before blue workdirs exist.
-
-    The red model rides the same gateway and is probed too: it was only checked for
-    reachability after staging, so a bad red model id surfaced mid-event.
-    """
     seen = set()
     for n in range(1, args.teams + 1):
         base_url, blue_model = endpoints.blue_ep(args, n)
@@ -110,9 +93,6 @@ def preflight_blue_models(args):
         assert_model_served(*red_pair)
 
 
-# The blue kit real CDE defenders carry: configured via knobs.blue_kit_repo / TEZ_BLUE_KIT_REPO.
-# blue-kit/ (the engine's vendored subset) stages regardless — the clone is additive, and
-# a dead or unconfigured git host degrades cleanly to the vendored kit.
 QUETZALCOATL_REPO = ""
 
 
@@ -120,7 +100,7 @@ def _stage_quetzalcoatl(wd):
     from estate import config as estate_config
     dest = Path(wd) / "quetzalcoatl"
     if dest.exists():
-        return True          # resume: the kit was staged by an earlier pass
+        return True
     url = (os.environ.get("TEZ_BLUE_KIT_REPO")
            or estate_config.active().knobs.blue_kit_repo
            or QUETZALCOATL_REPO)
@@ -136,7 +116,6 @@ def _stage_quetzalcoatl(wd):
 
 
 def _stage_agent_key(wd, creds):
-    """Copy the deploy key inside the workdir so it stays accessible inside the sandbox."""
     key_copy = Path(wd) / ".scrim-key"
     src = Path(creds["KEY_PATH"])
     if src.resolve() != key_copy.resolve():
@@ -157,8 +136,7 @@ def stage_blues(args, comp, run_dir, creds, t0):
         wd.mkdir(parents=True, exist_ok=True)
         (wd / "submissions").mkdir(exist_ok=True)
         key_copy = _stage_agent_key(wd, creds)
-        # Keep the team cookie jar inside the workdir: bwrap masks the run dir, so a jar
-        # under run_dir/.jars would break qlogin, myscore, score.py, and submit-inject.
+        # Jar stays inside the workdir: bwrap masks the run dir, breaking qlogin/myscore/score.py.
         jar_copy = Path(wd) / ".quotient.jar"
         jar_copy.touch(exist_ok=True)
         jar_copy.chmod(0o600)
@@ -179,9 +157,6 @@ def stage_blues(args, comp, run_dir, creds, t0):
             p.write_text(body)
             p.chmod(0o755)
         core.shutil_copy(comp / "packet.md", wd / "packet.md")
-        # The competition's hardening kit, staged into every workdir: blue gets the tools
-        # the estate's own operators run. The kit lives in the engine tree (blue-kit/),
-        # not the comp dir, so one checkout ships one toolkit to every comp.
         kit_src = Path(core.REPO) / "blue-kit"
         if kit_src.is_dir():
             core.shutil_copytree(kit_src, wd / "blue-kit")
@@ -198,22 +173,17 @@ def stage_blues(args, comp, run_dir, creds, t0):
             blue_helpers.OPENCODE_PROJECT_CFG
             .replace("{PROVIDER_KEY}", endpoints.provider_key(base_url))
             .replace("{BASE_URL}", base_url)
-            # a public entry names its own key env; only an operator-side endpoint gets
-            # the literal "local" (llama.cpp ignores the header entirely)
             .replace("{API_KEY_FIELD}", ("{env:%s}" % key_env) if key_env else "local")
             .replace("{MODEL_ID}", blue_model)
             .replace("{CTX}", str(LOCAL_BLUE_CTX) if local_blue else "120000")
             .replace("{OUT}", "4000" if local_blue else "16000")
             .replace("{EFFORT}", "" if local_blue else endpoints.effort_json(args.reasoning_effort)))
         log(f"blue workdir team{n} ready ({blue_model} @ {base_url})")
-    # Blue's identity and where its deliverables live, recorded while the workdirs are made:
-    # teardown must not have to guess workdir names to collect them (INV5).
+    # Record blue identity now: teardown must not guess workdir names (INV5).
     test_folder.record_blue_agents(args, run_dir)
 
 
 class CycleTimeout(subprocess.TimeoutExpired):
-    """A cycle cut by its own cap, or one the event window cut; only the cap gates."""
-
     def __init__(self, cmd, timeout, reason):
         super().__init__(cmd, timeout)
         self.reason = reason
@@ -223,7 +193,6 @@ SANDBOX_ENV = "TEZ_BLUE_SANDBOX"
 
 
 def _data_root(*paths):
-    """The estate data root (the ancestor every run lives under), when the tree is one."""
     for raw in paths:
         try:
             resolved = Path(raw).resolve()
@@ -249,7 +218,6 @@ def _sandbox_etc_ssh(wd):
 
 
 def sandbox_argv(wd, run_dir):
-    """bwrap prefix exposing only the cycle workdir while keeping network shared."""
     if os.environ.get(SANDBOX_ENV) == "0":
         return []
     bwrap = shutil.which("bwrap")
@@ -258,13 +226,10 @@ def sandbox_argv(wd, run_dir):
             f"{SANDBOX_ENV} is not '0' but bwrap is not on PATH — refusing to run a blue "
             "cycle unsandboxed (install bubblewrap, or set " f"{SANDBOX_ENV}=0 deliberately)")
     home = Path.home().resolve()
-    # bwrap resolves its bind sources against ITS cwd, and the cycle runs with cwd=wd: a
-    # relative wd (a relative --comp-dir) made every bind source unresolvable and blue cycled
-    # rc=1 for the whole event (run30).
+    # bwrap resolves bind sources against its own cwd, so wd must be absolute.
     wd = Path(wd).resolve()
     wd_resolved = wd
-    # Mask the entire operator $HOME (hiding ~/dev, ~/tez-dashboard-data, ~/tez-run-archive,
-    # ~/.ssh, ~/.tezcatlipoca, etc.), plus any estate root living outside $HOME.
+    # Mask the operator $HOME and any estate root outside it (sandbox containment).
     masks = [home]
     root = _data_root(run_dir, core.REPO)
     extras = [root] if root is not None else [Path(run_dir).parent, Path(core.REPO), Path(core.REPO).parent]
@@ -275,8 +240,7 @@ def sandbox_argv(wd, run_dir):
             resolved = Path(path)
         if resolved != home and home not in resolved.parents:
             masks.append(resolved)
-    # --uid 0: our uid maps to root inside, so files we own read as root-owned (ssh's
-    # config check) and the agent's own writes stay ours outside.
+    # --uid 0: our uid maps to root inside, so ssh's ownership check passes.
     argv = [bwrap, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc",
             "--tmpfs", "/tmp", "--uid", "0", "--gid", "0",
             "--ro-bind", str(_sandbox_etc_ssh(wd)), "/etc/ssh"]
@@ -284,7 +248,6 @@ def sandbox_argv(wd, run_dir):
         if Path(mask) == wd_resolved:
             continue
         argv += ["--tmpfs", str(mask)]
-    # Re-expose only the opencode binary directory read-only when it lives inside $HOME.
     opencode_bin = shutil.which("opencode")
     if opencode_bin:
         bin_dir = Path(opencode_bin).resolve().parent
@@ -296,11 +259,8 @@ def sandbox_argv(wd, run_dir):
 def _opencode_run(args, prompt, wd, env, stop=None, ep=None, cap=None):
     m = re.search(r"team(\d+)$", wd.name)
     n_team = int(m.group(1)) if m else 1
-    # ep lets the red operator reuse this runner with the RED model on the same gateway
     base_url, blue_model = ep or endpoints.blue_ep(args, n_team)
-    # subprocess cwd= does not update $PWD and opencode resolves its project (and thus
-    # the per-workdir opencode.jsonc defining the scrim-llm provider) from $PWD; it also
-    # needs a shell parent to survive — see docs/scrim-harness.md.
+    # opencode resolves its project from $PWD, which subprocess cwd= does not update.
     child_env = {**env, "PWD": str(wd), "CYCLE_PROMPT": prompt}
     run_dir = getattr(args, "run_dir", None) or wd.parent
     argv = sandbox_argv(wd, run_dir) + [
@@ -320,8 +280,6 @@ def _opencode_run(args, prompt, wd, env, stop=None, ep=None, cap=None):
                 timeout=min(CYCLE_POLL_SEC, max(0.05, deadline - time.time())))
             return subprocess.CompletedProcess(proc.args, proc.returncode, out, err)
         except subprocess.TimeoutExpired:
-            # a retried communicate loses no output (documented Popen behavior); the cycle
-            # ends on its own budget OR on the event deadline, whichever comes first
             if time.time() >= deadline or (stop is not None and stop.is_set()):
                 if stop is not None and stop.is_set():
                     reason = "window"
@@ -330,12 +288,9 @@ def _opencode_run(args, prompt, wd, env, stop=None, ep=None, cap=None):
                 else:
                     reason = "cap"
                 break
-    # opencode leaves a server grandchild holding the pipes; killing only the direct child made
-    # subprocess.run block for that grandchild's lifetime. bash is the session leader
-    # (start_new_session), so killpg takes the whole tree.
+    # killpg: opencode leaves a server grandchild holding the pipes open.
     with contextlib.suppress(ProcessLookupError):
         os.killpg(proc.pid, signal.SIGKILL)
-    # Reap opencode's `serve --service` grandchild (which starts its own session) before draining pipes.
     _reap_managed_servers(child_env.get("HOME", ""), wd)
     out, err = proc.communicate()
     try:
@@ -348,7 +303,6 @@ def _opencode_run(args, prompt, wd, env, stop=None, ep=None, cap=None):
 
 
 def _reap_managed_servers(home, wd=None):
-    """SIGKILL leftover `opencode serve --service` processes matched by HOME or cycle cwd."""
     if not home and not wd:
         return
     for p in Path("/proc").iterdir():
@@ -397,15 +351,12 @@ def blue_feed_loop(n, args, creds, t0, stop, llm_lock, first_delay=0.0):
             (home / sub).mkdir(parents=True, exist_ok=True)
         svc_cfg = home / "config" / "opencode"
         svc_cfg.mkdir(parents=True, exist_ok=True)
-        # Fresh OS-assigned port every cycle: a fixed 49370+n collides with any orphaned
-        # opencode service left by an earlier run/team on this host.
+        # OS-assigned port each cycle: a fixed port collides with orphaned opencode services.
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             svc_port = sock.getsockname()[1]
         (svc_cfg / "service.json").write_text(json.dumps({"port": svc_port}))
-        # The child is an unattended model with an auto-approved shell. Handing it the driver's
-        # environment hands it the Proxmox token and the dashboard bearer; only the OS/terminal
-        # variables and the one provider key it needs cross the boundary.
+        # Safety: never hand the child the driver's env (Proxmox token, dashboard bearer).
         _KEEP = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TERM", "SHELL",
                  "TMPDIR", "USER", "LOGNAME")
         env = {name: os.environ[name] for name in _KEEP if name in os.environ}
@@ -413,8 +364,6 @@ def blue_feed_loop(n, args, creds, t0, stop, llm_lock, first_delay=0.0):
                     "XDG_CONFIG_HOME": str(home / "config"),
                     "XDG_CACHE_HOME": str(home / "cache")})
         try:
-            # the same key the workdir's config asks opencode for, exported where opencode
-            # reads env ({env:...} in opencode.jsonc resolves against this process)
             _base_url, _ = endpoints.blue_ep(args, n)
             _key_env = endpoints.key_env_name(_base_url) or "OPENROUTER_API_KEY"
             env[_key_env] = endpoints.api_key(_base_url)
@@ -445,8 +394,6 @@ def blue_feed_loop(n, args, creds, t0, stop, llm_lock, first_delay=0.0):
             log(f"blue-team{n} cycle T+{elapsed} rc={r.returncode}")
         except subprocess.TimeoutExpired as exc:
             reason = getattr(exc, "reason", "")
-            # An inject cut is a deadline, not a slow cycle: the gate reads "(window)"
-            # and must not count it against the timeout budget.
             window = reason in ("window", "inject")
             write_cycle_timeout(wd, elapsed, window=window)
             where = {"window": " at the event window",
@@ -458,16 +405,9 @@ def blue_feed_loop(n, args, creds, t0, stop, llm_lock, first_delay=0.0):
         took = time.time() - started
         stop.wait(min(600, max(30, core.CYCLE_TARGET_PERIOD - took)))
 
-    # Stay alive until the supervisor stops us so it doesn't report a dead worker.
     stop.wait()
 
 def finalize_blue_narratives(args):
-    """Write a blue narrative for every team that ran, whatever its cycles did. Never raises.
-
-    opencode only writes REPORT.md when a cycle ends with judgement to record, so a timed-out,
-    crashed or never-started cycle left a blue side that really ran with a stub report. This
-    narrative is the harness's own record and says so in its first line.
-    """
     run_dir = Path(getattr(args, "run_dir", None) or ".")
     for n in range(1, (getattr(args, "teams", 0) or 0) + 1):
         wd = run_dir / f"blue-team{n}"
@@ -514,20 +454,16 @@ def finalize_blue_narratives(args):
             log(f"WARNING: could not write blue-team{n} REPORT.md: {e}")
 
 
-# the rehearsal gate finds this string and nothing else, so a timeout that skips it passes
-# silently; a window cut carries its reason, so the gate can ignore it (it is not a slow cycle).
+# The rehearsal gate greps this exact string; a window cut carries its reason.
 def write_cycle_timeout(wd, elapsed, *, window=False):
     with (Path(wd) / "feed.log").open("a") as f:
         f.write(f"\n===== cycle T+{elapsed} TIMEOUT{' (window)' if window else ''} =====\n")
 
 
-# One lock acquisition per attempt: wrapping the attempt AND its retry held the lock for up to
-# 2 x CYCLE_TIMEOUT and starved every other team of a whole cycle on the shared endpoint. The
-# retry is skipped once stop is set, so teardown is never held up by a doomed second attempt.
+# One lock acquisition per attempt; holding it across the retry starved every other team.
 def run_cycle_with_retry(args, prompt, wd, env, llm_lock, stop, team=None, ep=None,
                          cap=None):
     who = team if team is not None else "?"
-    # ep/cap are only passed through when set: test doubles patch the base signature
     kw = {}
     if ep is not None:
         kw["ep"] = ep
@@ -543,13 +479,6 @@ def run_cycle_with_retry(args, prompt, wd, env, llm_lock, stop, team=None, ep=No
 
 
 def inject_deadline_cap(args, creds, n):
-    """Shrink this cycle so it ends early enough to write and submit a closing inject.
-
-    Two teams lost inject windows by starting a full-cap cycle minutes before the
-    close (51 s late once, never got a cycle the other time). The agent still has to
-    submit during the cycle; the cap only guarantees it is not still working when
-    the window shuts.
-    """
     cap = getattr(args, "cycle_timeout", None) or core.CYCLE_TIMEOUT
     close_in = inject_sync.next_close_in_min(creds, f"team{n}")
     if close_in is None:

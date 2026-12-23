@@ -1,9 +1,3 @@
-"""The prepared-point fingerprint: parsers over transcripts, and the reset's claim measured.
-
-The transcripts below are shaped like the real output of the probes (red01's split-brain boot is
-the case that cost a round), so the parsers are pinned against what a reboot actually reports.
-"""
-
 import json
 import sys
 import tempfile
@@ -19,8 +13,6 @@ from prepared import fingerprint as fp  # noqa: E402
 
 PORTS = {"daemon_port": "31337", "server": [5353, 8080, 8443, 8888, 51820]}
 
-# What the build-only server winning the boot race looks like: mTLS owned by the :31338 daemon,
-# dns and wg restored by neither.
 SPLIT_BOOT = """\
 tlaloc.service                           disabled enabled
 sliver.service                           enabled  enabled
@@ -55,8 +47,7 @@ class Parsers(unittest.TestCase):
         self.assertEqual(fp.parse_ports("22\n80\n443\n22\n"), [22, 80, 443])
 
     def test_the_dynamic_range_is_not_range_state(self):
-        # Windows' RPC endpoint mapper rebinds these every boot; an implant's listener is not
-        # in the range, so a survivor is still reported.
+        # Windows' RPC endpoint mapper rebinds these every boot; an implant listener is not in the range
         self.assertEqual(fp.parse_ports("135\n49167\n8888\n"), [135, 8888])
 
     def test_ownership_is_the_daemon_not_the_pid(self):
@@ -69,8 +60,6 @@ class Parsers(unittest.TestCase):
     def test_a_clean_boot_puts_every_transport_on_the_main_server(self):
         state = fp.parse_red_state(CLEAN_BOOT, PORTS)
         self.assertEqual(set(state["listeners"].values()), {"main"})
-        # The STATE column, not the preset: an installed-and-held tlaloc reads disabled/enabled,
-        # and the preset never moves.
         self.assertEqual(state["units"]["sliver.service"], "enabled")
         self.assertEqual(state["units"]["tlaloc.service"], "disabled")
         self.assertEqual(state["units"]["sliver-build-1.service"], "disabled")
@@ -156,8 +145,7 @@ class CaptureAndCompare(unittest.TestCase):
         self.assertEqual(fp.compare(ref, now), [])
 
     def test_a_vm_definition_keeps_only_what_the_range_is(self):
-        # `vmgenid` moves on every start by design, so a reset's reboot changes it — reporting
-        # it as a range that moved is how the first reset of a clean range refused.
+        # vmgenid moves on every start by design, so a reset's reboot changes it — not a range delta
         cfg = {"name": "c", "vmid": 1721, "cores": 2, "net0": "virtio,bridge=vmbr152",
                "vmgenid": "11111111-2222-3333-4444-555555555555", "digest": "abc",
                "lock": None, "template": 0}
@@ -168,16 +156,13 @@ class CaptureAndCompare(unittest.TestCase):
                          {"cores": 2, "net0": "virtio,bridge=vmbr152", "vmid": 1721})
 
     def test_the_engine_probe_asks_each_chain_in_its_own_table(self):
-        # `iptables -S RANGE-RED-DNAT` without `-t nat` answers "no chain": the nat rules read
-        # as absent while installed, which is how a reset would refuse a clean range.
+        # iptables -S without -t nat answers "no chain" for nat rules, so they read as absent while installed
         self.assertIn("iptables -t nat -S RANGE-RED-DNAT", fp._ENGINE_RULES)
         self.assertIn("iptables -t nat -S RANGE-RED-SNAT", fp._ENGINE_RULES)
         self.assertIn("iptables -t filter -S RANGE-RED-FWD", fp._ENGINE_RULES)
         self.assertNotIn("iptables -S RANGE-RED-DNAT", fp._ENGINE_RULES)
 
     def test_check_waits_for_the_engines_timer_to_reassert_the_rules(self):
-        # Kernel chains are rebuilt by the on-disk timer 35 s after the reset's boot: a read
-        # taken before it fires is not a delta, it is early.
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         rules = {"RANGE-RED-DNAT": True}
@@ -200,8 +185,6 @@ class CaptureAndCompare(unittest.TestCase):
         self.assertGreater(len(seen), 1, "the engine must be re-read, not judged on one look")
 
     def test_a_reference_from_an_older_probe_is_refiled_not_compared(self):
-        # Probe 1 asked for the DNAT chain in the filter table, so its reference has no nat
-        # rules. That is the instrument growing, not the range moving.
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         ref = {"vms": {}, "boxes": {}, "engine": {"rules": []}, "red01": {}, "probe": 1}
@@ -219,8 +202,6 @@ class CaptureAndCompare(unittest.TestCase):
             self.assertEqual(fp.check(tmp.name), [])
 
     def test_an_old_probe_still_measures_every_other_class(self):
-        # Only the rules class is re-recorded: a box that came back with another port set is
-        # still a delta, however old the reference is.
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         ref = {"vms": {}, "boxes": {"team1-web01": [22, 80]}, "engine": {"rules": []},
@@ -237,8 +218,7 @@ class CaptureAndCompare(unittest.TestCase):
         self.assertIn("team1-web01", deltas[1], deltas)
 
     def test_check_refuses_to_rebaseline_a_range_with_no_reference(self):
-        # A missing reference means the restore cannot be attested; silently recording the
-        # post-rollback state as the new reference made "restored" unverifiable.
+        # A missing reference means the restore cannot be attested — never silently rebaseline
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         with mock.patch.object(fp, "spec", lambda comp_dir: _spec(comp_dir)), \
@@ -248,8 +228,6 @@ class CaptureAndCompare(unittest.TestCase):
             self.assertFalse((Path(tmp.name) / fp.REFERENCE).exists())
 
     def test_a_gcp_range_is_not_measured_through_pve_channels(self):
-        # On GCP, spec() sets vms=[] and probes boxes/engine over gateway SSH rather than
-        # calling proxmox_api or guest_agent_exec_* with the GCE zone as a PVE node.
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         comp = Path(tmp.name)
@@ -278,7 +256,6 @@ class CaptureAndCompare(unittest.TestCase):
             self.assertEqual(recorded["boxes"], {"team1-web01": [22, 80]})
             self.assertEqual(recorded["engine"], {"rules": ["-N RANGE-RED-DNAT"]})
             self.assertEqual(fp.check(comp), [])
-
 
 
 if __name__ == "__main__":

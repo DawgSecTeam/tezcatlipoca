@@ -1,10 +1,4 @@
-"""Orphan reclaim (teardown/orphan_ops.py): a run whose comp dir is gone, reclaimed by tag.
-
-What is pinned here is the blast radius, not the plumbing: only VMs carrying the exact
-{tezcatlipoca, comp-<comp>, <run>} set are addressed, a same-comp VM from another run is a note,
-templates need the explicit flag, and the reclaim refuses outright when a comp dir still owns the
-run. Offline: the Proxmox API and the destroy primitive are faked.
-"""
+# Blast radius: only the exact {tezcatlipoca, comp-<comp>, <run>} tag set is addressed; another run's VM is a note; templates need the explicit flag; a live comp dir refuses.
 
 import json
 import os
@@ -25,8 +19,6 @@ from estate import state as estate_state  # noqa: E402
 
 
 class FakeNode:
-# The node's VMs; a patched destroy removes the vmid so the reclaim's own re-list sees it gone.
-
     def __init__(self, vms, bridges=None):
         self.vms = {int(v["vmid"]): dict(v) for v in vms}
         self.bridges = dict(bridges or {})
@@ -52,8 +44,6 @@ def _comp_dir(root, name, run_id):
 
 class Reclaim(unittest.TestCase):
     def setUp(self):
-        # The reclaim reports its result to the dashboard: hold the environment to what each
-        # test sets so an ambient handoff can never dial out from the suite.
         self._env = mock.patch.dict(os.environ)
         self._env.start()
         self.addCleanup(self._env.stop)
@@ -69,7 +59,6 @@ class Reclaim(unittest.TestCase):
         ])
         self.calls = []
         self._patches = [
-            # no frozen record can live in the suite's ambient comps farm
             mock.patch("common.comp_paths.visible_comps_roots", return_value=[]),
             mock.patch.object(orphan_ops, "proxmox_api", self.fake),
             mock.patch.object(orphan_ops, "destroy_vm_if_exists", self._destroy),
@@ -135,7 +124,7 @@ class Reclaim(unittest.TestCase):
             "vmbr0": "",
             "vmbr101": bridge_comment("comp", "run-aaaa1111", "team 101"),
             "vmbr102": bridge_comment("other", "run-cccc3333", "team 102"),
-            "vmbr103": "Quotient team 103 — isolated, no uplink",   # uncommented ownership
+            "vmbr103": "Quotient team 103 — isolated, no uplink",
         }
         result = self._reclaim()
         self.assertEqual(result["bridges"], ["vmbr101"])
@@ -155,7 +144,6 @@ class Reclaim(unittest.TestCase):
         self.assertIn("destroy-competition.py --comp-dir", str(ctx.exception))
 
     def _retire_call(self, response):
-        # The reclaim with a configured handoff; returns (result, requests.request mock, log lines).
         out = []
         with mock.patch.dict(os.environ, {"TEZ_DASHBOARD_HOST": "dash.local",
                                           "TEZ_DASHBOARD_TOKENS": "engine=sekrit"}):
@@ -179,11 +167,7 @@ class Reclaim(unittest.TestCase):
         self.assertEqual([d["vmid"] for d in result["destroyed"]], [100])
         self.assertTrue(any("retired /ws" in line for line in out), out)
 
-
-
-
     def test_a_leftover_is_not_retired(self):
-        # A destroy that failed leaves the range in place, so the board must keep showing it.
         self.fake.vms[100] = vm(100, "engine", "tezcatlipoca;comp-comp;run-aaaa1111")
         self._patches.append(mock.patch.object(
             orphan_ops, "destroy_vm_if_exists", lambda *a, **k: None))
@@ -195,11 +179,7 @@ class Reclaim(unittest.TestCase):
         call.assert_not_called()
 
 
-
-
 class Cli(unittest.TestCase):
-# destroy-competition.py --orphan-*: the pairing/tag checks and the report, without a node.
-
     @classmethod
     def setUpClass(cls):
         import importlib.util

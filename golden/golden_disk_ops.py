@@ -1,5 +1,3 @@
-"""Golden root-disk sizing and in-guest root filesystem expansion."""
-
 import re
 import time
 
@@ -11,7 +9,6 @@ from common.utils import record_degradation
 _SIZE_TO_GB = {"": 1 / 1024 ** 3, "K": 1 / 1024 ** 2, "M": 1 / 1024, "G": 1, "T": 1024}
 
 
-# Parsed from the config: the clone inherits the template's size verbatim, with no other record.
 def _root_disk_gb(cfg):
     for key in sorted(k for k in cfg
                       if k.startswith(("scsi", "virtio", "sata", "ide"))):
@@ -24,8 +21,6 @@ def _root_disk_gb(cfg):
     return None, 0
 
 
-# The create path only sizes team clones, so a big plant payload (splunk) can fill the
-# template-sized golden disk mid-build. Grow-only, and before start_vm.
 def ensure_golden_disk_size(node, vmid, disk_gb):
     if not disk_gb:
         return
@@ -44,8 +39,7 @@ def ensure_golden_disk_size(node, vmid, disk_gb):
 def expand_guest_root_disks(targets, ctx):
     from guests.root_disk_ops import grow_root_command
     for t in targets:
-        # Retried across the whole boot window: a fresh golden's SSH can be dark for minutes
-        # under load, and a skipped expansion dies later on ENOSPC.
+        # Retried across the whole boot window: a fresh golden's SSH can be dark for minutes under load, and a skipped expansion dies later on ENOSPC.
         r = None
         for attempt, backoff in enumerate((15, 30, 45, 60, 60, 60, 60, 60), 1):
             r = ssh_via_gateway(ctx, t["ip"], grow_root_command(),

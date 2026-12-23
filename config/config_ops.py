@@ -1,5 +1,3 @@
-"""Competition configuration: packet passwords, team identity/secrets, state writers."""
-
 import contextlib
 import json
 import os
@@ -15,8 +13,6 @@ from estate import config
 
 
 def load_packet_passwords(comp_dir):
-# Present when the deploy uses the packet's published credentials verbatim rather than
-# minting random ones (that IS the competition: teams rotate at minute zero).
     path = Path(comp_dir) / "passwords.json"
     if not path.exists():
         return None
@@ -40,8 +36,7 @@ def load_previous_competitions():
 
 
 def random_password():
-# 14 chars with a guaranteed upper+lower+digit+symbol, cmd/PS-quoting safe and URL-grammar
-# free (`#` silently truncates a postgres DSN; AD complexity rejects a digit-free password).
+# 14 chars with a guaranteed upper+lower+digit+symbol, cmd/PS-quoting safe and URL-grammar free (`#` silently truncates a postgres DSN; AD complexity rejects a digit-free password).
     pools = [string.ascii_uppercase, string.ascii_lowercase, string.digits, "!*_-+="]
     alphabet = "".join(pools)
     while True:
@@ -53,14 +48,10 @@ def random_password():
 def collect_teams(number_of_teams, engine_vmid=SCORING_ENGINE_VMID,
                   identifier_defaults=None, team_identifiers=None):
     teams = {}
-    # An explicit per-run list outranks the ambient config: two ranges of one competition on a
-    # shared node need different blocks.
     override = (team_identifiers or config.active().knobs.team_identifiers or "").strip()
     if override:
         ids = [s.strip() for s in override.split(",") if s.strip()]
         if len(ids) < number_of_teams:
-            # Padding must skip what the operator already named: `--team-identifiers 102`
-            # with two teams appended "102" again and refused as a duplicate.
             candidate = 101
             while len(ids) < number_of_teams:
                 value = str(candidate)
@@ -88,11 +79,7 @@ def collect_teams(number_of_teams, engine_vmid=SCORING_ENGINE_VMID,
             raise SystemExit(f"  ERROR: duplicate team identifier {identifier} — subnets/vmids would collide.")
         seen.add(identifier)
         base = 200 + int(identifier) * 10
-        # A team's vmid block must clear the engine's DERIVED slots too (engine template at
-        # +140, goldens at +150..+159): checking the engine alone put team2's first box vmid
-        # exactly on the engine template slot. Phase 1 treats all 10 slots per block.
-        # Jumps sit just below the engine template; red01 is one golden stride past the
-        # slot-0 band. Missing red01's slot let a team block land exactly on red01.
+        # A team's vmid block must clear the engine's DERIVED slots too (jumps below the engine template, engine template at +140, goldens at +150..+159, red01 one golden stride past the slot-0 band) — phase 1 treats all 10 slots per block.
         reserved = ({engine_vmid}
                     | set(range(engine_vmid + JUMP_VMID_OFFSET_LOW,
                                 engine_vmid + ENGINE_TEMPLATE_VMID_OFFSET))
@@ -114,7 +101,6 @@ def collect_teams(number_of_teams, engine_vmid=SCORING_ENGINE_VMID,
         password = random_password()
         teams[key] = {"identifier": identifier, "password": password}
     return teams
-
 
 
 def write_state(path, state):

@@ -24,8 +24,6 @@ from estate.engine_setup import engine_ctx  # noqa: E402
 
 
 def resync(comp_dir):
-# Proxmox's VM-destroy path drops that VM's ACL entries, so a rebuilt box loses its console
-# until this re-applies them; the PUTs are idempotent.
     state = estate_state.load_flat(comp_dir)
     teams = json.loads((comp_dir / "teams.json").read_text())
     boxes = json.loads((comp_dir / "boxes.json").read_text())
@@ -39,11 +37,8 @@ def resync(comp_dir):
                                            previous=previous)
     for p in problems:
         print(f"  WARNING: {p}")
-    # Iterate the MINTED tokens: a node that had no prior token (or a fresh workspace with
-    # no `previous` at all) must still trigger the reminder.
     if any(previous.get(k, {}).get("secret") != v.get("secret")
            for k, v in tokens.items()):
-        # PVE only shows a token's secret at creation: a re-created token makes portal.json stale.
         print("  NOTE: a console token was re-created — re-run "
               f"`create-competition.py --competition {competition_name(comp_dir)} --from-phase 8 --yes` "
               "so the portal picks up the new secret.")

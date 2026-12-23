@@ -1,9 +1,4 @@
-"""F-041: staged red intel (team/box/engine passwords) must be root-only 0600.
-
-`sudo -n tee` creates its target 0644 whatever the umask, so every staged intel file needs an
-explicit chmod in the same remote command — a non-root context on red01 (Mythic container,
-docker breakout, future service) could otherwise read the keys to the whole range.
-"""
+"""sudo -n tee creates its target 0644 whatever the umask, so staged intel needs an explicit chmod in the same command."""
 
 import sys
 import tempfile
@@ -64,7 +59,6 @@ class StageIntelModes(unittest.TestCase):
                                 for cmd in intel_tees), f"{name} not staged 0600")
 
     def test_the_payload_tar_stream_is_untouched(self):
-        # The binary tar already goes on stdin; only the intel tee chain grows a chmod.
         with tempfile.TemporaryDirectory() as tmp:
             seen = _staged_commands(_comp(tmp))
         self.assertTrue(any("/tmp/tlaloc-stage.tgz" in cmd for cmd in seen))

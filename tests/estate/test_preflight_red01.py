@@ -1,9 +1,3 @@
-"""red01's preflight gates: a reserved vmid/IP is refused when anything else holds it.
-
-red01 is a tezcatlipoca-owned VM, so the gate classifies an occupant by this
-run's tag set instead of a second checkout's marker.
-"""
-
 import sys
 import tempfile
 import unittest

@@ -1,5 +1,3 @@
-"""One definition of "the scoring loop is stopped": `engine/round_loop.py`, shared by verify's gate and the engine watchdog."""
-
 import base64
 import re
 import subprocess
@@ -26,8 +24,7 @@ def _engine(running=True, current=ZERO, started_min_ago=0, competition_started=T
     return payload
 
 
-# The signature these pin: an engine VM reboot restores containers but not the round loop — the
-# API reports not-paused, a Go zero current_round_time, and a stale last_round.StartTime.
+# Signature pinned: a reboot restores containers but not the round loop — not-paused, zero current_round_time, stale last_round.StartTime.
 class RoundLoopState(unittest.TestCase):
     def state(self, payload, **kw):
         return round_loop.round_loop_state(payload, now=NOW, **kw)["state"]
@@ -51,7 +48,6 @@ class RoundLoopState(unittest.TestCase):
                          round_loop.ADVANCING)
 
     def test_zero_time_with_a_fresh_start_is_only_pending(self):
-        # Delay+Jitter means a fresh deploy legitimately has no scored round yet.
         self.assertEqual(self.state(_engine(started_min_ago=1)), round_loop.PENDING)
 
     def test_zero_time_with_an_old_start_is_stale(self):
@@ -71,7 +67,6 @@ class RoundLoopState(unittest.TestCase):
         self.assertEqual(self.state(just_outside), round_loop.STALE)
 
     def test_a_missing_start_time_cannot_be_judged(self):
-        # An absent last round is not evidence of a stopped loop: stays ADVANCING.
         payload = {"running": True, "current_round_time": ZERO}
         self.assertEqual(self.state(payload), round_loop.ADVANCING)
 
@@ -122,10 +117,10 @@ class HealActions(unittest.TestCase):
     def test_every_non_stale_state_is_left_alone(self):
         current = (NOW - timedelta(seconds=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
         payloads = [
-            _engine(running=False, current=current, started_min_ago=600),   # PAUSED
-            _engine(started_min_ago=1),                                    # PENDING
-            _engine(current=current, started_min_ago=90),                  # ADVANCING
-            None, "nope", {},                                              # UNKNOWN
+            _engine(running=False, current=current, started_min_ago=600),
+            _engine(started_min_ago=1),
+            _engine(current=current, started_min_ago=90),
+            None, "nope", {},
         ]
         for payload in payloads:
             self.assertEqual(self.actions(payload), [])
@@ -192,10 +187,6 @@ if __name__ == "__main__":
 
 
 class GcpDockerEgressMask(unittest.TestCase):
-    """GCE's fabric drops egress whose source the NIC does not own: Quotient's
-    containerized checks need their team-bound egress SNATed as the engine
-    (live gcp-acc21: SMTP checks timed out while :25 answered from the host)."""
-
     def test_the_pair_is_gcp_only(self):
         from engine.engine_health_ops import gcp_docker_egress_pair
         self.assertEqual(gcp_docker_egress_pair("proxmox"), "")
@@ -230,13 +221,6 @@ class GcpDockerEgressMask(unittest.TestCase):
                 self.assertEqual(rule in script, platform == "gcp")
 
     def test_zero_start_time_is_not_a_2025_year_old_round(self):
-        """The Go zero time on last_round.StartTime must not become an age.
-
-        verifier/engine.py prints "last round {age_min:.0f} min ago". An unclamped zero value
-        is ~2025 years, which is 1,065,493,565 minutes — the number on a range page that sent
-        an operator hunting a round that never happened. A zero StartTime means no round has
-        completed, which is exactly what an absent value means.
-        """
         payload = {"running": True, "current_round_time": ZERO,
                    "last_round": {"ID": 0, "StartTime": ZERO}}
         verdict = round_loop.round_loop_state(payload, now=NOW)
@@ -245,7 +229,6 @@ class GcpDockerEgressMask(unittest.TestCase):
         self.assertNotEqual(verdict["age_seconds"], 1065493565 * 60, verdict)
 
     def test_a_real_start_time_still_ages(self):
-        """The clamp must not blind the stopped-loop detection."""
         payload = {"running": False, "current_round_time": ZERO,
                    "last_round": {"ID": 7, "StartTime": "2026-09-30T12:00:00Z"}}
         verdict = round_loop.round_loop_state(payload, now=NOW)

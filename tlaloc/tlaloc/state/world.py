@@ -9,14 +9,11 @@ from pathlib import Path
 from ..errors import StateError
 from .schema import SCHEMA, atomic_write, now_iso, parse_ts
 
-# A box can carry several implants of one kind: the unit/beacon id inside the
-# detail makes the artifact key per-instance.
 _UNIT_RE = re.compile(r"\(([\w.@-]+\.(?:service|timer|task))\)")
 _ID_RE = re.compile(r"id=(\S+)")
 
 
 def _artifact_family(artifact):
-    """The persist family of an artifact, matching policy._family_of."""
     return artifact.get("family") or (artifact.get("kind") or "").removeprefix("persist-")
 
 
@@ -27,8 +24,6 @@ def artifact_key(artifact):
 
 
 def _service_matches(a, b):
-    """Blue's scoreboard label (web01-http) never equals red's unit name (nginx): substring
-    either way, the same rule policy._service_matches uses."""
     a, b = str(a or "").lower(), str(b or "").lower()
     return bool(a and b) and (a in b or b in a)
 
@@ -134,7 +129,6 @@ class World:
         self.save()
 
     def add_cred(self, user, password, source, ip=None, key_path=None):
-        """key_path marks a private-key credential; consumers must prefer it over the password."""
         for cred in self._d["creds"]:
             if cred["user"] == user and cred.get("key_path", password) in (password, key_path):
                 if ip and ip not in cred["valid_on"]:
@@ -161,8 +155,6 @@ class World:
 
     def add_foothold(self, ip, user, password, kind, windows=False,
                      key_path=None, escalation=None):
-        """One foothold per IP, updated in place; escalation is dropped on a user
-        change so a fresh user foothold cannot keep a stale root label."""
         existing = self.foothold(ip)
         if existing and existing["user"] != user:
             escalation = None
@@ -241,8 +233,6 @@ class World:
         self.save()
 
     def add_artifact(self, ip, kind, detail, check_cmd=None, paths=None, **tags):
-        """`**tags` carries the effect's identifying fields; the re-plant logic
-        reads the persist `family` tag back (policy._family_of)."""
         rec = {"ip": ip, "kind": kind, "detail": detail, "check_cmd": check_cmd,
                "paths": list(paths or []), "planted_at": now_iso(),
                "last_ok": now_iso()}
@@ -254,7 +244,6 @@ class World:
         return len(self._d["artifacts"]) - 1
 
     def _retire_family(self, ip, family):
-        """Retire dead same-family instances on re-plant so they stop bidding; leave live ones alone."""
         dead = self.dead_artifacts()
         keep, retired = [], set()
         for art in self._d["artifacts"]:
@@ -289,14 +278,11 @@ class World:
                    target_service=None):
         rec = {"ip": ip, "service": service, "mode": mode, "at": now_iso()}
         if target_service:
-            # The effect may resolve the unit (splunk -> lighttpd); this keeps the name
-            # red aimed at so restore detection can match the scoreboard label.
+            # The effect may resolve the unit (splunk -> lighttpd); this keeps the name red aimed at so restore detection can match the scoreboard label.
             rec["target_service"] = target_service
         if port:
             rec["port"] = port
         if team:
-            # The report groups impacts by team; a target record only carries one
-            # once something happened to create it, so the count mostly read "?".
             rec["team"] = team
         if detail:
             rec["detail"] = detail
@@ -307,8 +293,7 @@ class World:
         return list(self._d["impacts"])
 
     def add_restore(self, effect, ip, service, recipe, secrets=None):
-        """`secrets` renders only into the 0600 organizer artifact, never the
-        secrets-free report."""
+        """`secrets` renders only into the 0600 organizer artifact, never the secrets-free report."""
         rec = {"effect": effect, "ip": ip, "service": service,
                "at": now_iso(), "recipe": recipe}
         if secrets:
@@ -340,11 +325,6 @@ class World:
         return list(self._d.get("blue_events", []))[-n:]
 
     def blue_events_for(self, ip=None, service=None):
-        """Every recorded blue restore, optionally filtered by box/service.
-
-        The rotation/verification logic needs the WHOLE history (what did blue
-        bring back after we killed it), not the last few rows the digest reads.
-        """
         out = []
         for e in self._d.get("blue_events", []):
             if ip is not None and e.get("ip") != ip:
@@ -392,12 +372,9 @@ class World:
     def callbacks(self):
         return dict(self._d["c2"])
 
-    # -- tallies ------------------------------------------------------------------
-
     FAILURE_WINDOW_MIN = 30
 
     def tally_failure(self, effect, ip, scope=None):
-        """Record a timestamped failure (optionally scoped to a service) so guards age out."""
         if not ip:
             return
         key = f"{effect}:{scope}" if scope else effect
@@ -411,7 +388,6 @@ class World:
         self.save()
 
     def failure_count(self, effect, ip, scope=None, within_min=None):
-        """Failures in the last `within_min` minutes (default FAILURE_WINDOW_MIN)."""
         key = f"{effect}:{scope}" if scope else effect
         rec = (self._d["targets"].get(ip, {}).get("fails", {}) or {}).get(key)
         if isinstance(rec, int):                      # legacy counter
@@ -434,8 +410,6 @@ class World:
         return dict(self.meta.get("reject_memory") or {})
 
     def mark_effect_unavailable(self, ip, effect, reason):
-        """A structural dead end (no such account exists, nothing to lock): stop offering
-        it. A plain failure is retried and decays; this is the box saying "never"."""
         rec = self._d["targets"].setdefault(ip, {})
         rec.setdefault("unavailable", {})[effect] = reason
         self.save()

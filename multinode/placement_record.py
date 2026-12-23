@@ -1,5 +1,3 @@
-"""The authoritative per-competition placement record: read/write, accessors, process-wide activation, and the vmid slot math derived from it."""
-
 import os
 
 from common.constants import ENGINE_TEMPLATE_VMID_OFFSET, GOLDEN_VMID_OFFSET, MAX_BOXES_PER_TEAM
@@ -9,8 +7,7 @@ from multinode.nodes_config import (JUMP_MGMT_IP_BASE, JUMP_VMID_OFFSET, NodeRec
 
 
 def read_placement(comp_dir):
-# A document from placement schema version 1 upgrades in memory only: read is not a write, and
-#     a teardown must not rewrite the document it opens. An unknown version is refused.
+# A document from placement schema version 1 upgrades in memory only: read is not a write, and a teardown must not rewrite the document it opens; an unknown version is refused
     from estate import state
     placement = state.EstateState.load(comp_dir).data.get("placement")
     if not placement:
@@ -49,8 +46,7 @@ def _upgrade_legacy(comp_dir, placement):
 
 def write_placement(comp_dir, placement):
     from estate import state
-    # Through the one serialized writer: a load→save here raced every other document writer
-    # between its read and its lock (F-008 family).
+    # Through the one serialized writer: a load→save here raced every other document writer between its read and its lock
     def _set(document):
         document.data["placement"] = placement
     state.update(comp_dir, _set)
@@ -62,8 +58,6 @@ def engine_template_vmid(engine_vmid):
 
 
 def mgmt_bridge_for(record=None):
-# The node's own bridge when its L2 is not vmbr0 (the .67 cyber range's is vmbr100), else
-#     the profile's.
     from estate import config
     if record is not None and record.mgmt_bridge:
         return record.mgmt_bridge
@@ -81,8 +75,7 @@ def _golden_vmids(placement):
 
 def record_placement_identities(comp_dir, placement, engine_mgmt_ip="", engine_mgmt_gw="",
                                 red01=None, *, persist=True):
-# Write every identity this run will create once, so preflight/resume/verify/teardown cannot
-#     disagree about a vmid.
+# Write every identity this run will create once, so preflight/resume/verify/teardown cannot disagree about a vmid
     placement["version"] = PLACEMENT_VERSION
     placement["engine_template_vmid"] = engine_template_vmid(placement["engine_vmid"])
     placement["golden_vmids"] = _golden_vmids(placement)
@@ -97,8 +90,6 @@ def record_placement_identities(comp_dir, placement, engine_mgmt_ip="", engine_m
 
 
 def write_red01_ip(comp_dir, placement, ip):
-# explicit_ip stays false: a selected address was proven free when chosen, unlike an
-#     operator's value.
     placement.setdefault("red01", {})["ip"] = ip
     placement["red01"]["explicit_ip"] = False
     write_placement(comp_dir, placement)
@@ -108,8 +99,7 @@ def write_red01_ip(comp_dir, placement, ip):
 def reserved_vmids(placement):
     from red.red01_ops import default_red_vmid
     engine_vmid = int(placement["engine_vmid"])
-    # The RECORDED red01 wins: a Compfile red01_vmid is not the derived default, and missing
-    # it let a team block collide with a red01 reserve preflight had already honoured.
+    # The RECORDED red01 wins: a Compfile red01_vmid is not the derived default, and missing it let a team block collide with a red01 reserve preflight had already honoured
     recorded_red = (placement.get("red01") or {}).get("vmid")
     reserved = {engine_vmid, engine_template_vmid(engine_vmid),
                 int(recorded_red) if recorded_red
@@ -122,7 +112,6 @@ def reserved_vmids(placement):
 
 
 def check_team_blocks(placement, teams):
-# collect_teams validates slot-0 bands only and runs before the slot count exists.
     reserved = reserved_vmids(placement)
     for key, team in teams.items():
         identifier = team["identifier"]
@@ -170,8 +159,6 @@ def activate_placement(placement):
     from infra.client import register_node_routes
     engine = engine_record(placement)
     restore = apply_node_env(engine)
-    # Keyed by PVE host name, not the nodes.json record name: every node-scoped API path
-    # uses /nodes/<pve-name>/...
     routes = {}
     for raw in placement["nodes"].values():
         rec = NodeRecord.from_json(raw)
@@ -194,8 +181,6 @@ def deactivate_placement(restore):
 
 
 def golden_vmid_for_slot(engine_vmid, slot, box_idx):
-# Slot 0 keeps engine_vmid+150+i; each satellite shifts one box-stride so the same box type
-#     can be a golden on several hosts (linked clones cannot cross nodes).
     return int(engine_vmid) + GOLDEN_VMID_OFFSET + slot * MAX_BOXES_PER_TEAM + box_idx
 
 
@@ -218,8 +203,6 @@ def golden_slot_span(engine_vmid, slot):
 
 
 def satellite_routes_for(placement):
-# One route per team subnet behind each satellite's jump: the engine's default gw blackholes
-#     the un-routed subnets. Re-asserted by a oneshot unit so an engine reboot keeps them.
     routes = []
     for sat in placement["satellites"]:
         anchor = sat.get("anchor_identifier")

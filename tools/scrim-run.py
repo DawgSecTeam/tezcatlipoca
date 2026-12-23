@@ -1,15 +1,4 @@
 #!/usr/bin/env python3
-"""Run the scrim harness from a prepared worktree.
-
-Prepares a worktree with `.env`, the estate SSH key, and `vendor/nakon`, prints what it used,
-then execs `run-agent-scrim.py` with the arguments you passed.
-
-    tools/scrim-run.py --ref fix/scrim-core-2h --competition scrim-one-light \\
-        --comp-dir /data/runs/run-x/comp --teams 2 --duration-min 30 --skip-deploy --keep-range
-
-Range runs still belong to the dashboard; this is the recovery/manual path.
-"""
-
 import argparse
 import os
 import shutil
@@ -37,7 +26,6 @@ def _env_file_value(path, key):
 
 
 def resolve(argv):
-    """Where everything comes from. Raises SystemExit naming the missing input."""
     ap = argparse.ArgumentParser(add_help=False)
     ap.add_argument("--ref", default="origin/main")
     ap.add_argument("--engine-repo", default=None)
@@ -57,9 +45,6 @@ def resolve(argv):
     if not str(env_file) or not env_file.is_file():
         raise SystemExit("no engine env file: pass --env-file or set TEZ_ENGINE_ENV_FILE "
                          "(the driver would start with no endpoint, node or token)")
-    # The estate key location is the dashboard's TEZ_ENGINE_PROXMOX_FILE (what the runner
-    # copies into every worktree); the engine's own TEZ_SSH_PRIVATE_KEY_PATH is relative to
-    # the checkout, so resolve it there.
     key_raw = (known.ssh_key or _env("TEZ_ENGINE_PROXMOX_FILE")
                or _env_file_value(env_file, "TEZ_SSH_PRIVATE_KEY_PATH") or "proxmox")
     key = Path(key_raw).expanduser()
@@ -83,7 +68,6 @@ def resolve(argv):
 
 
 def _rev(checkout, ref):
-    """The commit a ref names, trying it as given and then as origin/<ref>."""
     for candidate in (ref, f"origin/{ref}"):
         r = subprocess.run(["git", "-C", str(checkout), "rev-parse", "--verify",
                             f"{candidate}^{{commit}}"], capture_output=True, text=True)
@@ -93,7 +77,6 @@ def _rev(checkout, ref):
 
 
 def prepare(plan):
-    """Cut the worktree and install the four prerequisites."""
     wt = plan["worktree"]
     wt.parent.mkdir(parents=True, exist_ok=True)
     fetch = subprocess.run(["git", "-C", str(plan["checkout"]), "fetch", "origin",

@@ -1,5 +1,3 @@
-"""The competition-author boundary: hostile Compfile/boxes.json/passwords.json values are refused."""
-
 import json
 import sys
 import tempfile

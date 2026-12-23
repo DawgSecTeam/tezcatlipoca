@@ -1,5 +1,3 @@
-"""The `scoring` automation account is seeded alongside admin — two independent identities, each with its own minted password."""
-
 import sys
 import unittest
 from pathlib import Path

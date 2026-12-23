@@ -4,8 +4,6 @@ import json
 import math
 
 
-# Measured ~0.55-0.93 tokens/char for these bundles (chars/4 is wildly
-# optimistic for compact JSON); raised from the endpoint's own "too large" reports.
 TOKENS_PER_CHAR = 0.7
 
 
@@ -15,8 +13,7 @@ def estimate_tokens(obj, ratio=None):
 
 
 def dumps(obj):
-    """Compact separators, keys in insertion order; credential material never
-    reaches this layer."""
+    """Compact separators, keys in insertion order; credential material never reaches this layer."""
     return json.dumps(obj, separators=(",", ":"), ensure_ascii=True,
                       default=str)
 
@@ -59,8 +56,6 @@ def build(frame, budget_tokens=8192):
         if len(kept) != len(digest["boxes"]):
             dropped.append("boxes_per_team_cap")
         digest["boxes"] = kept
-    # This may legitimately empty the list: a digest with no interesting box is
-    # the truth, not a padded one.
     if estimate_tokens(digest) > budget_tokens:
         kept = [b for b in digest["boxes"] if not _untouched(b)]
         if len(kept) != len(digest["boxes"]):
@@ -74,8 +69,7 @@ def build(frame, budget_tokens=8192):
             box.pop("team", None)
         dropped.append("box_trim")
 
-    # Floor: two boxes as identity+access only; without it a wide board never
-    # fits a small batch and the whole event degrades to deterministic picks.
+    # Floor: two boxes as identity+access only; without it a wide board never fits a small batch and the whole event degrades to deterministic picks.
     if estimate_tokens(digest) > budget_tokens:
         kept = []
         for box in digest["boxes"][:2]:

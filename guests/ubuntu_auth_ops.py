@@ -1,5 +1,3 @@
-"""Password auth + NOPASSWD sudo setup so nakon can authenticate to Ubuntu boxes."""
-
 import re
 import shlex
 
@@ -10,8 +8,7 @@ from estate import config
 
 
 def setup_ubuntu_auth(targets, ctx):
-# nakon authenticates with these credentials: a box that ends the pass without working auth
-# must raise, not defer the failure into per-config timeouts.
+# nakon authenticates with these credentials: a box that ends the pass without working auth must raise, not defer the failure into per-config timeouts.
     box_username = ctx.get("box_username", "ubuntu")
     if not valid_unix_username(box_username):
         raise RuntimeError(
@@ -19,8 +16,7 @@ def setup_ubuntu_auth(targets, ctx):
         )
     print(f"  Enabling password auth + NOPASSWD sudo for {box_username} on team boxes...")
     sudoers_line = shlex.quote(f"{box_username} ALL=(ALL) NOPASSWD:ALL")
-    # cloud-init ships `PasswordAuthentication no` in 50-cloud-init.conf and OpenSSH keeps the
-    # FIRST value seen, so a 00- drop-in wins; the sed lines cover distros with no Include.
+    # cloud-init ships `PasswordAuthentication no` in 50-cloud-init.conf and OpenSSH keeps the FIRST value seen, so a 00- drop-in wins; the sed lines cover distros with no Include.
     auth_cmd = (
         "sudo sed -i 's/^#PasswordAuthentication.*/PasswordAuthentication yes/' /etc/ssh/sshd_config; "
         "sudo sed -i 's/^PasswordAuthentication no/PasswordAuthentication yes/' /etc/ssh/sshd_config; "

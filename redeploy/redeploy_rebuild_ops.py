@@ -1,11 +1,3 @@
-"""Redeploy mode rebuild: re-clone a box from its golden template and re-run the convergence.
-
-The clone itself goes through `estate.apply.create_team_box` — the same creator the deploy
-uses. A hand-rolled clone here had already drifted from it (no guest agent, no DNS
-nameserver, no post-clone 400 retry, no disk auto-detection, no `in_path` NIC order), and the
-box it produced was not the box the deploy would have produced.
-"""
-
 import types
 
 import pipeline_api
@@ -19,7 +11,6 @@ from redeploy.redeploy_plant_ops import post_base_converge
 
 
 def _golden_for(rctx, t):
-    """The golden vmid this box is rebuilt from, in this box's node slot."""
     state, comp_dir = rctx.state, rctx.comp_dir
     by_slot = state.get("golden_ids_by_slot") or {}
     if by_slot:

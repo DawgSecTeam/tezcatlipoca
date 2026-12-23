@@ -1,7 +1,3 @@
-"""Orphan-volume GC: a stale content-index entry whose zvol file is already gone
-fails the delete task ("unable to open file") and the retry 500s ("got no worker
-upid"); that must not abort the whole deploy (live: run-9bd3d844)."""
-
 import sys
 import unittest
 from pathlib import Path

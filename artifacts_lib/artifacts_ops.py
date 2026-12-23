@@ -1,9 +1,5 @@
-"""Per-run test artifacts under a competition directory (see docs/automated-test-artifacts.md)."""
-
-# Thin facade: the implementation is one concern per module in the `artifacts_lib` package.
-# Callers keep using `import artifacts_ops` and patching names here; do not move logic back
-# into this file. `subprocess`/`shutil` are re-exported because tests patch them through this
-# module.
+# thin facade: the implementation is one concern per module in the artifacts_lib package; callers keep using `import artifacts_ops` and patching names here — do not move logic back into this file.
+# `subprocess`/`shutil` are re-exported because tests patch them through this module
 
 import shutil
 import subprocess

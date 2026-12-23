@@ -1,12 +1,3 @@
-"""The configure half shared by every redeploy mode: scoped nakon plant, hardening, domain
-re-run, and the one post-`tz-base` convergence sequence.
-
-Every mode that resets a box's disk (rollback-base, rebuild, reset's later rungs) must run the
-SAME sequence the deploy runs, in the same order — planting the disruptive final stage before
-the AD joins is the brick hazard the stage split exists to prevent, and taking `tz-ready`
-before the account-file pins bakes a half-planted box in as "as delivered".
-"""
-
 import json
 from pathlib import Path
 
@@ -22,7 +13,6 @@ from redeploy.redeploy_select_ops import box_platform
 
 
 def _take_point(rctx, target, name, description):
-    """The restore point is the provider's: PVE snapshots in place, gcp marks a machine image."""
     import types
     import providers
     platform = rctx.state.get("platform") or providers.PROXMOX
@@ -38,7 +28,6 @@ def _nakon_jobs(comp_dir):
 
 
 def _stage_pass(name, path, targets, rctx, *, strict=False, bundle=None):
-    """One scoped nakon stage over `targets`; no-op when the stage file has nothing for them."""
     if not path.exists():
         print(f"  ({name} stage file missing — skipping)")
         return None
@@ -59,11 +48,7 @@ def _stage_pass(name, path, targets, rctx, *, strict=False, bundle=None):
 
 
 def linux_base_ready(targets, rctx):
-    """The Linux trio every plant path needs, in the order that avoids retry ladders.
-
-    Order matters: the NOPASSWD sudoers grant must land BEFORE the DNS fix, whose sudo calls
-    soft-fail until it does — re-inverted, fix_dns burns its full 8x15s retry ladder first.
-    """
+    """Order matters: the NOPASSWD sudoers grant must land BEFORE the DNS fix, whose sudo calls soft-fail until it does."""
     linux_targets = [t for t in targets if box_platform(t["box"]) == "linux"]
     pipeline_api.setup_ubuntu_auth(linux_targets, rctx.ctx)
     pipeline_api.fix_dns_on_boxes(linux_targets, rctx.ctx)
@@ -74,7 +59,6 @@ def linux_base_ready(targets, rctx):
 
 
 def run_nakon_and_harden(targets, rctx, nakon_config_path, nakon_bundle):
-    """Auth/DNS/apt + the post-clone plant + hardening + the late pass (the light modes)."""
     comp_dir, state = rctx.comp_dir, rctx.state
     linux_targets = linux_base_ready(targets, rctx)
 
@@ -82,15 +66,12 @@ def run_nakon_and_harden(targets, rctx, nakon_config_path, nakon_bundle):
     if nakon_bundle is None or nakon_config_path is None:
         print("  (no nakon replant stage for the selected box(es) — skipping the plant pass)")
     else:
-        # `nakon --only` on an absent box errors "matched no machine", which the retry loop
-        # misreads as dead SSH — so filter to the staged machines ourselves.
         selected = [m for m in stage_machines(nakon_config_path) if m["name"] in wanted]
         if not selected:
             print("  (no nakon replant stage for the selected box(es) — skipping the plant pass)")
         else:
             print(f"  Running Nakon on {len(selected)} machine(s): "
                   f"{', '.join(m['name'] for m in selected)}")
-            # strict=False mirrors phase 6: one flaky pin must not abort a pre-domain pass.
             result = run_stage(nakon_config_path, selected,
                                ssh_key=Path(rctx.ctx["ssh_key_path"]),
                                scoring_user=config.active().engine.username,
@@ -115,11 +96,7 @@ def _apt_cache(comp_dir):
 
 
 def post_base_converge(targets, rctx, *, take_base=False):
-    """The full post-`tz-base` sequence a disk-resetting mode must run.
-
-    predomain -> fix_services -> domains -> final -> late -> trail wipe -> tz-ready.
-    Returns False when the domain chain could not run (the caller must NOT take `tz-ready`).
-    """
+    """The full post-tz-base sequence; returns False when the domain chain could not run — the caller must NOT take tz-ready then."""
     comp_dir = rctx.comp_dir
     linux_targets = linux_base_ready(targets, rctx)
 
@@ -139,7 +116,6 @@ def post_base_converge(targets, rctx, *, take_base=False):
               "not in an 'as delivered' state.")
         raise
     _stage_pass("final", comp_dir / ".nakon-final.json", targets, rctx)
-    # After every account writer above, so the packet's promised modes reach the box.
     run_late_pass(targets, rctx)
 
     try:
@@ -161,16 +137,12 @@ def post_base_converge(targets, rctx, *, take_base=False):
     for t in targets:
         _take_point(rctx, t, SNAP_READY,
                     "tezcatlipoca: as delivered (re-taken by redeploy)")
-    # The reference describes the restore point, so a re-taken point needs a fresh reading —
-    # a stale one would make every later `--mode prepared` report deltas that are only age.
     from prepared import fingerprint
     fingerprint.record(comp_dir)
     return True
 
 
 def run_late_pass(targets, rctx):
-# fix_services_on_boxes' credlist useradd recreates /etc/passwd, /etc/shadow and /etc/group at
-#     default modes, so this last pass re-applies the mode pins after every account writer.
     comp_dir = rctx.comp_dir
     path = comp_dir / ".nakon-late.json"
     if not path.exists():
@@ -220,7 +192,6 @@ def rerun_domain_configs(targets, rctx, nakon_config_path):
 
     print("  Domain-role box(es) were reset to a pre-domain state — re-running domain "
           "configuration for " + ", ".join(sorted(affected_teams)) + "...")
-    # The stage file may hold only the selected box types; the domain chain needs every team member.
     domain_config_path = _domain_config_path(comp_dir, nakon_config_path)
     for team_key in sorted(affected_teams):
         dc_reset = any(
@@ -228,8 +199,6 @@ def rerun_domain_configs(targets, rctx, nakon_config_path):
             for t in domain_targets
         )
         if dc_reset:
-            # A reset DC wipes all AD content and every chain step keys on its own done-marker,
-            # so all of this team's markers are void; deleting only some re-skips account creation.
             for marker in sorted(comp_dir.glob(f".nakon-domain-{team_key}-*.json")):
                 print(f"  Deleting stale domain marker {marker.name} — the DC was reset, "
                       f"so the whole domain chain (promotion, AD content, member joins) "
@@ -245,7 +214,6 @@ def rerun_domain_configs(targets, rctx, nakon_config_path):
 
 
 def prepare_nakon_assets(comp_dir, boxes):
-# Pre-domain re-plants run the post-clone stage only; golden-stage installs ride the linked clone.
     postclone = comp_dir / ".nakon-postclone.json"
     if postclone.exists():
         if not stage_machines(postclone):

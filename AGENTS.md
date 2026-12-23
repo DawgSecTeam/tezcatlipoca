@@ -92,7 +92,7 @@ per-comp-dir `estate-state.json` (a fresh worktree and every dashboard workspace
 it survives the move from the practice worktree to the event's. Config drift still rebuilds;
 goldens never carry across competitions, so a full teardown is still how a competition's templates
 are finally reclaimed once its run's goal is met. Details:
-[docs/internals.md § template lifecycle](docs/internals.md#template-lifecycle-engine-template_freeze-py-engine_template_ops-py).
+[docs/internals.md § template lifecycle](docs/internals.md#template-lifecycle).
 
 Teardown collects this run's reports and evidence into
 `competitions/<id>/.automated-tests/<run-id>/` **before** it destroys anything (red report, blue

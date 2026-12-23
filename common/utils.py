@@ -13,7 +13,6 @@ from estate import config
 
 
 def local_python():
-    """Interpreter for operator-side children: a distro python3 may lack toml/paramiko, so use the harness's own (TEZ_PYTHON overrides)."""
     return config.active().knobs.python or sys.executable
 
 _USERNAME_RE = re.compile(r"[a-z_][a-z0-9_-]{0,31}")
@@ -22,7 +21,6 @@ _COMP_NAME_RE = re.compile(r"[a-z0-9][a-z0-9._-]*")
 PRINT_LOCK = threading.Lock()
 MAX_CONCURRENCY = 8
 
-# Failed prerequisites the deploy continued past; collect so a dead range has a named cause.
 _DEGRADATIONS = []
 _DEGRADATION_LOCK = threading.Lock()
 
@@ -76,7 +74,6 @@ def retry(fn, *, attempts, gap, backoff=False, retry_on=Exception):
 
 
 def run_concurrent(items, fn, max_workers=MAX_CONCURRENCY):
-# Exceptions are returned in the list, never raised; wrap prints in PRINT_LOCK.
     results = [None] * len(items)
     if not items:
         return results
@@ -92,20 +89,16 @@ def run_concurrent(items, fn, max_workers=MAX_CONCURRENCY):
 
 
 def is_unmanaged(box):
-# Skipped by every plant/config/scoring path; flag lives in boxes.json so per-box-index vmids stay positional.
     return bool(box.get("unmanaged"))
 
 
 def engine_team_gateway(identifier, platform="proxmox"):
-    """The engine's address inside team <identifier>'s subnet. PVE: the bridge .1 the
-    engine owns. GCP: the subnet's .1 is the VPC gateway, so the engine sits at .2 and
-    a VPC default route sends each team subnet's traffic to it."""
     import providers
     octet = providers.resolve(platform or providers.PROXMOX).gateway_octet()
     return f"192.168.{identifier}.{octet}"
 
 
-def is_in_path_fw(box):# WAN on vmbrW<id>, LAN on vmbr<id>; deploy phase 5 bootstraps its pfSense so the engine routes the team subnet.
+def is_in_path_fw(box):
     return is_unmanaged(box) and bool(box.get("in_path"))
 
 
@@ -114,13 +107,10 @@ def valid_unix_username(name):
 
 
 def ps_quote(value):
-# PowerShell single-quoted literal: doubling the quote is the only escape, so $() and
-# backticks stay inert. Never interpolate a value into a double-quoted PS string.
+# PowerShell single-quoted literal: doubling the quote is the only escape, so $() and backticks stay inert.
     return "'" + str(value).replace("'", "''") + "'"
 
 
-# cloud-init adopts a colliding legacy system account instead of creating it, landing the
-# sudoers rule and SSH key on a nologin shadow so every ssh <name>@box fails.
 LEGACY_ACCOUNT_NAMES = frozenset({
     "root", "bin", "daemon", "adm", "lp", "sync", "shutdown", "halt", "mail",
     "news", "uucp", "operator", "games", "man", "ftp", "proxy", "www-data",
@@ -139,27 +129,23 @@ def is_legacy_account_name(name):
 def valid_comp_name(name):
     return bool(name) and ".." not in name and _COMP_NAME_RE.fullmatch(name) is not None
 
-# Fallback resolvers when TEZ_BOX_DNS is unset; resolved per call since .env/config load after import.
 DEFAULT_BOX_DNS = ("1.1.1.1", "8.8.8.8")
-# GCP guests can only reach the metadata server for DNS; pointing them at Proxmox LAN DNS stalls sudo.
 GCP_BOX_DNS = ("169.254.169.254",)
 
 
 def ctx_platform(ctx):
-    """The platform a guest/engine ctx carries — a deploy dict or a test namespace."""
     if isinstance(ctx, dict):
         return str(ctx.get("platform") or "")
     return str(getattr(ctx, "platform", "") or "")
 
 
 def box_dns_servers(platform=""):
-    """The resolvers a box is pointed at: validated, so nothing can inject shell."""
     import ipaddress
     if platform == "gcp":
         return list(GCP_BOX_DNS)
     try:
         raw = config.active().knobs.box_dns or ""
-    except Exception:  # no config in tests/early imports
+    except Exception:
         raw = ""
     servers = []
     for token in str(raw).split():
@@ -215,7 +201,6 @@ def load_users_config(comp_dir):
               f"distro system account (cloud-init would adopt it and brick auth) — using "
               f"{BOX_USERNAME_DEFAULT} instead (docs/e2e-testing.md §0).")
         box_username = BOX_USERNAME_DEFAULT
-    # 1..8: packet-compiled bundles carry whatever account count the packet publishes (CDE ships 2).
     if not (1 <= len(credlist_usernames) <= 8
             and all(valid_unix_username(n) for n in credlist_usernames)):
         credlist_usernames = list(CREDLIST_USERNAMES_DEFAULT)
@@ -223,7 +208,6 @@ def load_users_config(comp_dir):
 
 
 def competition_name(comp_dir):
-# Dashboard seeds run dirs as <run_dir>/comp — a directory-derived name would tag every range "comp-comp".
     path = Path(comp_dir) / "Compfile"
     if not path.exists():
         return Path(comp_dir).name
@@ -283,12 +267,10 @@ def compfile_value(path, key, default=""):
 
 
 def stages_red(comp_dir):
-    # The private red bridge and the engine's red NIC exist for the life of every range.
     return True
 
 
 def env_summary():
-# Placement and --engine-mgmt-ip move host/address in-process — the ambient env is stale.
     import os
 
     from estate import config

@@ -1,11 +1,3 @@
-"""One scrim per resolved range workspace.
-
-Two scrims of one range ran concurrently once: both stopped nginx for the fire test, both
-logged in as the same Quotient
-accounts, and the second bad-auto deploy reconfigured the first's live red01. The engine
-flock does not cover a --skip-deploy scrim, so the range's own workspace takes a flock.
-"""
-
 import fcntl
 import os
 import tempfile
@@ -47,13 +39,12 @@ class ScrimRangeLock(unittest.TestCase):
         self.assertIn("pid 4242", msg)
         self.assertIn(path.name, msg)
         self.assertIn("already running", msg)
-        # the refusal read the holder's line back, so the open before the flock must not
-        # truncate it (the engine lock's "w" mode would have wiped it)
+        # The open before the flock must not truncate the holder's line — the refusal reads it back
         self.assertIn("pid 4242", path.read_text())
 
     def test_acquire_is_idempotent_per_process(self):
         lock_ops.acquire_scrim_lock(self.comp)
-        lock_ops.acquire_scrim_lock(self.comp)          # second call is a no-op
+        lock_ops.acquire_scrim_lock(self.comp)
         import json
         written = json.loads(lock_ops.scrim_lock_path(self.comp).read_text())
         self.assertEqual(written["pid"], os.getpid())
@@ -72,8 +63,6 @@ if __name__ == "__main__":
 
 
 class TeardownSeesTheScrimLock(unittest.TestCase):
-    """A live scrim is the range's only in-flight marker that outlives the dashboard's run
-    store (live: run-f44496fd's destroy erased a range mid-event)."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -117,15 +106,12 @@ class TeardownSeesTheScrimLock(unittest.TestCase):
             with self.assertRaises(Refusal) as raised:
                 engine.execute(plan)
             self.assertIn(str(os.getpid() + 99999), str(raised.exception))
-        # In-process teardown from the owning scrim itself is permitted.
         with mock.patch.object(lock_ops, "lock_holder",
                                return_value={"pid": os.getpid(), "started": "2026-12-02"}):
             self.assertEqual(engine.execute(plan), [])
 
 
 class RangeIdentityLock(unittest.TestCase):
-    """A lock on the workspace path alone let two copies of ONE deployed range scrim at once:
-    each copy has the same run id/engine/red01 but a different lock file (F-075)."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -150,8 +136,6 @@ class RangeIdentityLock(unittest.TestCase):
 
     def test_a_copy_of_the_same_range_shares_the_identity_lock(self):
         lock_ops.acquire_scrim_lock(self.comp)
-        # drop this process's idempotency cache so the copy opens fresh fds, as a second
-        # scrim process would; the held fhs stay open (and locked) below.
         held = list(lock_ops._LOCKS.values())
         lock_ops._LOCKS.clear()
         try:
@@ -173,8 +157,7 @@ class RangeIdentityLock(unittest.TestCase):
 
 
 class LiveEventGuard(unittest.TestCase):
-    """--skip-deploy against a live event stops red, moves every inject window and destroys the
-    range; the state document must refuse it unless the operator says so explicitly (F-075)."""
+    """A --skip-deploy against a live event must be refused unless the operator says so explicitly."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -190,7 +173,7 @@ class LiveEventGuard(unittest.TestCase):
 
     def test_an_armed_but_paused_range_is_the_scrims_own_starting_point(self):
         self._state(hold_start=True, seeded=True, engine_unpaused=False)
-        lock_ops.refuse_live_event(self.comp)          # must not raise
+        lock_ops.refuse_live_event(self.comp)
 
     def test_a_live_event_is_refused_with_the_override_named(self):
         self._state(started=True, engine_unpaused=True)

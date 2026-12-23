@@ -1,5 +1,3 @@
-"""The canonical documents: honest stubs and the REPORT.md skeleton."""
-
 import json
 from pathlib import Path
 
@@ -15,7 +13,6 @@ from .verdict import verdict_block
 
 
 def write_stub(test_path, side, status, reason, *, manifest=None):
-    # A stub naming status and reason is distinguishable from a wiring bug; an absent file is not.
     manifest = manifest or load_manifest(test_path)
     filename = SIDES[side]
     run = manifest.get("run_id") or manifest.get("key") or "unknown-run"
@@ -61,8 +58,6 @@ def timing_rows(test_path):
 
 
 def render_report_skeleton(test_path):
-    # No invented success metric: the interaction score and the docs/rehearsal-gates.md table
-    # are the definition (scrim-report.py evaluates them).
     test_path = Path(test_path)
     manifest = load_manifest(test_path)
     collection = load_collection(test_path)
@@ -159,7 +154,6 @@ def render_report_skeleton(test_path):
                              f"{item['status']} | artifact missing | no | `collection.json` |")
     verify = manifest.get("verify") or {}
     if verify.get("exit_code") not in (None, 0):
-        # Deploy-time verify runs before red/blue staging registers some pins — an interim reading, never the scoring verdict.
         which = "interim deploy-time " if verify.get("interim") else ""
         lines.append(f"| (verify) | {which}verify-competition.py exit {verify['exit_code']} | "
                      f"gate failure | ? | `{verify.get('log', 'evidence/harness/')}` |")
@@ -209,8 +203,7 @@ def render_report_skeleton(test_path):
 
 
 def write_report_skeleton(test_path, *, force=False):
-    # Never clobber an authored report: re-running teardown is the sanctioned recovery path
-    # (destroy-competition.py tells operators to do exactly that), so it must be safe for a write-up.
+    # never clobber an authored report: re-running teardown is the sanctioned recovery path (destroy-competition.py tells operators to do exactly that), so it must be safe for a write-up
     test_path = Path(test_path)
     path = test_path / REPORT_NAME
     manifest = load_manifest(test_path)

@@ -1,41 +1,5 @@
 #!/usr/bin/env python3
-"""Build the provisioning-friendly VyOS template (`vyos-provision`) from the official
-VyOS stream ISO, ONCE per node. The pfSense twin is tools/build-pfsense-provision-template.py;
-the contract phase 5 depends on is the same:
-
-  * SSH service on, the deploy public key (proxmox.pub) in vyos's authorized_keys
-  * LAN eth1 = 192.168.1.1/24 (the bootstrap address; phase 5 replaces it per team)
-  * a getty on ttyS0 (VM gets serial0, so `qm terminal` gives a recovery login)
-
-Usage (from a worktree root with the TARGET NODE's env exported — for .150
-`set -a; source .env.cyberrange-20260930; set +a` first):
-
-  tools/build-vyos-provision-template.py download   # node-side curl of the stream ISO
-  tools/build-vyos-provision-template.py create     # scratch VM: ISO + 8G disk, both NICs on the bridge
-  tools/build-vyos-provision-template.py install    # console-typed `install image` walk, reboot into disk
-  tools/build-vyos-provision-template.py provision  # console-typed: eth1 bootstrap addr, ssh, serial, deploy key
-  tools/build-vyos-provision-template.py check      # LIVE-validate the real generated phase-5 scripts, then undo
-  tools/build-vyos-provision-template.py seal       # poweroff, serial0, convert to template
-  tools/build-vyos-provision-template.py shot OUT   # console PNG (verify by eye between steps)
-  tools/build-vyos-provision-template.py type TEXT  # type one line at the console (live recovery)
-
-The `install` walk is the fragile part — the installer's prompt sequence is
-version-specific. Each typed line is deliberate; when a prompt differs, take a `shot`,
-then drive the rest with `type`. Env knobs:
-  TEZ_VYOS_VMID       scratch/template vmid (default 959)
-  TEZ_VYOS_ISO_URL    stream ISO URL   (default 2026.03 generic amd64)
-  TEZ_VYOS_ISO_STORAGE  ISO storage     (default local)
-  TEZ_VYOS_STORAGE    disk storage     (default hdd)
-  TEZ_VYOS_BRIDGE     NIC bridge       (default vmbr0)
-  TEZ_VYOS_PW         the vyos admin password set at install and typed at login
-  TEZ_BUILD_MODE      scratch-VM SSH transport: node (default), operator or direct
-  TEZ_BUILD_OPERATOR_IFACE  operator-mode NIC sharing the scratch bridge's L2
-  TEZ_BUILD_BOOTSTRAP_IP    direct-mode guest address (typed at the console)
-
-The transport flags are also `--mode`, `--operator-iface` and `--bootstrap-ip` after the
-command. Direct mode restores the deploy-contract eth1 address 192.168.1.1/24 at the
-console before `seal`.
-"""
+"""Build the vyos-provision template from the VyOS stream ISO (subcommands: download, create, install, reboot-into-disk, provision, check, check-key, seal, shot, type)."""
 
 import os
 import re
@@ -68,7 +32,6 @@ BRIDGE = config.active().knobs.vyos_bridge
 PW = (config.active().knobs.vyos_pw or "tez-vyos-build")
 BOOTSTRAP_LAN = build_ssh.CONTRACT_IP
 PUBKEY_FILE = Path("proxmox.pub")
-# A throwaway team id for `check` (no collision with anything real; undone before seal)
 CHECK_TID = "200"
 CHECK_DNAT = ["4470->192.168.200.9"]
 
@@ -106,19 +69,15 @@ def type_line(text, inter_key_s=0.04, after_s=0.8):
 
 
 def console_screenshot(out_path):
-# VGA console PNG via the shared infra.console RFB handshake.
     from infra.console import vnc_screenshot
     return vnc_screenshot(config.require("proxmox.endpoint").rstrip("/"),
                           config.require("proxmox.api_token"), node(), VMID, out_path)
 
 
 def _guest_argv():
-# SSH argv to the guest over the selected transport, no remote command: the CLI session
-#     arrives on stdin, forced-PTY (-tt — the 2026.03 CLI ignores piped stdin without a
-#     tty; one-shot `ssh vyos@host 'show ...'` does NOT reach the CLI on this build).
+# forced PTY (-tt) and TERM=xterm: the 2026.03 CLI ignores piped stdin without a tty and throws a "Press RETURN" prompt that eats script lines without TERM
     return build_ssh.guest_argv(
         build_ssh.options(), node=node_host(), key=Path("proxmox").resolve(), user="vyos",
-        # without TERM the CLI throws a "Press RETURN" prompt that eats script lines
         extra=("-tt", "-o", "SetEnv=TERM=xterm"))
 
 
@@ -127,10 +86,7 @@ def _strip_ansi(text):
 
 
 def _guest_ssh(script=None, timeout=120):
-# Run `script` (CLI lines) through the guest over a REAL local PTY sized 24x80, expect-style:
-#     the next line goes in only after the transcript shows a prompt. Blind feeding wedges the
-#     CLI inside `save`, which flushes the tty input queue on return and eats queued lines.
-#     Returns (returncode, transcript).
+# expect-style feeder over a real local PTY sized 24x80: the next line goes in only after the transcript shows a prompt — blind feeding wedges the CLI inside save (it flushes the tty input queue on return and eats queued lines)
     import fcntl
     import pty
     import select
@@ -237,50 +193,39 @@ def create():
 
 
 def install():
-# Console-typed `install image`. The live ISO does NOT autologin (2026.03 stream): log in
-#     vyos/vyos first. The prompt sequence below is version-specific — VERIFY with `shot`, and
-#     when a prompt differs, finish the walk with `type`.
     print("typing the installer walk (assumes the live-boot login prompt, ~90s after start)")
-    type_line("vyos", after_s=2)             # login:
-    type_line("vyos", after_s=3)             # Password: (live ISO default creds)
+    type_line("vyos", after_s=2)
+    type_line("vyos", after_s=3)
     type_line("install image", after_s=4)
-    type_line("Yes", after_s=3)              # Would you like to continue? [y/N]
-    type_line("", after_s=3)                 # image name: accept the default
-    type_line(PW, after_s=2)                 # password for user 'vyos'
-    type_line(PW, after_s=2)                 # confirm
-    type_line("", after_s=3)                 # default console [K]
-    type_line("", after_s=3)                 # disk: accept /dev/sda
-    type_line("Yes", after_s=3)              # delete all data on the drive? [y/N]
-    type_line("", after_s=3)                 # all free space? [Y/n]
-    type_line("", after_s=3)                 # boot config file: default 1
+    type_line("Yes", after_s=3)
+    type_line("", after_s=3)
+    type_line(PW, after_s=2)
+    type_line(PW, after_s=2)
+    type_line("", after_s=3)
+    type_line("", after_s=3)
+    type_line("Yes", after_s=3)
+    type_line("", after_s=3)
+    type_line("", after_s=3)
     print("typed; the squashfs copy takes ~1min — `shot` until you see "
           "`The image installed successfully`, then run `reboot-into-disk`")
 
 
 def reboot_into_disk():
-# The installer left the ISO attached; detach it BEFORE rebooting or the live ISO boots again
-#     (boot order is ide2 first); the 2026.03 `reboot` op command asks for a confirmation.
+# detach the ISO BEFORE rebooting or the live ISO boots again (boot order is ide2 first); the 2026.03 reboot op command asks for a confirmation
     n = node()
     print("detaching the ISO, then rebooting into the installed disk")
     proxmox_api("PUT", f"/nodes/{n}/qemu/{VMID}/config", data={"delete": "ide2"})
     type_line("reboot", after_s=3)
-    type_line("Yes", after_s=2)              # Are you sure you want to reboot?
+    type_line("Yes", after_s=2)
     print("rebooting — ~60-90s to the installed system's login prompt")
 
 
 def provision():
-# Console-typed bootstrap contract: eth1 = 192.168.1.1/24 (direct mode types the
-#     bootstrapped address instead; `seal` restores the contract), SSH on, serial getty,
-#     deploy key in vyos's config (system_login.py regenerates authorized_keys from the
-#     config at boot — a file-based key is wiped on the first reboot), and NO hw-id pins:
-#     VyOS stamps each configured interface's MAC as `hw-id` and pins the interface NAME
-#     to it at boot, so a clone with fresh MACs gets bumped to eth2/eth3 and the config
-#     fails to apply. Unpinned names assign in PCI order on every clone (live-found
-#     caught live). Assumes the installed system's login prompt.
+# bootstrap contract: eth1 = 192.168.1.1/24 (direct mode types the bootstrapped address instead; seal restores it), SSH on, serial getty, deploy key in vyos config (regenerated from config at boot — a file-based key is wiped on first reboot), and NO hw-id pins: VyOS pins each interface NAME to its stamped MAC, so a clone with fresh MACs gets bumped to eth2/eth3 and the config fails to apply; unpinned names assign in PCI order on every clone
     addr = build_ssh.guest_ip(build_ssh.options())
     print("logging in and typing the provision config")
-    type_line("vyos", after_s=2)             # login:
-    type_line(PW, after_s=3)                 # Password:
+    type_line("vyos", after_s=2)
+    type_line(PW, after_s=3)
     type_line("configure", after_s=2)
     type_line(f"set interfaces ethernet eth1 address {addr}/24", after_s=1)
     type_line("set service ssh port 22", after_s=1)
@@ -292,7 +237,7 @@ def provision():
     type_line("delete interfaces ethernet eth1 hw-id", after_s=1)
     type_line("commit", after_s=4)
     type_line("save", after_s=4)
-    type_line("exit", after_s=2)             # back to op mode
+    type_line("exit", after_s=2)
     key = PUBKEY_FILE.read_text().strip().split()
     print("setting the deploy key in the config (boot-persistent)")
     type_line("configure", after_s=2)
@@ -305,8 +250,6 @@ def provision():
 
 
 def check_key():
-# Proof the deploy's SSH path works: hold the hop alias (node/operator), then the deploy
-#     key answers on the bootstrap address (piped CLI: one-shot commands don't reach it).
     with build_ssh.aliased(build_ssh.options(), node=node_host(), bridge=BRIDGE,
                            key=Path("proxmox").resolve()):
         rc, out = _guest_ssh("show version | grep Version\nexit\n", timeout=60)
@@ -316,11 +259,6 @@ def check_key():
 
 
 def check():
-# LIVE-validate the REAL generated phase-5 scripts against this image BEFORE it is
-#     sealed: push the pass-A script (throwaway team id, DNAT path exercised), require the
-#     commit canary, confirm eth naming, then delete everything pass A created so the
-#     sealed template carries only the bootstrap contract. Pass B is NOT run here — it
-#     moves eth1 off the bootstrap address; its syntax is a subset of pass A's.
     addr = build_ssh.guest_ip(build_ssh.options())
     with build_ssh.aliased(build_ssh.options(), node=node_host(), bridge=BRIDGE,
                            key=Path("proxmox").resolve()):
@@ -362,8 +300,6 @@ def check():
 
 
 def _restore_contract():
-    # direct mode put the bootstrap address on eth1; the template must boot as
-    # 192.168.1.1 for phase 5.
     print("restoring the deploy-contract eth1 address at the console")
     type_line("configure", after_s=2)
     type_line(f"set interfaces ethernet eth1 address {BOOTSTRAP_LAN}/24", after_s=1)
@@ -378,8 +314,6 @@ def seal():
     if st == "running":
         if build_ssh.options().mode == "direct":
             _restore_contract()
-        # console-typed: `poweroff` asks "Are you sure ...? [y/N]" and the expect-style
-        # CLI feeder cannot see a y/N prompt, so answer both lines at the VGA console
         type_line("poweroff", after_s=3)
         type_line("Yes", after_s=2)
     elif build_ssh.options().mode == "direct":

@@ -1,5 +1,3 @@
-"""Proxmox API client: TLS-pinned requests, per-node routes, cluster reads, task waits."""
-
 import fcntl
 import os
 import re
@@ -15,7 +13,6 @@ from estate import config
 from requests.adapters import HTTPAdapter
 from urllib3.poolmanager import PoolManager
 
-# Registered by placement_record.activate_placement(); node-scoped paths resolve to the owning host.
 _NODE_ROUTES = {}
 _NODE_PATH_RE = re.compile(r"^/nodes/([^/]+)(?:/|$)")
 
@@ -42,12 +39,6 @@ def _route_for_path(path):
 
 
 def live_vmids():
-    """Every vmid visible from every host this process routes to.
-
-    Raises on failure: an empty set reads as "everything is gone" and kills a fine resume.
-    Independent Proxmox hosts only list their OWN VMs in /cluster/resources, so a multi-node
-    resume must ask each routed host or every satellite VM reads as gone.
-    """
     hosts = sorted(_NODE_ROUTES) or [None]
     vmids = set()
     for host in hosts:
@@ -93,9 +84,7 @@ def proxmox_request(method, url, fingerprint=None, **kwargs):
     cfg = config.active()
     fp = (fingerprint or cfg.proxmox.tls_fingerprint or "").strip()
     ca = (cfg.proxmox.ca_bundle or "").strip()
-    # The estate API token (near-root) and every box password ride this channel; an unpinned
-    # TLS connection authenticates nothing, so refuse instead of silently skipping verification.
-    # TEZ_TEST_OFFLINE is the offline suite's explicit marker: tests never reach an estate.
+    # The estate API token (near-root) and every box password ride this channel, so an unpinned TLS connection is refused; TEZ_TEST_OFFLINE is the offline suite's explicit marker
     if url.lower().startswith("https://") and not (fp or ca) \
             and not os.environ.get("TEZ_TEST_OFFLINE"):
         raise config.ConfigError(
@@ -110,8 +99,7 @@ def proxmox_request(method, url, fingerprint=None, **kwargs):
 def proxmox_api_for(endpoint, token, method, path, fingerprint=None, **kwargs):
     url = f"{endpoint.rstrip('/')}/api2/json{path}"
     headers = {"Authorization": f"PVEAPIToken={token}"}
-    # Only re-send a request the server cannot have applied twice: a POST that timed out may
-    # still be running (a re-POSTed /clone fails "already exists"), so it is sent once.
+    # Only re-send a request the server cannot have applied twice: a POST that timed out may still be running (a re-POSTed /clone fails "already exists")
     idempotent = method in ("GET", "HEAD", "PUT", "DELETE")
 
     def _call():
@@ -121,8 +109,7 @@ def proxmox_api_for(endpoint, token, method, path, fingerprint=None, **kwargs):
         return r.json()
 
     def _retry_on(exc):
-        # PVE serializes API writes on per-VM/datastore lock files and answers the loser
-        # with a 500 "can't lock file"; the calls are idempotent, so retry is safe.
+        # PVE serializes API writes on per-VM/datastore lock files and 500s the loser ("can't lock file"); the calls are idempotent, so retry is safe
         if isinstance(exc, (requests.exceptions.ConnectionError, requests.exceptions.Timeout)):
             return idempotent
         if not isinstance(exc, requests.exceptions.HTTPError):
@@ -147,7 +134,6 @@ def proxmox_api(method, path, **kwargs):
 
 
 def cluster_vms_for(node):
-    """Independent hosts' /cluster/resources shows only their own VMs — ask the owning host."""
     override = _route_for_path(f"/nodes/{node}/x")
     if override:
         endpoint, token, fingerprint = override
@@ -167,7 +153,6 @@ def wait_for_proxmox_task(node, upid, timeout=1800):
         if status == "running":
             time.sleep(3)
             continue
-        # exitstatus "WARNINGS: n" = done with warnings; empty = still being written, not failure.
         if status == "stopped" and exitstatus in ("", "OK"):
             return
         if exitstatus.startswith("WARNINGS"):
@@ -177,7 +162,6 @@ def wait_for_proxmox_task(node, upid, timeout=1800):
 
 
 def run_vm_task(node, vmid, method, path, *, timeout=1800, attempts=5, **kwargs):
-    """Retries PVE lock-contention refusals; every operation routed here is idempotent."""
     for attempt in range(attempts):
         upid = proxmox_api(method, path, **kwargs)["data"]
         try:
@@ -192,21 +176,18 @@ def run_vm_task(node, vmid, method, path, *, timeout=1800, attempts=5, **kwargs)
 
 
 def node_bridges(node):
-    """A bridge's comment is its only identity in PVE."""
     nets = proxmox_api("GET", f"/nodes/{node}/network")["data"]
     return {n.get("iface"): str(n.get("comments") or "")
             for n in nets if n.get("iface") and n.get("type") in (None, "bridge")}
 
 
 def apply_network(node):
-    """Apply staged PVE network mutations on `node` once."""
     upid = proxmox_api("PUT", f"/nodes/{node}/network").get("data")
     if upid:
         wait_for_proxmox_task(node, upid)
 
 
 def destroy_bridge_if_exists(node, bridge_name, apply=True):
-    """PVE DELETE only stages network changes; the apply PUT is what takes the bridge down."""
     try:
         existing = {n.get("iface") for n in proxmox_api("GET", f"/nodes/{node}/network")["data"]}
         if bridge_name not in existing:

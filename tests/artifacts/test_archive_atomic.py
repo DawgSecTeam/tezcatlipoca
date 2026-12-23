@@ -1,5 +1,3 @@
-"""Archive copies are swapped atomically and the folder key cannot escape the test dir."""
-
 import sys
 import tempfile
 import unittest

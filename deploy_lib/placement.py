@@ -1,5 +1,3 @@
-"""Multi-node placement: parse --team-node, resolve placement, take the engine lock."""
-
 import providers
 
 from nakonops.nakon_lock_ops import acquire_engine_lock
@@ -8,7 +6,6 @@ from multinode.placement_planner import resolve_placement
 
 
 def parse_team_node(team_node):
-# --team-node '103=node-b,team4=node-a' -> {key: node}; key is a team id or subnet.
     if not team_node:
         return None
     if isinstance(team_node, dict):
@@ -26,15 +23,9 @@ def parse_team_node(team_node):
 
 
 def apply_engine_placement(ctx, comp_dir, team_node, engine_node, nodes_path=None):
-    # Env must point at the engine's host before the endpoint-keyed lock and any node-scoped
-    # call, so placement resolves first. A recorded placement wins; a resume without one
-    # adopts its deployed endpoint instead of re-balancing a live range.
+    # Env must point at the engine's host before the endpoint-keyed lock and any node-scoped call, so placement resolves first; a recorded placement wins, and a resume without one adopts its deployed endpoint instead of re-balancing a live range.
     if providers.platform_of_ctx(ctx) != providers.PROXMOX:
-        # One zone per range is the gcp model (config gcp.zone): no PVE nodes to place
-        # across, no per-node endpoints to activate, and no nodes.json to read. A
-        # placement recorded by an old proxmox range never survives the platform gate.
-        # Silently discarding an explicitly requested topology is not fail-closed
-        # (F-090): refuse by name, before any cloud mutation.
+        # One zone per range is the gcp model (config gcp.zone): no PVE nodes to place across, no per-node endpoints, no nodes.json. Silently discarding an explicitly requested topology is not fail-closed — refuse by name, before any cloud mutation.
         requested = [flag for flag, value in
                      (("--team-node", team_node), ("--engine-node", engine_node),
                       ("--nodes", nodes_path)) if value]
@@ -57,8 +48,6 @@ def apply_engine_placement(ctx, comp_dir, team_node, engine_node, nodes_path=Non
         nodes_path=nodes_path)
     if ctx.placement:
         activate_placement(ctx.placement)
-        # The banner printed the pre-placement env and reads as the wrong host on a
-        # --nodes run; restate the target now that it is real.
         from common.utils import env_summary
         print(f"  Effective target: {env_summary()}")
     ctx.state["multi_node"] = bool(ctx.placement)

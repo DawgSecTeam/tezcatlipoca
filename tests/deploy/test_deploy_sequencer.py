@@ -1,5 +1,3 @@
-"""The deploy() sequencer after the phase split: order, checkpoint gating, banners, resume."""
-
 import contextlib
 import io
 import json
@@ -62,8 +60,6 @@ def _stub_phases(calls):
 
 
 class BannerSet(unittest.TestCase):
-    # The [N/8] banners operators and incident logs key on. Byte-identical, once each.
-
     def _run_resume_from_9(self, comp_dir):
         ctx = _ctx(comp_dir, 9)
         buf = io.StringIO()
@@ -103,8 +99,6 @@ class Sequencer(unittest.TestCase):
 
 
     def test_skipped_phases_do_not_checkpoint(self):
-        # Checkpointing skipped phases would move the resume guard's answer
-        # forward for phases this run never ran.
         def boom(ctx):
             raise RuntimeError("boom")
         calls = []
@@ -122,12 +116,10 @@ class Sequencer(unittest.TestCase):
         self.assertEqual(ctx.state["last_phase"], 3)
 
     def test_hold_start_is_recorded_and_survives_a_resume(self):
-    # Separate comp dirs: the deploy lock is held per dir for the process's life.
         calls = []
         with tempfile.TemporaryDirectory() as d1, tempfile.TemporaryDirectory() as d2:
             ctx = self._run(Path(d1), 1, _stub_phases(calls), calls, hold_start=True)
             self.assertTrue(ctx.state["hold_start"])
-            # prepare reads hold_start back from the state file; here the dict is carried over.
             ctx2 = _ctx(Path(d2), 8, state=dict(ctx.state))
             with dpatch("prepare", return_value=ctx2), \
                     dpatch("PHASES", _stub_phases(calls)), \
@@ -149,8 +141,7 @@ class CancelledPrepare(unittest.TestCase):
                 result = deploy.deploy(comp_dir, assume_yes=False)
             self.assertIsNone(result)
             self.assertEqual(calls, [])
-            # A run that never reached phase 1 built nothing: it must not park the deploy lock
-            # (and the slot ledger) against a co-located range for the rest of the process.
+            # A run that never reached phase 1 built nothing: it must not park the deploy lock against a co-located range.
             self.assertNotIn(str(comp_dir), dl_gates._DEPLOY_LOCKS)
 
     def test_a_pre_phase_abort_releases_the_attempt_and_reraises(self):
@@ -164,8 +155,6 @@ class CancelledPrepare(unittest.TestCase):
             self.assertNotIn(str(comp_dir), dl_gates._DEPLOY_LOCKS)
 
     def test_declining_releases_the_real_slot_reservations(self):
-        # The decline happens after run_range_gates claimed the host slots (F-020): the next
-        # co-located deploy must not be refused by a range that was never deployed.
         with tempfile.TemporaryDirectory() as d:
             comp_dir = Path(d)
             ledger = comp_dir / "slot-ledger.json"

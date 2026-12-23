@@ -1,20 +1,14 @@
-"""persist_windows — the Windows mechanics behind `persist`, one handler per family."""
-
-# check_cmd must be one double-quote-free line for winexec wrapping; installs verify in-place.
-
 import re
 
 from ..exec import winexec
 from .base import Result, can_root
 
 TIMEOUT = 90
-# Paths per timestomp round trip: keeps one PowerShell command well under the 8191-char cap.
 TIMESTOMP_CHUNK = 10
 
 SLEEP_CMD_BODY = "ping -n 600 127.0.0.1 >nul"
 SLEEP_CMDLINE = winexec.ps("Start-Sleep 600")
 
-# The two Run hives; .DEFAULT because every NEW profile inherits its entry.
 HKLM_RUN = "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run"
 HKU_DEFAULT_RUN = ("Registry::HKEY_USERS\\.DEFAULT\\Software\\Microsoft"
                    "\\Windows\\CurrentVersion\\Run")
@@ -24,7 +18,6 @@ _WIN_PATH_RE = re.compile(r"([A-Za-z]:\\[\w\\.+@-]{2,})")
 
 
 def apply(ctx, ip, family, names):
-    """Never raises: one bad family cannot poison the rest."""
     fh = ctx.world.foothold(ip)
     if not fh:
         return Result(False, f"persist_windows: no foothold on {ip}")
@@ -61,7 +54,6 @@ def _why(rc, out, err):
 
 
 def _recorded(ctx, ip, kind, name=None):
-    """A repeat run must be ok=True and append no duplicate row; box-side idempotence is the install command's job."""
     for artifact in ctx.world.artifacts(ip):
         if artifact.get("kind") != kind:
             continue
@@ -71,7 +63,6 @@ def _recorded(ctx, ip, kind, name=None):
 
 
 def _done(ctx, ip, kind, name, detail, check_cmd, paths, recipe, note=None):
-    """`detail` must end in `id=<name>`: artifact_key derives the per-instance key from it."""
     if note:
         ctx.world.note(ip, note)
     restore = {"recipe": list(recipe), "secrets": None}
@@ -90,7 +81,6 @@ def _planted_paths(ctx, ip):
     for artifact in ctx.world.artifacts(ip):
         paths.update(artifact.get("paths") or [])
         paths.update(_WIN_PATH_RE.findall(artifact.get("detail") or ""))
-    # Filter out non-file pseudo-paths (registry:, service:, task:, wmi:) before timestomp/hide.
     return sorted(p for p in paths
                   if (len(p) > 2 and p[1] == ":" and p[2] == "\\")
                   or p.startswith("\\\\"))
@@ -172,7 +162,6 @@ def smb_share(ctx, ip, fh, names):
 
 
 def defrun(ctx, ip, fh, names):
-    """The default hive ships NO Run key and New-ItemProperty refuses a missing parent — hence the New-Item."""
     value = names["run_value"]
     ps = (f"$p = '{HKU_DEFAULT_RUN}'; "
           "New-Item -Path $p -Force | Out-Null; "
@@ -210,7 +199,6 @@ def runkey(ctx, ip, fh, names):
 
 
 def service(ctx, ip, fh, names):
-    """sc create fails on an existing service (1073), so re-assert goes through sc config."""
     svc, script = names["service"], names["script"]
     ps = (f"Set-Content -Path '{script}' -Value '{SLEEP_CMD_BODY}' -Encoding ascii; "
           f"if (Get-Service -Name '{svc}' -ErrorAction SilentlyContinue) {{ "
@@ -230,7 +218,6 @@ def service(ctx, ip, fh, names):
 
 
 def wmisub(ctx, ip, fh, names):
-    """WMI instances are keyed Name+Namespace, so Set-WmiInstance re-asserts instead of duplicating."""
     wmi, script = names["wmi"], names["script"]
     ps = (f"Set-Content -Path '{script}' -Value '{SLEEP_CMD_BODY}' -Encoding ascii; "
           "$f = Set-WmiInstance -Namespace root\\subscription -Class __EventFilter "
@@ -379,14 +366,11 @@ def logwipe(ctx, ip, fh, names):
 
 
 def timestomp(ctx, ip, fh, names):
-    """Pre-stamp ticks are captured in the same round trip, so the restore recipe is exact and locale-proof."""
     paths = _planted_paths(ctx, ip)
     if not paths:
         return Result(False, f"timestomp on {ip}: nothing planted to stamp")
     stamped = []
     failure = None
-    # A full plant is 40+ paths, and one script carrying all of them crossed Windows'
-    # 8191-char command line (live twice: "The command line is too long"). Chunk it.
     for start in range(0, len(paths), TIMESTOMP_CHUNK):
         chunk = paths[start:start + TIMESTOMP_CHUNK]
         ps = ("$r = (Get-Item $env:SystemRoot).CreationTime; $n = 0; "
@@ -401,8 +385,7 @@ def timestomp(ctx, ip, fh, names):
         got = [line.split("|")[1:] for line in (out or "").splitlines()
                if line.startswith("TS|") and len(line.split("|")) == 5]
         if rc != 0 and not got:
-            # Blue deleting a planted file is not a broken family: only a run that
-            # stamped nothing at all is a failure.
+            # Blue deleting a planted file is not a broken family: only a run that stamped nothing at all is a failure.
             failure = failure or f"timestomp on {ip}: {_why(rc, out, err)}"
             continue
         stamped.extend(got)
@@ -415,9 +398,6 @@ def timestomp(ctx, ip, fh, names):
         recipe.append(f"(Get-Item '{path}').LastAccessTime = [datetime]::new({accessed})")
     detail = (f"timestamps matched to the system reference on {len(stamped)} "
               f"planted file(s) id=timestomp-{names['stem']}")
-    # the artifact is "no longer looks recently touched": the check is that, not bytes
-    # One anchor, not every path: enumerating them pushed the command past the gate's
-    # 200-char cap, so the check was rejected and red lost the cycle (live 6 times).
     anchor = min((p for p, _, _, _ in stamped), key=len)
     check = (f"if ((Get-Item '{anchor}' -ErrorAction SilentlyContinue).LastWriteTime "
              f"-lt (Get-Date).AddDays(-7)) {{ exit 0 }} else {{ exit 1 }}")
@@ -445,7 +425,6 @@ def decoy(ctx, ip, fh, names):
                   f"sc.exe delete '{name}'"])
 
 
-# persist.py's auto_order(windows=True) walks this order; the map owns mechanics, persist.py the choice.
 FAMILIES = {
     "scheduled_task": scheduled_task,
     "local_user": local_user,

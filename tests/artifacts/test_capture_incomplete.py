@@ -1,10 +1,3 @@
-"""A capture that cannot reach the engine must say INCOMPLETE, not score the run.
-
-run-c5625d98-run11: another session destroyed the range mid-event; stage_capture raised
-`ValueError: /api/teams is not JSON` and the run died with a traceback, leaving a
-mid-event INTERACTION.md that read like a final verdict.
-"""
-
 import json
 import tempfile
 import unittest
@@ -49,7 +42,7 @@ class CaptureMarksItselfIncomplete(unittest.TestCase):
                     mock.patch.object(ev.procs, "run_tree",
                                       lambda *a, **k: SimpleNamespace(
                                           returncode=0, stdout='{"ok":true}', stderr="")):
-                ev.stage_capture(args, creds)          # must not raise
+                ev.stage_capture(args, creds)
             dump = json.loads((run_dir / "evidence" / "final-scoreboard.json").read_text())
             self.assertIn("team1", dump["capture_incomplete"])
 

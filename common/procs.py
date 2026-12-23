@@ -1,5 +1,3 @@
-"""Supervised child processes: own session, whole-tree kill, stdin feeding."""
-
 import contextlib
 import os
 import signal
@@ -14,11 +12,9 @@ def _log(msg):
     print(f"[{time.strftime('%H:%M:%S')}] {msg}", flush=True)
 
 
-# Grace between the SIGINT that lets a child release its resources and the SIGKILL that sweeps it.
 TREE_STOP_GRACE = 30
 
 
-# Subclasses TimeoutExpired so the handlers around the blue cycles and the watchdog keep catching it.
 class ScrimTimeout(subprocess.TimeoutExpired):
 
     def __init__(self, cmd, timeout):
@@ -35,8 +31,6 @@ class ScrimTimeout(subprocess.TimeoutExpired):
                   "if T0 was already recorded)")
 
 
-# Threaded because communicate(input=...) cannot be re-entered after TimeoutExpired; stdin
-# closes immediately — an open pipe keeps a straggler grandchild alive.
 def _kill_tree(proc, grace=TREE_STOP_GRACE):
     with contextlib.suppress(ProcessLookupError):
         os.killpg(proc.pid, signal.SIGINT)
@@ -49,7 +43,6 @@ def _kill_tree(proc, grace=TREE_STOP_GRACE):
 
 
 def _reap(proc):
-    """Drain a killed child by reading pipes directly (calling communicate() twice after TimeoutExpired crashes on Python 3.13)."""
     out, err = [], []
     for stream, sink in ((proc.stdout, out), (proc.stderr, err)):
         if stream is None:
@@ -63,11 +56,9 @@ def _reap(proc):
     return "".join(out), "".join(err)
 
 
-# Own session so a timeout reaps the whole tree: subprocess.run kills only the direct child,
-# leaving create-competition/nakon/ssh grandchildren alive and holding the deploy lock.
+# Own session so a timeout reaps the whole tree: subprocess.run kills only the direct child, leaving grandchildren holding the deploy lock.
 def run_tree(cmd, cwd=None, env=None, timeout=None, check=True, tail=None,
              stdin_text=None, grace=TREE_STOP_GRACE, **subprocess_kw):
-    # Accept subprocess.run capture/text kwargs as no-ops; run_tree always captures text.
     for meaningless in ("capture_output", "text", "universal_newlines"):
         subprocess_kw.pop(meaningless, None)
     if subprocess_kw.pop("input", None) is not None:
@@ -81,7 +72,6 @@ def run_tree(cmd, cwd=None, env=None, timeout=None, check=True, tail=None,
                             stdin=subprocess.PIPE if stdin_text is not None else subprocess.DEVNULL,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             start_new_session=True)
-    # Feed stdin via communicate() so it owns the pipe lifecycle (a feeder thread races on Python 3.13).
     try:
         out, err = proc.communicate(input=stdin_text, timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -89,7 +79,6 @@ def run_tree(cmd, cwd=None, env=None, timeout=None, check=True, tail=None,
         out, err = _reap(proc)
         raise ScrimTimeout(cmd, timeout) from None
     except BaseException:
-        # A driver-side abort (Ctrl-C) must not orphan the tree either.
         _kill_tree(proc, grace)
         out, err = _reap(proc)
         raise
@@ -101,12 +90,10 @@ def run_tree(cmd, cwd=None, env=None, timeout=None, check=True, tail=None,
     return r
 
 
-# every long-running call must go through the supervised process tree
 def run(cmd, cwd=None, env=None, timeout=None, check=True, tail=None):
     return run_tree(cmd, cwd=cwd, env=env, timeout=timeout, check=check, tail=tail)
 
 
-# Password on stdin: argv is world-readable via ps. `sudo -S -p '' bash -s` takes the script
-# after the password on the same stream.
+# Password on stdin, not argv (world-readable via ps); sudo -S takes the script after the password on the same stream.
 def box_sudo_stdin(base, host, box_pw, script):
     return list(base) + [host, "sudo -S -p '' bash -s"], box_pw + "\n" + script

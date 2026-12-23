@@ -1,5 +1,3 @@
-"""Guest-agent exec: detached long-running path + diagnosable timeouts. Offline; the Proxmox API is faked."""
-
 import sys
 import unittest
 from pathlib import Path

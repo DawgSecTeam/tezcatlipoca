@@ -1,5 +1,3 @@
-"""Alpine apk/OpenRC service shim (the catalog scripts are apt/dnf/yum only)."""
-
 import json
 import shlex
 import time
@@ -10,19 +8,16 @@ from common.utils import PRINT_LOCK, run_concurrent
 from estate import config
 
 
-# Pinned scored service -> (apk package, OpenRC service). The vulndb catalog service scripts
-# are apt/dnf/yum-only, so Alpine boxes get their scored services here instead.
+# Pinned scored service -> (apk package, OpenRC service). The vulndb catalog service scripts are apt/dnf/yum-only, so Alpine boxes get their scored services here instead.
 ALPINE_SERVICES = {
     "nginx": ("nginx", "nginx"),
     "apache": ("apache2", "apache2"),
     "bind": ("bind", "named"),
-    # sshd ships in the -fix template (nakon's transport); re-asserted so an `ssh` pin scores.
     "ssh": ("openssh", "sshd"),
 }
 
 
-# Alpine's nginx stub vhost 404s everything; the Quotient web check needs 200 on / (base64 to
-# survive the ssh quoting layers).
+# Alpine's nginx stub vhost 404s everything; the Quotient web check needs 200 on / (base64 to survive the ssh quoting layers).
 _ALPINE_NGINX_200_VHOST_B64 = ("c2VydmVyIHsKICAgIGxpc3RlbiA4MCBkZWZhdWx0X3NlcnZlcjsKICAgIGxpc3Rl"
                                "biBbOjpdOjgwIGRlZmF1bHRfc2VydmVyOwogICAgbG9jYXRpb24gLyB7IHJldHVy"
                                "biAyMDAgInR6LWFscGluZSB1cFxuIjsgYWRkX2hlYWRlciBDb250ZW50LVR5cGUg"
@@ -30,8 +25,6 @@ _ALPINE_NGINX_200_VHOST_B64 = ("c2VydmVyIHsKICAgIGxpc3RlbiA4MCBkZWZhdWx0X3NlcnZl
 
 
 def ensure_alpine_services(comp_dir, targets, ctx):
-# The catalog service steps exit 1 in 0s on Alpine; with alpine_services the plant runs
-# non-strict and this shim owns them via apk + OpenRC.
     box_username = ctx.get("box_username", "ubuntu")
     pins = json.loads((comp_dir / "box_services.json").read_text())
     alpine = [t for t in targets

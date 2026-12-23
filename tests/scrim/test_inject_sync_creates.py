@@ -1,11 +1,3 @@
-"""A2 — the scrim must never enter an event with missing injects.
-
-run-bd70a985: deploy --hold-start defers inject creation to competition-ops start,
-the scrim's own T0 path walked past it, and reanchor_injects only WARNED — the
-event ran 120 minutes with 0 injects. reanchor_injects now CREATES the missing
-ones on the engine clock over the jar it already holds (Quotient's one-session-
-per-account rule forbids a second admin login mid-staging)."""
-
 import json
 import sys
 import unittest
@@ -32,7 +24,6 @@ def _inj(title, **kw):
 
 
 class _Run:
-    """Curl stand-in: records argv, answers per-URL bodies."""
 
     def __init__(self, create_body='{"ID":7}'):
         self.cmds, self.create_body = [], create_body
@@ -64,8 +55,8 @@ class CreatesMissingInjects(unittest.TestCase):
             creates = [c for c in stub.cmds if "/api/injects/create" in " ".join(c)]
             self.assertEqual(len(creates), 1)
             argv = " ".join(creates[0])
-            self.assertIn("-b", creates[0])                      # the held jar, never -c
-            self.assertNotIn("-c ", argv)                        # no second admin login
+            self.assertIn("-b", creates[0])
+            self.assertNotIn("-c ", argv)
             for field in ("title=SMB walk", "open-time=2026-11-08T18:00:00Z",
                           "due-time=2026-11-08T19:00:00Z", "close-time=2026-11-08T20:00:00Z"):
                 self.assertIn(field, argv)
@@ -103,8 +94,6 @@ if __name__ == "__main__":
 
 
 class InjectDeadlineCap(unittest.TestCase):
-    """Two teams lost inject windows by starting a full-cap cycle minutes before the
-    close (51 s late once; never got a cycle the other time)."""
 
     def _creds(self):
         return {"RUN_DIR": "/tmp/run-x"}

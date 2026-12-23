@@ -1,18 +1,3 @@
-"""The competition's single estate state document (schema v2).
-
-Two views exist and they are strictly separated:
-
-* the **structured** sections (`roster`, `templates`, `placement`, `red`, `resources`,
-  `teardown`, `external`) are owned by the module that writes them (`common.targets`,
-  `engine.template_freeze`, `multinode.placement_record`, `red.red01_ops`, the inventory
-  API here, `teardown`). They are never part of the flat view, so a deploy's flat save can
-  no longer clobber them.
-* the **flat** view (`flatten()`/`absorb()`) is the deploy's bookkeeping dict: identity,
-  secrets, the flat template records, and the `run` catch-all. `absorb(replace=True)`
-  replaces it wholesale, so a key popped from the flat dict is deleted from the document —
-  the old append-only merge left wiped Phase-8 flags behind forever.
-"""
-
 import contextlib
 import copy
 import fcntl
@@ -53,14 +38,12 @@ def _holds() -> dict:
 
 @contextlib.contextmanager
 def _state_lock(comp_dir: Path):
-    """Per-comp_dir RLock + flock, re-entrant within one thread (update() -> save())."""
     comp_dir = Path(comp_dir)
     key = comp_dir.resolve()
     with _dir_lock(comp_dir):
         held = _holds()
         if held.get(key):
-            # Already inside this thread's update(): a second flock on another fd would
-            # block on the lock this thread holds.
+            # Re-entrant: a second flock on another fd would block on the lock this thread holds.
             held[key] += 1
             try:
                 yield
@@ -71,7 +54,7 @@ def _state_lock(comp_dir: Path):
             comp_dir.mkdir(parents=True, exist_ok=True)
             fh = open(comp_dir / LOCK_NAME, "a+")
         except OSError as e:
-            # Fail closed: the unlocked fallback this replaced let every writer race silently.
+            # Fail closed: writing unlocked let every writer race silently.
             raise SystemExit(
                 f"  ERROR: cannot open the estate state lock {comp_dir / LOCK_NAME} ({e}) — "
                 f"refusing to write {STATE_NAME} without serializing it against the other "
@@ -87,7 +70,6 @@ def _state_lock(comp_dir: Path):
 
 
 def update(comp_dir, mutator):
-    """Serialized load -> mutator(doc) -> save under per-comp_dir RLock + flock."""
     comp_dir = Path(comp_dir)
     with _state_lock(comp_dir):
         doc = EstateState.load(comp_dir)
@@ -96,13 +78,11 @@ def update(comp_dir, mutator):
         return result
 
 _LIST_SECTIONS = {"resources"}
-# `red` is written by two owners (red01_ops' identity, tlaloc_ops' run summary) and read
-# through the flat view by teardown and the scrim harness, so it is merged, never replaced.
+# `red` has two writers (red01_ops' identity, tlaloc_ops' run summary) and is read through the flat view by teardown and the scrim harness: merged, never replaced.
 _MERGED_FLAT = ("red",)
 # Derived identity: never deleted by an absorb that omits it.
 _NEVER_DELETE = {"comp_name"}
 
-# The deploy's flat keys and the section each lives in. Anything else lands in `run`.
 _FLAT_SECTION = {
     "comp_name": "identity", "run_id": "identity", "scoring_vm_id": "identity",
     "engine_mgmt_ip": "identity", "engine_mgmt_gw": "identity", "endpoint": "identity",
@@ -156,8 +136,6 @@ def _skeleton(comp_dir):
 
 
 def _merge(base, disk, mine):
-    """Three-way merge: a part this document never changed keeps the other writer's committed
-    value; a part both changed resolves to this document (last writer wins per leaf)."""
     if base == mine:
         return disk
     if base == disk:
@@ -179,8 +157,7 @@ def _merge(base, disk, mine):
 class EstateState:
     comp_dir: Path
     data: dict
-    # The document as loaded: save() diffs against it so a load -> mutate -> save writer
-    # cannot clobber a section another writer committed while this snapshot was open.
+    # As loaded: save() diffs against it so a load->mutate->save writer cannot clobber a section another writer committed while this snapshot was open.
     base: dict = field(default_factory=dict, repr=False)
 
     @classmethod
@@ -207,9 +184,7 @@ class EstateState:
         self.data["updated_at"] = _now()
         path = state_path(self.comp_dir)
         with _state_lock(self.comp_dir):
-            # Re-read under the lock: most writers are plain load -> mutate -> save, so the
-            # only honest way to not drop a concurrent commit is to merge theirs in here.
-            # A document absent on disk was deleted, not rewritten: publish this one whole.
+            # Re-read under the lock and merge so a concurrent commit is not dropped; a document absent on disk was deleted, not rewritten.
             merged = (_merge(self.base, EstateState.load(self.comp_dir).data, self.data)
                       if path.exists() else self.data)
             if merged is not self.data:
@@ -233,7 +208,6 @@ class EstateState:
         entries.append(entry)
 
     def forget(self, kind, name=None, vmid=None, bridge=None, node=None):
-        """Drop one inventory entry; `node=None` means "on any node"."""
         wanted = _resource_identity({"kind": kind, "vmid": vmid, "bridge": bridge,
                                      "name": name})
         entries = self.section("resources")
@@ -257,12 +231,6 @@ class EstateState:
         self.save()
 
     def absorb(self, flat, replace=True):
-        """Write the flat deploy dict into the document.
-
-        `replace` (the default) makes the document's flat view exactly `flat`: a key absent
-        from it is deleted. Every caller passes a full flattened dict, so this is the only
-        honest reading of `write_flat`.
-        """
         flat = dict(flat)
         for section in _FLAT_SECTIONS:
             target = self.section(section)
@@ -292,9 +260,7 @@ class EstateState:
             if value:
                 flat[key] = dict(value)
         flat.update(self.data.get("run") or {})
-        # A multi-node deploy records the engine's address per placement, not in `identity`
-        # (it is a per-node choice there) — without this, verify and every resume read a state
-        # document with no scoring engine ("no scoring_engine_ip").
+        # Multi-node records the engine address per placement, not in identity — without this fallback, verify and every resume read a state document with no scoring engine.
         placement = self.data.get("placement") or {}
         for key in ("engine_mgmt_ip", "engine_mgmt_gw"):
             if not flat.get(key) and placement.get(key):
@@ -303,12 +269,7 @@ class EstateState:
 
 
 def clear_teardown_journal(comp_dir):
-    """Forget a previous range's teardown progress.
-
-    A redeploy reuses the competition's run id, so the journal's own run-id check cannot
-    tell the new range from the retired one — and its "done" entries would skip this
-    range's evidence collection and red verdict.
-    """
+    """Clear teardown progress: a redeploy reuses the run id, so stale "done" entries would skip this range's evidence collection and red verdict."""
     if not state_path(comp_dir).exists():
         return
     def _clear(document):
@@ -323,7 +284,6 @@ def load_all(comps_root):
 
 
 def read_flat(comp_dir):
-    """The flat state view, or None when no state exists; a document without an identity still reads as state, since `run_id` is what every destroy path requires."""
     comp_dir = Path(comp_dir)
     if not state_path(comp_dir).exists():
         return None

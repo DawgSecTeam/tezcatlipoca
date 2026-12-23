@@ -160,11 +160,8 @@ def scorch_script(comp):
         ip = f"192.168.$MY_TID.{b['last_octet']}"
         for pin in services:
             if isinstance(pin, dict) and pin.get("plant_only"):
-                # plant_only pins are NOT scored: probing them builds an oracle that
-                # disagrees with the scoreboard.
+                # plant_only pins are NOT scored: probing them builds an oracle that disagrees with the scoreboard.
                 continue
-            # Resolve through Quotient's own pin table so the probe matches the emitted
-            # check (port, scheme, path, status) instead of guessing from the display name.
             from quotient.setup import _resolve_pin
             _name, check_key, cfg = _resolve_pin(pin)
             if check_key is None:
@@ -189,7 +186,6 @@ def scorch_script(comp):
              '-o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=10 "$VM_USER@$ENGINE_IP""',
              'echo "== scored-check oracle (engine vantage) — team $MY_TEAM =="']
     if not (http_specs or port_specs or ssh_specs):
-        # catalog-name pins carry no port metadata — no probe derivable; fall back to the scorer's view so output is never empty
         lines.append('echo "(this comp\'s pins carry no ports, so there is no independent')
         lines.append(' engine-vantage probe — showing the scorer\'s own view instead)"')
         lines.append('exec ./score.py')

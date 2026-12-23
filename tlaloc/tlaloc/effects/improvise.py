@@ -1,17 +1,13 @@
-"""improvise — the model authors ONE command for a bespoke goal; explicit verification decides whether it worked."""
-
 from ..decide import keyword_intent
 from ..errors import EffectParamError, GuardrailError, LLMError, PolicyError
 from .base import Effect, Result, can_root, register, root_cmd
 
-# shared limits block: an improvised round is an SSH action like any other
 DEFAULT_TIMEOUT_KEY = "action_timeout"
 
 MODE = "improvise"
 
 
 def goal_of(params):
-    """The objective of record: `goal`, else the command is its own goal."""
     goal = str(params.get("goal") or "").strip()
     if goal:
         return goal
@@ -22,8 +18,6 @@ def goal_of(params):
 
 
 def llm_of(ctx):
-    """The authoring client: exactly one path (``llm.author_command``), never a
-    per-effect HTTP call. build_context hangs it on ctx.decider."""
     llm = getattr(ctx, "llm", None)
     if llm is None:
         llm = getattr(getattr(ctx, "decider", None), "llm", None)
@@ -31,7 +25,6 @@ def llm_of(ctx):
 
 
 def intent_of(ctx, command, os_name):
-    """(intent, source): the decision layer's classify_command, keyword floor otherwise."""
     decider = getattr(ctx, "decider", None)
     if decider is not None and hasattr(decider, "classify_command"):
         try:
@@ -46,7 +39,6 @@ def intent_of(ctx, command, os_name):
 
 
 def facts_for(ctx, ip, fh, goal):
-    """What the author sees: the box, not the range (host/user/root/ports/notes + scored slugs)."""
     target = ctx.world.target_record(ip) or {}
     ports = [p.get("port") for p in (target.get("ports") or []) if p.get("port")]
     return {
@@ -62,9 +54,7 @@ def facts_for(ctx, ip, fh, goal):
 
 
 def escalate(cmd, fh, as_root):
-    """Ride only a proven ``sudo``/``sudo_pw``/root label. Free-form text never
-    rides ``escape:``/``capexec:`` (arbitrary quoting breaks them), so those run
-    unprivileged; a label-less foothold is left alone rather than assuming sudo."""
+    """Ride only a proven ``sudo``/``sudo_pw``/root label; free-form text never rides ``escape:``/``capexec:`` (arbitrary quoting breaks them), so those run unprivileged and a label-less foothold is left alone rather than assuming sudo."""
     if not as_root:
         return cmd
     esc = (fh.get("escalation") or "")
@@ -74,7 +64,6 @@ def escalate(cmd, fh, as_root):
 
 
 def run_cmd(ctx, ip, fh, cmd, as_root=False):
-    """One command through the transport, on the foothold's own credentials."""
     user = fh.get("user")
     password = fh.get("password") or ""
     key_path = fh.get("key_path")
@@ -89,7 +78,6 @@ def run_cmd(ctx, ip, fh, cmd, as_root=False):
 
 
 def digest_for(ctx, goal):
-    """The tiny state step_verified reads (it uses ``t``)."""
     policy = getattr(ctx, "policy", None)
     clock = None
     if policy is not None and hasattr(policy, "elapsed_min"):
@@ -102,8 +90,6 @@ def digest_for(ctx, goal):
 
 
 def service_for(ctx, ip, goal, command):
-    """The scored service named in the text, from intel: a wrong service name is
-    worse than no attribution."""
     text = f"{goal} {command}".lower()
     for name in (ctx.intel.services_for(ip) or []):
         slug = str(name).lower().strip()
@@ -143,10 +129,7 @@ class Improvise(Effect):
         super().check(ctx, params)
         ip = params["ip"]
         goal = goal_of(params)
-        # deterministic word-boundary floor decides whether the impact gate
-        # applies; never consults the model (check() runs under --dry-run too).
-        # A supplied command is what will RUN, so its text is read too: a benign
-        # goal must not launder an impact command past the ROE ledger (F-042).
+        # deterministic word-boundary floor decides whether the impact gate applies; never consults the model (check() runs under --dry-run too). A supplied command is what will RUN, so its text is read too: a benign goal must not launder an impact command past the ROE ledger.
         policy = getattr(ctx, "policy", None)
         supplied = str(params.get("command") or "").strip()
         reads_as_impact = (keyword_intent(goal) == "takedown"
@@ -176,8 +159,6 @@ class Improvise(Effect):
             return Result(False, "the author returned no command",
                           data={"goal": goal})
 
-        # the caller's command already rode the template's lint; the author's text
-        # only exists now, so it gets the same primitive on the target OS
         rejected = self._lint(ctx, command, os_name)
         if rejected:
             ctx.log.emit("improvise_rejected", ip=ip, os=os_name,
@@ -185,9 +166,6 @@ class Improvise(Effect):
             return Result(False, f"the command was rejected by the lint: "
                                  f"{rejected}",
                           data={"goal": goal, "command": command})
-        # The ledger is bound to the command that will run, not the goal an author
-        # was handed: a takedown-intent command under a benign goal must obey the
-        # same ROE floor before it executes (F-042).
         intent, intent_source = intent_of(ctx, command, os_name)
         policy = getattr(ctx, "policy", None)
         if policy is not None and intent == "takedown":
@@ -207,7 +185,6 @@ class Improvise(Effect):
                                  f"{type(exc).__name__}: {exc}",
                           data={"goal": goal, "command": command})
 
-        # a failed command has nothing to prove: the probe only runs on rc 0
         probe = (self._probe(ctx, ip, fh, proposal, os_name, as_root)
                  if rc == 0 else None)
         trace = {"goal": goal, "command": command,
@@ -236,7 +213,6 @@ class Improvise(Effect):
                                intent_source, how, trace)
 
     def _obtain(self, ctx, params, ip, fh, goal, os_name):
-        """(proposal, command), or (Result(False), '') when there is nothing to run."""
         supplied = str(params.get("command") or "").strip()
         if supplied:
             return {"command": supplied, "verify": None,
@@ -265,7 +241,6 @@ class Improvise(Effect):
 
     @staticmethod
     def _lint(ctx, command, os_name):
-        """The rejection reason, or None. Same primitive the template uses."""
         try:
             ctx.gate.ensure_command(command, os_name)
             return None
@@ -273,8 +248,6 @@ class Improvise(Effect):
             return str(exc)
 
     def _probe(self, ctx, ip, fh, proposal, os_name, as_root):
-        """Run the author's verification command like any other; its exit status
-        is the in-band proof. None = no verification proposed, never success."""
         verify = str((proposal or {}).get("verify") or "").strip()
         if not verify:
             return None
@@ -293,9 +266,7 @@ class Improvise(Effect):
 
     @staticmethod
     def _verified(ctx, goal, command, rc, out, probe):
-        """(True|False|None, how). None = nothing could verify it — must not read
-        as success. With the decision layer wired, its answer rides the author's
-        probe result, so a clef outage degrades to the in-band check, never to rc."""
+        """(True|False|None, how). None = nothing could verify it — must not read as success; with the decision layer wired, its answer rides the author's probe result, so a clef outage degrades to the in-band check, never to rc."""
         probe_ok = probe.get("ok") if probe else None
         decider = getattr(ctx, "decider", None)
         judge = None
@@ -338,12 +309,9 @@ class Improvise(Effect):
                 ctx.log.emit("improvise_impact_unattributed", ip=ip,
                              command=command[:120],
                              why="takedown intent but no scored service was named")
-        # the undo of an improvised change is not derivable: the recipe names the
-        # exact text. No artifact row — artifacts are plants, this is a one-off
+        # the undo of an improvised change is not derivable: the recipe names the exact text. No artifact row — artifacts are plants, this is a one-off
         restore = {"recipe": [f"# no automatic undo — reverse by hand: {command}"],
                    "secrets": None}
-        # a named-service takedown gets the one real undo step appended, after the
-        # note so the recipe reads "what ran, then what reverses it"
         if impact and params.get("service"):
             unit = str(params["service"])
             unit = unit if unit.endswith(".service") else f"{unit}.service"

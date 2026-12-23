@@ -1,5 +1,3 @@
-"""block_port: the firewall-drop mechanisms, their honesty checks, and the undo."""
-
 import re
 import shlex
 
@@ -10,8 +8,8 @@ from tlaloc.effects import block_port as bp
 from tlaloc.effects import execute
 from tlaloc.policy import Policy
 
-IP = "192.168.1.10"        # web01, Blue1, linux
-WIN_IP = "192.168.1.20"    # dc01, Blue1, windows
+IP = "192.168.1.10"
+WIN_IP = "192.168.1.20"
 PIN = {"ip": IP, "port": 3306, "display": "MySQL pin"}
 
 # Back-references tie the activation's drawn nft table/chain across all three nft calls.
@@ -26,7 +24,6 @@ ADD_RE = re.compile(
 
 
 def ctx_for(tmp_path, ssh, clock=0.6, windows=False, dry_run=False, c2=None):
-    """A rooted box past the 0.5-progress gate that unlocks the unrecoverable tier."""
     ctx = make_ctx(tmp_path, cfg=base_cfg(), ssh=ssh, dry_run=dry_run, c2=c2)
     ip = WIN_IP if windows else IP
     if windows:
@@ -114,8 +111,8 @@ def test_a_block_that_holds_is_an_impact_with_an_exact_undo(
     assert undo in artifact["detail"]
 
 
+# `ufw insert` succeeds on inactive ufw; the inert rule is not the impact but must be undone.
 def test_an_inserted_but_inert_rule_is_still_in_the_undo(tmp_path):
-    """`ufw insert` succeeds on inactive ufw; the inert rule is not the impact but must be undone."""
     from tests.helpers import FakeSSH
     ssh = FakeSSH()
     ssh.on("iptables -I INPUT", rc=0, out=markers(i=0, u=0, n=1))
@@ -241,7 +238,6 @@ def test_windows_admin_path_blocks_via_netsh(tmp_path):
     from tests.helpers import FakeSSH
     ssh = FakeSSH()
     ssh.on("netsh advfirewall firewall add rule", rc=0, out="Ok.\n")
-    # the verify script prints the marker itself; the fake returns what it printed
     ssh.on("netsh advfirewall firewall show rule", rc=0, out="TLALOC_BLOCK=ok\n")
     ctx = ctx_for(tmp_path, ssh, windows=True)
     pin = {"ip": WIN_IP, "port": 3306, "display": "MySQL pin"}
@@ -277,7 +273,6 @@ def test_windows_rule_that_does_not_report_block_is_a_failure(tmp_path):
     assert result.ok is False
     assert "did not hold" in result.detail
     assert ctx.world.impacts() == []
-    # the rule was accepted, so the undo is recorded even though the block is a lie
     rule = re.fullmatch(
         r"netsh advfirewall firewall add rule name=(?P<rule>[A-Za-z0-9]+) .*",
         ssh.calls[0]["cmd"]).group("rule")
@@ -286,7 +281,6 @@ def test_windows_rule_that_does_not_report_block_is_a_failure(tmp_path):
 
 
 def test_windows_ssh_auth_failure_falls_back_to_the_c2_channel(tmp_path):
-    """A promoted DC refuses Administrator over SSH; red keeps the tactic through C2."""
     ssh = FakeSSH().on(lambda call: True, rc="raise")
     c2 = FakeC2(task_out=f"{bp.WINDOWS_MARKER}=ok")
     ctx = ctx_for(tmp_path, ssh, windows=True, c2=c2)

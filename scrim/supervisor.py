@@ -4,21 +4,17 @@ from scrim import core
 from scrim.core import log
 
 
-# a dead feed leaves a team unattended and a dead monitor strips the report's evidence:
-# the harness must not exit clean with a worker down
+# The harness must not exit clean with a worker down: a dead feed leaves a team unattended.
 class WorkerDiedError(RuntimeError):
     pass
 
 
-# a worker may be parked in a full opencode cycle when the window closes; joining less abandons
-# it and capture/teardown race the live cycle. Worst case: one CYCLE_TIMEOUT (no retry once stop is set)
+# Joining less abandons a parked cycle and capture/teardown would race the live cycle.
 WORKER_JOIN_BUDGET = core.CYCLE_TIMEOUT + 120
 
-# Grace window past the event deadline before stopping joins.
 EVENT_END_GRACE = 120
 
 
-# nothing else observes these threads: without polling, a dead worker goes unnoticed
 def dead_workers(threads, reported):
     return [t for t in threads if not t.is_alive() and t not in reported]
 
@@ -35,7 +31,6 @@ def supervise_workers(threads, deadline, stop, poll=60, t0=None):
     reported = []
     try:
         while time.time() < deadline:
-            # never sleep past the deadline: overrun is event time the clock-bounded deliverables lose
             time.sleep(min(poll, max(0.0, deadline - time.time())))
             for t in dead_workers(threads, reported):
                 when = f" at T+{int((time.time() - t0) // 60)}min" if t0 else ""

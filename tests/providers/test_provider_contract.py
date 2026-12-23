@@ -1,5 +1,3 @@
-"""Team-box creation forwards its source templates to the selected provider."""
-
 from types import SimpleNamespace
 from unittest.mock import patch
 

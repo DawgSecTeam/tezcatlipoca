@@ -1,5 +1,3 @@
-"""Phases 1 (multi-node walk), 7 and the finish/connect steps driven with fakes — offline coverage for branches that previously ran only in a live deploy."""
-
 import contextlib
 import io
 import json
@@ -74,34 +72,28 @@ class Tail(unittest.TestCase):
 
 
     def test_phase7_stages_red_without_deploying_it(self):
-        # The restore points are taken on a prepared range: phase 7 builds the C2 and its
-        # payload matrix on red01, and never puts an implant on a box (phase 8 arms it).
+        # Phase 7 builds the C2 on red01 but never puts an implant on a box (phase 8 arms it).
         ctx, m = self._p7([])
         m["red"].assert_called_once()
         self.assertFalse(m["red"].call_args.kwargs["deploy_implants_now"])
 
     def test_phase7_replays_the_late_pass_last(self):
-        # the last pass must be the phase's LAST nakon call: fix_services (phase 6) and any
-        # account writer before it reset account files to default modes over an earlier plant
         ctx, m = self._p7([{"name": "web01-team101"}], late=[{"name": "web01-team101"}])
         self.assertEqual(m["nakon"].call_count, 2)
         self.assertEqual(m["cov"].call_count, 2)
-        # run_stage(ssh_key, user, ip, bundle, path, ...): args[4] is the stage file.
         self.assertEqual([c.args[4] for c in m["nakon"].call_args_list],
                          [ctx.final_config_path, ctx.late_config_path])
         self.assertEqual([c.args[4] for c in m["cov"].call_args_list], ["final", "late"])
 
 
     def test_phase7_normal_path_prints_the_banner(self):
-        # operators and the dashboard's stage jump key on the [N/8] banners
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             self._p7([])
         self.assertIn("[7/8] Configuring Windows AD domains", buf.getvalue())
 
     def test_phase7_publishes_the_red_intel_state(self):
-        # bad-auto's nakon intel reads the box account from <comp>/.deploy_state.json, so it
-        # must exist (mode 0600) before the assume-breach step reads it
+        # bad-auto's nakon intel reads <comp>/.deploy_state.json, so it must exist (mode 0600) before the assume-breach step reads it.
         self._p7([])
         path = self.comp / ".deploy_state.json"
         data = json.loads(path.read_text())

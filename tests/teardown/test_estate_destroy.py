@@ -1,5 +1,3 @@
-"""estate.destroy: teardown tier order, and a refusal that never aborts the tier."""
-
 import sys
 import tempfile
 import unittest
@@ -22,8 +20,6 @@ ENGINE_TEMPLATE = BASE | {"engine-template"}
 
 
 class FakePVE:
-    """`/network` reports the PENDING config; only the reload PUT applies it, like real PVE."""
-
     def __init__(self, nodes):
         self.nodes = nodes
         self.deleted = []
@@ -120,15 +116,9 @@ class TierOrder(FakeAPI):
                          ["bridge", "engine", "engine_template", "golden", "jump", "team_box"])
         self.assertEqual([vmid for _, vmid in fake.deleted], [2001, 2002, 1151, 1000, 1140])
         self.assertEqual(fake.bridges, [("pve", "vmbr101")])
-        # PVE DELETE only stages the removal; without the reload PUT the bridge
-        # stays on the node while the row leaves the document.
         self.assertEqual(fake.reloads, 1)
-        # the deployed engine IS a linked clone of the engine template:
-        # every clone must die before its own base.
         self.assertLess(fake.deleted.index(("pve", 1151)), fake.deleted.index(("pve", 1000)))
         self.assertLess(fake.deleted.index(("pve", 1000)), fake.deleted.index(("pve", 1140)))
-
-
 
 
 class RefusalNeverAborts(FakeAPI):
@@ -142,8 +132,6 @@ class RefusalNeverAborts(FakeAPI):
         self.assertIn("refusing to destroy", summary["refused"][0]["reason"])
         self.assertIn(RUN, summary["refused"][0]["reason"])
         self.assertEqual([e["vmid"] for e in state.resources(kind="team_box")], [2001])
-        # Golden is SKIPPED, not attempted: its clone (2001) is still live,
-        # deleting the base volume would abort the whole tier.
         self.assertEqual([e["vmid"] for e in summary["skipped"]], [1151])
         self.assertEqual([e["vmid"] for e in state.resources(kind="golden")], [1151])
         self.assertEqual(len(summary["destroyed"]), 4)
@@ -172,7 +160,7 @@ class BridgeAttribution(FakeAPI):
     def test_an_uncommented_bridge_is_refused(self):
         state = full_state(self.comp)
         fake = self.patch_api(state)
-        fake.comment = "Quotient team 101 — isolated, no uplink"   # no ownership marker
+        fake.comment = "Quotient team 101 — isolated, no uplink"
         summary = destroy.destroy_estate(state, log=lambda *a: None)
         self.assertEqual(fake.bridges, [])
         self.assertEqual([r["kind"] for r in state.resources()], ["bridge"])
@@ -202,9 +190,6 @@ class TeamsOnly(FakeAPI):
 
 
 class RecordedTemplatesAreACompetitionCache(FakeAPI):
-    """A later deploy of the same competition re-stamps its kept templates; the earlier run's
-    record must not turn that adoption into a permanent failed teardown."""
-
     def test_a_template_a_later_run_owns_is_kept_and_its_record_dropped(self):
         other = {"tezcatlipoca", f"comp-{COMP}", "run-99999999", "tezcatlipoca-golden"}
         state = full_state(self.comp, tags_by_vmid={1151: other})
@@ -217,8 +202,6 @@ class RecordedTemplatesAreACompetitionCache(FakeAPI):
         self.assertEqual(state.resources("golden"), [])
 
     def test_a_kept_template_with_no_run_tag_is_reclaimed_by_the_competition(self):
-        # Pre-run-id builds tagged templates with the competition set only; no run can claim
-        # them, and a full teardown is the documented path that reclaims them.
         no_run = {"tezcatlipoca", f"comp-{COMP}", "engine-template"}
         state = full_state(self.comp, tags_by_vmid={1140: no_run})
         fake = self.patch_api(state, tags_by_vmid={1140: no_run})
@@ -260,7 +243,6 @@ class BridgeSurvives(FakeAPI):
         self.assertEqual([r["entry"]["kind"] for r in summary["refused"]], ["bridge"])
         self.assertIn("still on pve", summary["refused"][0]["reason"])
         self.assertEqual([r["name"] for r in state.resources("bridge")], ["vmbr101"])
-        # refusal is a verdict, not an abort: the later tiers still ran.
         self.assertEqual([vmid for _, vmid in self.fake.deleted], [2001, 2002, 1151, 1000, 1140])
 
 
@@ -269,7 +251,6 @@ if __name__ == "__main__":
 
 
 def red_state(comp_dir):
-    """A range whose recorded estate includes red01 — a linked clone of a golden."""
     state = full_state(comp_dir)
     state.record("red", "pve", "tlaloc-red01", vmid=1160, tags=sorted(BASE))
     return state
@@ -286,8 +267,6 @@ class Red01IsAClone(FakeAPI):
         self.assertEqual(state.resources("red"), [])
 
     def test_a_stranded_red01_makes_the_golden_skip_instead_of_failing(self):
-        # 1160 keeps foreign tags, so the red tier refuses it; the golden whose base volume it
-        # holds is skipped (recorded, retried) instead of failing on "base volume is in use".
         state = red_state(self.comp)
         foreign = {"tezcatlipoca", f"comp-{COMP}", "run-99999999"}
         fake = self.patch_api(state, tags_by_vmid={1160: foreign})

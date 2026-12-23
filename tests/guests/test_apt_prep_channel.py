@@ -1,6 +1,3 @@
-"""prep_apt's channel: SSH retry is the primary everywhere; the guest agent is a
-proxmox-only channel — on gcp its pre-dial is a dead 120s stall (live, gcp-acc14)."""
-
 import sys
 import unittest
 from pathlib import Path
@@ -74,9 +71,7 @@ class AptPrepChannel(unittest.TestCase):
         self.assertEqual(dialed, [(TARGET["node"], TARGET["vmid"], 120)])
 
     def test_unsettled_warning_names_vmids(self):
-        # wait_boxes_settled returns vmids; the pre-fix detail line did t.get("ip")
-        # over those ints and crashed the deploy the moment a box never settled
-        # (live, gcp-acc14 — the unsettled path is reachable on proxmox too).
+        # wait_boxes_settled returns vmids (ints), not dicts — no .get("ip") on them.
         with patch.object(apt_dns_ops, "wait_boxes_settled",
                           return_value={TARGET["vmid"]}), \
                 patch.object(apt_dns_ops, "record_degradation") as recorded, \

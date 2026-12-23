@@ -1,16 +1,6 @@
-"""Growing a guest's root filesystem to fill its enlarged disk.
-
-There were two of these (a golden one and an engine one) with different device parsing: the
-engine's version silently failed on btrfs and on a late `/dev/dm-N`, which is how a 40 GB
-disk carried a 10 GB root into an event. One script now handles plain, LVM, btrfs and xfs.
-"""
-
 import shlex
 
-# cloud-init only expands a PLAIN partition+fs; LVM keeps its original root LV and btrfs needs
-# its own grow. `/dev/sda3[/root]` (btrfs) also breaks a partition-digit parse, hence the
-# bracket strip. Every step is best-effort: a genuinely undersized root fails loudly at the
-# first big plant, which is a better error than a deploy that dies here.
+# cloud-init only expands a PLAIN partition+fs; LVM keeps its original root LV and btrfs needs its own grow (`/dev/sda3[/root]` breaks a partition-digit parse, hence the bracket strip). Every step is best-effort: an undersized root fails loudly at the first big plant.
 GROW_ROOT_SCRIPT = (
     "ROOT_SRC=$(findmnt -no SOURCE / 2>/dev/null); "
     "SRC=${ROOT_SRC%%\\[*}; "
@@ -44,5 +34,4 @@ GROW_ROOT_SCRIPT = (
 
 
 def grow_root_command():
-    """The script as one root shell command (callers run it over SSH or the guest agent)."""
     return f"sudo -H sh -c {shlex.quote(GROW_ROOT_SCRIPT)}"

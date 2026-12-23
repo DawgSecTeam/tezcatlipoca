@@ -1,17 +1,3 @@
-"""A failed PVE task must end the wait, and a transient datastore-lock clone must be retried.
-
-caught live (three concurrent campaign deploys): PVE reported the loser of a
-storage-lock race as `{"status": "clone failed: can't lock file
-'/var/lock/pve-manager/pve-storage-ssd' - got timeout"}` with no `exitstatus`, so the
-`status == "stopped"` test never fired. One run died in 7 s; the other two polled the
-corpse for the full 1800 s timeout while holding their workspaces. The clone itself is
-idempotent and the lock transient, so it is retried rather than failed.
-
-Requests are routed through `infra.client`'s own per-node override seam, so the real
-`proxmox_api`/`destroy_vm_if_exists`/`_is_template` path is exercised with no config and
-no network.
-"""
-
 import contextlib
 import io
 import os
@@ -61,11 +47,6 @@ class WaitForTaskTerminalStates(unittest.TestCase):
 
 
 class StartVmWaitsForItsTask(unittest.TestCase):
-    """A start must not abandon its own PVE task the way the shutdown path once did.
-
-    caught live: the engine's `qmstart` task outlived a 120 s client wait while the VM
-    came up, so phase 2 failed the deploy with a running engine (2026-10-17).
-    """
 
     def _start(self, statuses, run):
         seq = list(statuses)
@@ -93,10 +74,6 @@ class StartVmWaitsForItsTask(unittest.TestCase):
 
 
 class FakeCluster:
-    """Routes every proxmox_api call through client's override seam.
-
-    `on_clone` is called per clone POST and decides whether that attempt's wait fails.
-    """
 
     def __init__(self, vms_after_failure=(), fail_first=False):
         self.calls, self.partial_shown = [], False
@@ -110,8 +87,6 @@ class FakeCluster:
             self.clones += 1
             return {"data": UPID}
         if method == "GET" and path == "/nodes/n/qemu":
-            # Before the first clone the slot is clean; the partial clone only appears
-            # once a clone attempt has been made, like the real storage-lock race.
             if self.fail_first and not self.clones:
                 return {"data": []}
             return {"data": list(self.vms_after_failure)}
@@ -120,8 +95,6 @@ class FakeCluster:
         if path.endswith("/tasks/") and not path.endswith("/status"):
             return {"data": UPID}
         if path.endswith("/tasks/" + UPID + "/status") or path.endswith("/tasks/None/status"):
-            # reclaims of the partial clone go through the real destroyer, whose own
-            # task waits must succeed (its stop/delete POSTs return None here)
             return {"data": {"status": "stopped", "exitstatus": "OK"}}
         if method == "DELETE":
             self.destroys.append(path)
@@ -151,18 +124,13 @@ class EngineTemplateCloneRetry(unittest.TestCase):
             if len(attempts) == 1:
                 raise RuntimeError(LOCK_MESSAGE)
 
-        # The second attempt gets through the clone and the config PUT; the build then
-        # fails later (no real host to SSH), which is what proves it got past the retry.
         with self.assertRaises(Exception):
             self._run(cluster, wait)
         self.assertEqual(cluster.clones, 2, "lock contention is retried, not failed")
         self.assertIn("DELETE", [m for m, _ in cluster.calls], "the locked partial is reclaimed")
 
     def test_lock_failure_is_bounded_but_persists_past_the_contention(self):
-        # The retry must OUTLAST the contention window, not merely repeat: an earlier flat
-        # 20 s gap exhausted its three attempts inside the window (caught live)
-        # while the winners' clones committed seconds after it started. Assert the wait, not
-        # just the count — a future edit that shortens the backoff reintroduces that failure.
+        # The retry must outlast the contention window, not merely repeat; assert the wait, not just the count.
         cluster = FakeCluster(vms_after_failure=[{"vmid": 4140, "name": "engine-template"}],
                               fail_first=True)
         slept = []
@@ -188,15 +156,6 @@ class EngineTemplateCloneRetry(unittest.TestCase):
 
 
 class GoldenCloneQueueRetry(unittest.TestCase):
-    """A GOLDEN clone takes PVE's datastore lock too, so it must queue like the
-    conversion beside it.
-
-    caught live: phases 1-3 of a clean tlaloc-smoke deploy were fine, then phase 4
-    died with `can't lock file '/var/lock/pve-manager/pve-storage-hdd' - got timeout`
-    while four concurrent clones ran on a node at load 22 and two other comps deployed.
-    `storage_queue_lock`'s own charter names "base-image clone" and the conversion path
-    already used it — this call site never did.
-    """
 
     def _state_api(self):
         state = {"calls": [], "clones": 0, "destroys": [], "partial": False}
@@ -208,7 +167,6 @@ class GoldenCloneQueueRetry(unittest.TestCase):
                 state["partial"] = True
                 return {"data": UPID}
             if method == "GET" and path == "/nodes/n/qemu":
-                # the half-copy only appears once a clone has been attempted
                 return {"data": [{"vmid": 1150, "name": "golden-web01"}] if state["partial"] else []}
             if method == "GET" and path.endswith("/config"):
                 return {"data": {"lock": "clone",
@@ -275,13 +233,6 @@ if __name__ == "__main__":
 
 
 class LockContentionRetry(unittest.TestCase):
-    """PVE answers the loser of a lock race with 500 'can't lock file ... - got timeout'.
-
-    caught live: three parallel deploys, the phase-4 golden config
-    PUT died on `/var/lock/qemu-server/lock-2350.conf`. The request is idempotent and the
-    lock is held only while the winner's operation runs, so `proxmox_api_for` retries it —
-    but only it: a real 500 must still surface.
-    """
 
     def _response(self, text, status=500):
         class R:
@@ -330,13 +281,6 @@ class LockContentionRetry(unittest.TestCase):
 
 
 class StorageQueueLock(unittest.TestCase):
-    """First-time storage-heavy PVE ops on one node queue instead of racing for the datastore.
-
-    caught live (the second three-range campaign): three base-image clones contended, the
-    loser needed four of its five retries, and a golden's template CONVERSION lost the same lock
-    and failed — leaving `template: 1` with the volume never renamed, which the deploy only
-    noticed at the volume guard. Retrying harder is a worse answer than not racing.
-    """
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -379,8 +323,6 @@ class StorageQueueLock(unittest.TestCase):
         self.assertEqual(order, ["both-held"], "the lock is per node, not global")
 
     def test_a_wedged_holder_does_not_block_a_deploy_forever(self):
-        # Something alive but stuck must not wedge every later deploy: a wait past the bound
-        # proceeds and leaves the contention to the operation's own retry.
         with self._lock():
             with self._lock(wait_s=0):
                 entered = True
@@ -389,12 +331,6 @@ class StorageQueueLock(unittest.TestCase):
 
 
 class TemplateConversionRetry(unittest.TestCase):
-    """A conversion that loses PVE's datastore lock must be retried, not left half-converted.
-
-    The failed task still leaves `template: 1` and the volume un-renamed, so the only other
-    notice is the volume guard — which fails the whole deploy (caught live: the DC golden
-    under three concurrent ranges).
-    """
 
     def _convert(self, lock_failures):
         from golden import golden_ops
@@ -426,15 +362,6 @@ class TemplateConversionRetry(unittest.TestCase):
 
 
 class VmScopedLockRetry(unittest.TestCase):
-    """A per-VM `lock-<vmid>.conf` timeout on a VM-scoped task is retried.
-
-    caught live (crimson-relay's re-run): phase 4's ACPI shutdown
-    was abandoned at our own 120 s client timeout while its `qmshutdown` task was still
-    running, and the immediate force-stop then lost `lock-2351.conf` to that same task. Two
-    things are held shut here: `stop_vm` hands PVE its own shutdown timeout so the task ends
-    on its own and releases the lock, and a stop that still loses the lock is retried (a
-    stop is idempotent). A failure that is not a lock is surfaced at once, as before.
-    """
 
     NODE, VMID = "proxmox", 2351
 
@@ -448,7 +375,6 @@ class VmScopedLockRetry(unittest.TestCase):
             yield
 
     def _stopper(self, wait, status="running"):
-        """(api, posts) where `posts` records every POST body the stop issues."""
         posts = []
 
         def api(method, path, **kw):

@@ -115,7 +115,6 @@ def load_pacing(run_dir):
 
 
 def load_final_scoreboard(run_dir):
-    """The stage_capture evidence dump (all teams, taken before teardown destroys the DB)."""
     try:
         data = json.loads((Path(run_dir) / "evidence" / FINAL_SCOREBOARD).read_text())
         return data if isinstance(data, dict) else None

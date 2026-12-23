@@ -1,5 +1,3 @@
-"""Gate orchestration: the ordered gate sequence of one verify run."""
-
 import json
 from dataclasses import dataclass, field
 
@@ -38,8 +36,6 @@ def _load_packet_profile(path):
 
 
 def _expected_service_names(comp_dir):
-    # boxes.json (box TYPES, keyed by name in box_services.json) — nakon-config
-    # machines carry team-suffixed names the pin map doesn't use
     try:
         box_list = json.loads((comp_dir / "boxes.json").read_text())
         pinned_services = json.loads((comp_dir / "box_services.json").read_text())
@@ -63,8 +59,7 @@ def _red_gate(run, name, label, fn):
 
 def run_gates(args, comp_dir, ctx, teams, admin_password, boxes, base_url):
     if getattr(args, "interim", False):
-        # The deploy-time verify runs BEFORE red/blue staging, so a gate the staging still changes
-        # (pins_registered) is not the scoring verdict.
+        # The deploy-time verify runs BEFORE red/blue staging, so a gate the staging still changes (pins_registered) is not the scoring verdict.
         print("\n  INTERIM VERIFY — the deploy-time reading, taken before red/blue staging: a "
               "gate the staging still changes (pins_registered) is not the scoring verdict. "
               "The pre-T0 verify after staging is the authoritative one.")
@@ -99,8 +94,7 @@ def run_gates(args, comp_dir, ctx, teams, admin_password, boxes, base_url):
         _red_gate(run, "red_teams", "red team-reachability",
                   lambda: red.check_red_teams(ctx, boxes, args.red_ip,
                                               red_user=args.red_user))
-    # A freeze must not accept --expect-no-vulns over a comp that actually plants verifiable
-    # misconfigs: the gate runs, so the operator's claim cannot demote it.
+    # A freeze must not accept --expect-no-vulns over a comp that actually plants verifiable misconfigs: the gate runs, so the operator's claim cannot demote it.
     no_vulns = args.expect_no_vulns and not (
         getattr(args, "freeze", False) and _has_verifiable_misconfig(boxes))
     clean = no_vulns or misconfig.comp_is_clean(comp_dir, boxes)
@@ -131,8 +125,7 @@ def run_gates(args, comp_dir, ctx, teams, admin_password, boxes, base_url):
     try:
         run.add(telemetry.check_telemetry(ctx, comp_dir, teams, boxes))
     except CheckError as e:
-        # declared expectations the check itself couldn't parse/run are BLOCKING: an
-        # unreadable telemetry.json must never read as "no expectations"
+        # Declared expectations the check itself couldn't parse/run are BLOCKING: an unreadable telemetry.json must never read as "no expectations".
         run.add(gate_fail("telemetry", f"declared expectations unusable: {e}"))
     print("\n  (plant coverage — expected vs. actually planted, per machine)")
     coverage_result = state_gates.check_plant_coverage(comp_dir)

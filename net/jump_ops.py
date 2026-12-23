@@ -1,5 +1,3 @@
-"""Per-satellite jump/router VM: build, configure, verify."""
-
 import base64
 import secrets
 import shlex
@@ -51,7 +49,6 @@ def _node_template_names(node):
 
 
 def _jump_ssh(ip, user, key_path, cmd, timeout=60):
-    # Deploy host and jump share the mgmt LAN, so no engine hop is needed.
     return subprocess.run(
         ["ssh", "-i", key_path,
          "-o", "StrictHostKeyChecking=accept-new",
@@ -62,8 +59,7 @@ def _jump_ssh(ip, user, key_path, cmd, timeout=60):
 
 
 def wait_jump_ready(node, vmid, ip, user, key_path, expected_key, timeout=900):
-    # A fresh clone carries the template's build key and is shadow-locked, so key-matching
-    # alone passes on stale state. Cold clones ~10 min.
+    # A fresh clone carries the template's build key and is shadow-locked, so key-matching alone passes on stale state; cold clones ~10 min
     from infra.guest_exec import guest_agent_exec_root
     key_body = expected_key.split()[1] if len(expected_key.split()) > 1 else expected_key
     probe = (f"cloud-init status 2>/dev/null | grep -q done && "
@@ -80,8 +76,7 @@ def wait_jump_ready(node, vmid, ip, user, key_path, expected_key, timeout=900):
         time.sleep(10)
     else:
         return False
-    # The fresh clone's host key is new at this IP; read it over the guest-agent channel and pin
-    # it before the first SSH, so accept-new is not a blind first-trust gamble on the shared LAN.
+    # The fresh clone's host key is new at this IP; read it over the guest-agent channel and pin it before the first SSH, so accept-new is not a blind first-trust gamble on the shared LAN
     try:
         rc, host_key, _ = guest_agent_exec_root(
             node, vmid, "cat /etc/ssh/ssh_host_ed25519_key.pub", timeout=30, shell="sh")
@@ -106,11 +101,6 @@ JUMP_PERIODIC = "/etc/periodic/1min/range-jump-firewall"
 
 
 def jump_reassert_script(rules):
-    """Root-run re-assert: the rules are baked in, so a lost rules.v4 cannot un-firewall.
-
-    Installed on every jump: a reboot or a flaky apt used to leave kernel FORWARD ACCEPT
-    with nothing to heal it until a verify-time probe happened to notice (F-080).
-    """
     return ("#!/bin/sh\n"
             "set -u\n"
             "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n"
@@ -122,7 +112,6 @@ def jump_reassert_script(rules):
 
 
 def jump_reassert_units():
-    """Debian: systemd oneshot + 30 s timer, the engine's range-firewall pattern."""
     service = ("[Unit]\n"
                "Description=Re-assert satellite-jump forwarding/NAT (a reboot or apt drop it)\n"
                "\n"
@@ -147,7 +136,6 @@ def _write_remote_file(path, content, mode="755"):
 
 
 def _install_jump_reassert(rules):
-    """Write the re-assert script plus its scheduler on this jump (Debian or Alpine)."""
     script = jump_reassert_script(rules)
     service, timer = jump_reassert_units()
     return [
@@ -160,7 +148,6 @@ def _install_jump_reassert(rules):
 
 
 def _install_jump_periodic(rules):
-    """Alpine: busybox crond's 1-minute periodic script (no systemd on the jump)."""
     return [
         "sudo mkdir -p /etc/periodic/1min",
         _write_remote_file(JUMP_PERIODIC, jump_reassert_script(rules), mode="755"),
@@ -191,7 +178,6 @@ def configure_jump(ip, user, key_path, team_identifiers, engine_mgmt_ip,
             *_install_jump_periodic(rules),
         ]
     else:
-        # Debian: SSH non-login PATH lacks /usr/sbin; static-ip cloud-init may leave no resolver.
         path = "export PATH=$PATH:/usr/sbin:/sbin; "
         resolver = ("printf 'nameserver 10.0.0.1\\nnameserver 1.1.1.1\\n' | "
                     "sudo tee /etc/resolv.conf > /dev/null")
@@ -225,7 +211,6 @@ def _log(*args, **kwargs):
 def build_jump_vms(placement, engine_vmid, ctx, comp_name, engine_mgmt_ip,
                    engine_mgmt_gw=DEFAULT_ENGINE_MGMT_GW, engine_node_name=None,
                    run_id=None, red_segment="", callback_port=None, callback_ports=None):
-    # Bounded at 4: each worker is a full clone onto a datastore.
     from multinode.placement_record import record_of
     sats = list(placement["satellites"])
 
@@ -242,7 +227,6 @@ def build_jump_vms(placement, engine_vmid, ctx, comp_name, engine_mgmt_ip,
                    callback_port=callback_port, callback_ports=callback_ports)
 
     results = run_concurrent(sats, _one, max_workers=4)
-    # run_concurrent captures exceptions per slot; one dead satellite aborts the deploy.
     for sat, r in zip(sats, results):
         if isinstance(r, Exception):
             raise r
@@ -284,7 +268,6 @@ def _build_one(rec, sat, vmid, team_ids, ctx, comp_name, engine_mgmt_ip, engine_
         data = {"newid": vmid, "name": vm_name, "full": 1,
                 "description": clone_marker(comp_name)}
         if rec.datastore:
-            # Without `storage` a full clone lands on the source template's pool.
             data["storage"] = rec.datastore
         upid = proxmox_api("POST", f"/nodes/{node}/qemu/{src}/clone", data=data)["data"]
         wait_for_proxmox_task(node, upid)
@@ -311,7 +294,6 @@ def _build_one(rec, sat, vmid, team_ids, ctx, comp_name, engine_mgmt_ip, engine_
                   f"{str(e)[:100]}")
         proxmox_api("PUT", f"/nodes/{node}/qemu/{vmid}/config", data=cfg)
 
-        # First start can outlive start_vm's budget on a busy host — tolerate a timed-out-but-running start.
         try:
             start_vm(node, vmid, timeout=300)
         except RuntimeError:

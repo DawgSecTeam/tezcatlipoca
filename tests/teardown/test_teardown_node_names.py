@@ -1,12 +1,3 @@
-"""A placement's record names must never reach a node-scoped API path.
-
-activate_placement keys the route table by PVE node name, so `/nodes/<record>/qemu` is an
-HTTP 500 ("hostname lookup '<record>' failed"). The teardown's engine node used the record
-name, so the inventory, the pre-stop and the leftover sweep were all skipped (and the
-verdict read NOT CLEAN) even though the satellite entries were already mapped
-(a field deploy's teardown).
-"""
-
 import contextlib
 import io
 import json
@@ -73,8 +64,7 @@ class PlacementIdentityReachesTheContext(unittest.TestCase):
         restores = []
 
         def fake_activate(_placement):
-            # activate_placement's real path is apply_node_env's in-process config override
-            # (an os.environ write would leak into every later read); model that here.
+            # Model activate_placement's real path: in-process config override, not os.environ (an env write would leak into every later read).
             restores.append(estate_config.active().activate({
                 "proxmox.endpoint": "https://field.invalid:8006",
                 "proxmox.api_token": "field-token",
@@ -104,8 +94,6 @@ class PlacementIdentityReachesTheContext(unittest.TestCase):
         self.assertEqual(captured["env"]["TEZ_PROXMOX_NODE"], "pve1")
 
 
-
-
 class OwnershipIdentity(unittest.TestCase):
     def _workspace(self, td, comp_name):
         comp = Path(td) / "run-abc12345" / "comp"
@@ -122,9 +110,6 @@ class OwnershipIdentity(unittest.TestCase):
             _state, ownership = tmach.load_ownership(self._workspace(td, "scrim-one-light"))
         self.assertIn("comp-scrim-one-light", ownership.tags)
         self.assertNotIn("comp-comp", ownership.tags)
-
-
-
 
 
 if __name__ == "__main__":

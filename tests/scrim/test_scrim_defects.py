@@ -1,5 +1,3 @@
-"""Regression tests for the red-vs-blue scrim harness defect audit."""
-
 import contextlib
 import importlib.util
 import json
@@ -17,7 +15,6 @@ from unittest import mock
 
 _REPO = Path(__file__).resolve().parents[2]
 if str(_REPO) not in sys.path:
-    # the harness modules loaded below assume the repo root is importable
     sys.path.insert(0, str(_REPO))
 
 
@@ -32,8 +29,7 @@ from common import procs
 from scrim import compworld, core, event_run, evidence, llm_probe, quotient_api, red_link, red_stage, run_manifest, staging, supervisor, teardown_stage
 from scrim_report import loaders, red_side, render, timefmt
 from quotient import event_capture as event_capture
-# end_event/start/freeze live in the shared lifecycle driver; run-schedule.py is the
-# schedule PLAN plus a delegation to it.
+# end_event/start/freeze live in the shared lifecycle driver, not run-schedule.py
 sched = _load("run_schedule_defects", "quotient/lifecycle_ops.py")
 
 
@@ -54,13 +50,9 @@ def _wait_dead(pid, timeout=5.0):
     return not _pid_alive(pid)
 
 
-
 class ProcessTreeSupervision(unittest.TestCase):
-# run_tree must reap the whole process group; subprocess.run(timeout=) does not.
 
-    # A grandchild that IGNORES SIGINT/SIGTERM: only the SIGKILL escalation can reap it, which
-    # is exactly the nakon/badauto case (they keep mutating infra and holding the deploy
-    # lock after the direct child is killed).
+    # A grandchild that ignores SIGINT/SIGTERM needs the SIGKILL escalation to reap it
     @staticmethod
     def _orphan_script(pidfile):
         return (f"bash -c 'trap \"\" INT TERM; exec sleep 300' & "
@@ -78,8 +70,6 @@ class ProcessTreeSupervision(unittest.TestCase):
             self.fail(f"grandchild pid {pid} survived the run_tree timeout")
         self.assertFalse(_pid_alive(pid))
 
-
-
     def test_stdin_is_delivered_without_argv_exposure(self):
         r = procs.run_tree(["bash", "-c", "cat"], timeout=30, check=False,
                            stdin_text="secret\nscript\n")
@@ -88,13 +78,7 @@ class ProcessTreeSupervision(unittest.TestCase):
 
 class WorkerSupervision(unittest.TestCase):
 
-
-
-
-
     def test_team_tid_raises_a_clear_error_on_an_error_body(self):
-        # an error/HTML body used to make next(...) raise StopIteration/TypeError inside
-        # the monitor thread, killing it with nothing watching
         for body in ('{"error":"Forbidden"}', "<html>500</html>", '{"ID":1}'):
             with mock.patch.object(quotient_api, "qget",
                                    lambda *a, **k: SimpleNamespace(stdout=body)):
@@ -136,7 +120,6 @@ class RedLlmWatchdog(unittest.TestCase):
         with mock.patch.object(red_link, "check_red_llm", lambda *a: False):
             for tick in range(5):
                 llm_probe.red_llm_watch(args, tick * 5)
-        # 5 failed probes -> one rescue, not five
         self.assertEqual(tunnel.restarts, 1)
         lines = llm_probe.alerts_path(rd).read_text().splitlines()
         self.assertEqual(len(lines), 1)
@@ -165,9 +148,6 @@ class RedLlmWatchdog(unittest.TestCase):
 
 
     def test_report_survives_red_events_without_a_world_clock(self):
-        # A run dir with red events but no world.json has no event_start; the stall maths used to
-        # compare None to a float and abort the WHOLE report, so a timeout the rehearsal gate
-        # must see was never counted.
         run = Path(tempfile.mkdtemp())
         (run / "evidence" / "red").mkdir(parents=True)
         (run / "evidence" / "red" / "events.jsonl").write_text(json.dumps(
@@ -176,7 +156,6 @@ class RedLlmWatchdog(unittest.TestCase):
         out, meta = render.build_report(run)
         self.assertIn("## Gates", out)
         self.assertEqual(meta["gates_failed"], meta["gates_failed"])
-
 
 
 class EvidenceHygiene(unittest.TestCase):
@@ -201,8 +180,6 @@ class EvidenceHygiene(unittest.TestCase):
         self.assertEqual(json.loads(out.read_text()), {"a": 1})
         self.assertFalse((rd / "final-scoreboard.json.tmp").exists())
 
-
-
     def test_qget_relogins_only_for_a_real_error_object(self):
         for body, expected_logins in (('{"service":"error-handler","up":true}', 0),
                                       ('[{"ID":1,"Name":"team1"}]', 0),
@@ -221,7 +198,6 @@ class EvidenceHygiene(unittest.TestCase):
         jar = Path(quotient_api.jar_path(rd, "team1"))
         jar.write_text("old-cookie")
         creds = {"ENGINE_IP": "192.0.2.1", "TEAM1_PW": "pw"}
-        # curl failing (e.g. engine unreachable) must not destroy a working session
         with mock.patch.object(quotient_api.subprocess, "run",
                                lambda *a, **k: SimpleNamespace(returncode=7)):
             self.assertFalse(quotient_api._qlogin(creds, "team1", str(jar)))
@@ -263,7 +239,6 @@ class FakeResp:
 
 
 class FakeSession:
-# Minimal requests.Session stand-in for dump_scoreboard/end_event.
 
     def __init__(self, teams=None, raises=None, post_status=200, post_raises=None):
         self._teams = [{"ID": 1, "Name": "team1"}] if teams is None else teams
@@ -311,8 +286,6 @@ class ScheduleEndAlwaysPauses(unittest.TestCase):
         self.assertEqual(session.posts[0][1], {"pause": True})
         self.assertEqual(rc, 1)
 
-
-
     def test_end_reports_a_dropped_pause_connection(self):
         import requests
         comp = Path(tempfile.mkdtemp())
@@ -320,10 +293,6 @@ class ScheduleEndAlwaysPauses(unittest.TestCase):
         self.assertEqual(sched.end_event("http://192.0.2.1", session, comp), 1)
 
 
-
-# The report must derive host labels from the COMPETITION's boxes.json, never from a
-# name-keyed table baked into the report code: a fixed table silently mislabels or
-# zero-labels every other lineup.
 class PasswordHandling(unittest.TestCase):
     def test_box_sudo_keeps_the_password_out_of_argv(self):
         pw = "a'b;c$(d)"
@@ -341,8 +310,8 @@ class AuthoredCompSweepMarker(unittest.TestCase):
         src = tmp / "tmpl"
         src.mkdir()
         (src / "Compfile").write_text("name tmpl\nscenario x\n")
-        (src / ".postclone-swept").write_text("")   # the marker deploy.py actually writes
-        (src / ".phase6-swept").write_text("")      # the stale name this file used to skip
+        (src / ".postclone-swept").write_text("")
+        (src / ".phase6-swept").write_text("")
         old_root = os.environ.get("TEZ_COMPETITIONS_ROOT")
         os.environ["TEZ_COMPETITIONS_ROOT"] = str(tmp / "competitions")
         try:
@@ -357,7 +326,6 @@ class AuthoredCompSweepMarker(unittest.TestCase):
         self.assertFalse((dst / ".postclone-swept").exists())
 
     def test_bare_from_template_name_resolves_against_competitions(self):
-    # a bare --from-template <name> must resolve against the comps root, not the cwd
         tmp = Path(tempfile.mkdtemp())
         (tmp / "competitions" / "tmpl").mkdir(parents=True)
         (tmp / "competitions" / "tmpl" / "Compfile").write_text("name tmpl\n")
@@ -373,17 +341,13 @@ class AuthoredCompSweepMarker(unittest.TestCase):
         self.assertTrue((tmp / "competitions" / "demo" / "Compfile").exists())
 
 class RedReachabilityGate(unittest.TestCase):
-# pre-T0 gate: red01 can dial a box on every team. Nothing checked red's path across the range
-# before T0, so a routed red01 that could reach no satellite team box went 40 minutes unnoticed.
-# The gate must run the every-team verify, fail the run rather than warn, and stay out of a
-# masq-mode run, where red shares the team gateways and has no path of its own to prove.
+# The pre-T0 gate must fail the run (not warn) on red reachability, and stay out of masq-mode runs
 
     def _args(self, mode=None, red_ip="10.0.0.196"):
         return SimpleNamespace(red_mode=mode, red_ip=red_ip)
 
     @contextlib.contextmanager
     def _repo_rooted(self):
-    # Point core.REPO at a temp root so `comp.relative_to(REPO)` resolves.
         with tempfile.TemporaryDirectory() as tmp:
             comp = Path(tmp) / "competitions" / "c1"
             comp.mkdir(parents=True)
@@ -415,8 +379,6 @@ class RedReachabilityGate(unittest.TestCase):
         self.assertEqual(cmd[cmd.index("--red-ip") + 1], "10.0.0.196")
 
     def test_unrelated_estate_fails_do_not_kill_the_red_gate(self):
-    # verify can exit rc=1 on an unrelated estate failure while red_identity/red_teams both
-    # PASS: the gate's subject is red's path only
         with self._repo_rooted() as comp, \
                 mock.patch.object(procs, "run", return_value=SimpleNamespace(
                     returncode=1, stdout=self.PASS_OUT, stderr="")), \
@@ -436,12 +398,6 @@ class RedReachabilityGate(unittest.TestCase):
                     red_stage.verify_red_reaches_teams(
                         self._args(), comp,
                         {"ENGINE_IP": "10.0.0.248", "ADMIN_PW": "pw"})
-
-
-
-
-
-
 
 
 if __name__ == "__main__":

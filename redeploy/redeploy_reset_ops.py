@@ -1,5 +1,3 @@
-"""Redeploy mode reset: per-box cheapest-that-works ladder (tz-ready, tz-base + replant, rebuild)."""
-
 import ipaddress
 import json
 import time
@@ -27,7 +25,6 @@ def scored_ports_for(comp_dir):
         pins_by_box = json.loads(path.read_text())
     except json.JSONDecodeError:
         return {}
-    # Private name: quotient's own port map, the same one that builds event.conf.
     from quotient.setup import _SERVICE_TO_CHECK
     ports = {}
     for box_name, pins in pins_by_box.items():
@@ -51,12 +48,10 @@ def scored_ports_for(comp_dir):
 
 
 def ports_closed_from_engine(ctx, ip, ports, per_port_timeout=3):
-    # The engine is Quotient's own vantage: an in-path firewall is traversed exactly as scoring does.
     if not ports:
         return set()
     try:
-        # The address is interpolated into a remote `bash -c` probe: only a validated IPv4
-        # literal may reach it, so boxes.json cannot smuggle shell text into the engine.
+        # Only a validated IPv4 literal may reach the remote bash -c probe, so boxes.json cannot smuggle shell text into the engine.
         ip = str(ipaddress.IPv4Address(str(ip)))
     except ValueError:
         return set(ports)
@@ -76,13 +71,11 @@ def ports_closed_from_engine(ctx, ip, ports, per_port_timeout=3):
 
 RESET_PROBE_ATTEMPTS = 3
 RESET_PROBE_GAP_S = 20
-# Per-section budget: an agent that dies mid-capture must not hold an escalation for minutes.
 PAM_BUNDLE_TIMEOUT_S = 20
 
 
 def _capture_pam_bundle(comp_dir, node, t, detail, *, run_id=None, teams=None, boxes=None):
     # The live trap is the only evidence — capture it before the next rung destroys the disk.
-    # It lands in the run's artifacts folder; teardown does not archive comp_dir/evidence.
     from artifacts_lib.lifecycle import test_folder_for_teardown
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     try:
@@ -103,11 +96,8 @@ def _capture_pam_bundle(comp_dir, node, t, detail, *, run_id=None, teams=None, b
 
 
 def probe_box_health(ctx, t, ports, node):
-    # The SSH leg catches the planted-box trap: it dies at SSH preauth with its ports still listening.
     node = t.get("node") or node
     windows = box_platform(t["box"]) == "windows"
-    # gcp has no guest agent: a Windows box's channel is the sshd its startup script installs
-    # (the probe the deploy's readiness wait uses).
     gcp = (ctx or {}).get("platform") == "gcp"
     detail = "no attempt"
     for attempt in range(1, RESET_PROBE_ATTEMPTS + 1):
@@ -142,8 +132,6 @@ def probe_box_health(ctx, t, ports, node):
 
 
 def _gcp_restore(rctx):
-    """The gcp restore-point API and the context it needs: a machine image restores by
-    RECREATING the instance, so the provider owns both the listing and the rollback."""
     import types
     from common.utils import competition_name
     state = rctx.state or {}
@@ -172,12 +160,7 @@ def _rollback(rctx, target, point):
     rollback_snapshot(target.get("node") or rctx.node, target["vmid"], point)
 
 def mode_prepared(targets, rctx):
-    """Range-atomic reset to the prepared restore points; competition-ops.py start re-arms.
-
-    Not a per-box ladder: a rolled-back DC beside a live member is a dead trust, and boxes
-    carrying round-N implants beside a pre-seed red01 is the desync the prepared points
-    exist to remove. A range that cannot reset whole is a range to redeploy.
-    """
+    """Range-atomic reset to the prepared restore points: a rolled-back DC beside a live member is a dead trust, so this is never a per-box ladder."""
     ctx, node, comp_dir, state = rctx.ctx, rctx.node, rctx.comp_dir, rctx.state
     teams, boxes = rctx.teams or {}, rctx.boxes or []
     whole = len(teams) * len(boxes)
@@ -191,7 +174,6 @@ def mode_prepared(targets, rctx):
     serial_vms = []
     red = state.get("red") or {}
     if red.get("vmid"):
-        # A gcp machine is named after its vm_name: the platform's stems, not the role words.
         serial_vms.append({"vm_name": "tlaloc-red01" if _is_gcp(rctx) else "red01",
                            "vmid": int(red["vmid"]), "node": red.get("node") or node})
     engine_vmid = state.get("scoring_vm_id")
@@ -220,16 +202,11 @@ def mode_prepared(targets, rctx):
     for v in serial_vms:
         _rollback_one(v)
 
-    # A gcp recreate re-assigns the engine's and red01's public addresses and the provider
-    # records them in the document; every wait and gate below dials them, and the write at the
-    # end must not put the pre-rollback values back.
     if _is_gcp(rctx):
         ctx.update(pipeline_api.engine_ctx(comp_dir))
         state.update(estate_state.read_flat(comp_dir) or {})
         red = state.get("red") or red
 
-    # The engine's point holds the teams and a stopped clock; the rollback took the inject
-    # windows with it, so start must recreate them anchored at now.
     state["engine_unpaused"] = False
     state.pop("injects_created", None)
     state.pop("injects_fingerprint", None)
@@ -244,26 +221,15 @@ def mode_prepared(targets, rctx):
         raise RuntimeError(
             f"Quotient did not come back on HTTP at {ctx['scoring_engine_ip']} after rollback")
     if red.get("red_ip"):
-        # The rollback restored whatever unit enablement that snapshot carried. A prepared
-        # range is unarmed by contract, so the reset holds red itself — otherwise the reboot it
-        # just caused starts the loop, and the range attacks with no event open.
+        # A prepared range is unarmed by contract, so the reset holds red itself — otherwise the reboot starts the loop with no event open.
         from red import sliver_ops, tlaloc_ops
         tlaloc_ops.hold_unit(ctx["ssh_key_path"], red["red_ip"])
         print(f"  red01       : {tlaloc_ops.UNIT} stopped and disabled — the range is held")
         c2 = sliver_ops.sliver_enabled(comp_dir)
         if c2:
-            # Same reasoning as the hold for the C2: a rebooted red01 restores its listeners on
-            # whichever of its Sliver servers gets there first, and that is not the state a fresh
-            # deploy leaves. The arm reconciles too; doing it here is what lets the comparison
-            # below honestly say "restored".
             tlaloc_ops.bring_up_listeners(ctx["ssh_key_path"], red["red_ip"])
             print("  red01       : C2 listeners reconciled onto the main server")
-        # The engine's red DNAT rules are NOT reinstalled here: the restore point carries the
-        # `range-red-firewall` script and its enabled timer, and the timer re-asserts the kernel
-        # chains within 35 s of this boot. Installing them from the reset as well would hide a
-        # broken timer behind the reset's own work — the comparison below is what has to hold.
-    # The claim itself, measured rather than asserted: what the range was at the snapshot,
-    # against what this rollback produced.
+        # The engine's red DNAT rules are NOT reinstalled here: the restore point's timer re-asserts them, and installing them here would hide a broken timer.
     from prepared import fingerprint
     diffs = fingerprint.check(comp_dir)
     for line in diffs:

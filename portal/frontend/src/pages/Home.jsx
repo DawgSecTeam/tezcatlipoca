@@ -5,8 +5,6 @@ import { Button, ErrorBanner, Field, PlatformBadge, Spinner, ThemeToggle, inputC
 import { copyText, EmptyState, Icon, Logo, PageHeader, useConfirm, useToast } from '../ui-kit/kit'
 const Packet = lazy(() => import('./Packet'))
 
-// One page, three states: signed out (Quotient team/admin login), a team's boxes, or the white
-// team's view of every team plus the access gate. /api/me decides which.
 
 const tab = ({ isActive }) =>
   `rounded-full px-3 py-1.5 text-sm font-medium transition ${isActive
@@ -83,7 +81,6 @@ function Login({ onDone }) {
   )
 }
 
-// Labels the reset-request lifecycle the dashboard drives (ops_sync converges them here).
 const RESET_LABEL = {
   pending: 'reset requested',
   approved: 'reset in progress',
@@ -280,7 +277,6 @@ export default function Home() {
   const [err, setErr] = useState(null)
   const reload = useCallback(() => api.me().then(setMe).catch((e) => (e.status === 401 ? setMe(null) : setErr(e))), [])
   useEffect(() => { reload() }, [reload])
-  // A team waiting at the gate sees it open without reloading.
   useEffect(() => {
     if (me?.role !== 'team' || me.access.open) return
     const t = setInterval(reload, 15000)

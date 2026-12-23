@@ -1,5 +1,3 @@
-"""Wipe the deploy's own traces from every team box, before blue ever looks."""
-
 import json
 import os
 import re
@@ -35,9 +33,7 @@ def _is_windows_box(box):
 
 
 def _engine_proxy(key, user, engine):
-    # The engine hop carries the box password on stdin, so authenticate it: accept-new records
-    # the key once and rejects a later change (the box hop inside it stays unpinned because
-    # clones legitimately get new keys and are tunnelled through this authenticated channel).
+    # The engine hop carries the box password on stdin, so authenticate it: accept-new records the key once and rejects a later change (the box hop inside stays unpinned — clones legitimately get new keys and are tunnelled through this authenticated channel).
     import shlex
     from common.ssh_ops import DEFAULT_KNOWN_HOSTS
     return (f"ssh -i {key} -o UserKnownHostsFile={shlex.quote(DEFAULT_KNOWN_HOSTS)} "
@@ -45,21 +41,15 @@ def _engine_proxy(key, user, engine):
 
 
 def box_ssh_base(creds, connect_timeout=None):
-    """ssh argv prefix reaching team boxes over the engine jump (host appended by caller)."""
     base = ["ssh", "-i", creds["KEY_PATH"], *SSH_NOCHECK]
     if connect_timeout:
         base += ["-o", f"ConnectTimeout={connect_timeout}"]
     base += ["-o", f"ProxyCommand={_engine_proxy(creds['KEY_PATH'], creds['VM_USER'], creds['ENGINE_IP'])}"]
     return base
 
-# Windows wipe budget: Remove-Item -Recurse over Temp/LogFiles is simply slow, and this
-# ScrimTimeout-ed on both Windows boxes live.
 WIN_WIPE_TIMEOUT = 600
 
-# What a deploy/plant/seed leaves behind on a Linux box. Truncation (not deletion) keeps the
-# files' ownership/mode intact, so a blue reader sees an empty log rather than a missing one —
-# a deleted file is its own tell. $SKIP_PATHS/in_skip come from the caller-built skip block and
-# guard every destructive line.
+# Truncation (not deletion) keeps ownership/mode intact — a blue reader sees an empty log, not a missing one (a deleted file is its own tell); $SKIP_PATHS/in_skip from the caller guard every destructive line.
 LINUX_SCRIPT = r"""
 set +e
 for f in /var/log/auth.log /var/log/secure /var/log/syslog /var/log/messages \
@@ -94,8 +84,6 @@ journalctl --vacuum-time=1s >/dev/null 2>&1
 echo TRAILS_LINUX_OK
 """
 
-# Windows: the SCM event log (7045) records every service install and the PowerShell console
-# history the exact install scripts. $skip/Test-SkipPath come from the caller-built header.
 WINDOWS_PS = r"""
 $ErrorActionPreference = 'SilentlyContinue'
 $wipeRoots = @("$env:SystemRoot\Temp", "$env:SystemRoot\Panther",
@@ -116,10 +104,8 @@ wevtutil cl System; wevtutil cl Application; wevtutil cl Security
 "TRAILS_WIN_OK"
 """
 
-# Absolute-path tokens inside an artifact's detail (a planted binary's path is
-# recorded in the detail, not under `paths`).
 _ABS_PATH_RE = re.compile(r"(?<![\w.-])(/[A-Za-z0-9_@%+=:.~^-][A-Za-z0-9_@%+=:.~^/-]*)")
-_CHECK_CMD_MAX = 300          # shell length we are willing to relay to a box
+_CHECK_CMD_MAX = 300
 RED01_WORLD = "/var/lib/tlaloc/world.json"
 
 
@@ -134,7 +120,6 @@ def creds_for_deploy(ctx):
 
 
 def targets_from(managed_targets):
-    """Wipe targets from the deploy's target records (the box record nests the name)."""
     return [{"ip": t["ip"],
              "name": (t.get("box") or {}).get("name") or "",
              "windows": is_windows_template((t.get("box") or {}).get("template", ""))}
@@ -149,8 +134,6 @@ def _windows_boxes(comp):
     return {b["name"] for b in boxes if _is_windows_box(b)}
 
 
-# fw01 skipped: the in-path firewall is an appliance with no shell to clean — skipping
-# it is not an omission
 def box_targets(comp, creds):
     data = frozen_roster(comp) or {}
     win = _windows_boxes(comp)
@@ -163,9 +146,6 @@ def box_targets(comp, creds):
     return out
 
 
-# world.json is what the plant/seed recorded: its artifact paths are the never-touch set and
-# its per-artifact check_cmd the post-wipe re-check re-runs. Best-effort; failure logs and
-# returns empty.
 def red01_world_artifacts(comp, creds):
     state = estate_state.load_flat(comp)
     red_ip = (state.get("red") or {}).get("red_ip")
@@ -192,8 +172,6 @@ def red01_world_artifacts(comp, creds):
     return world.get("artifacts") or [], red_ip
 
 
-# newline-free (the skip blocks are line-oriented); anything else is dropped rather
-# than mangled
 def extract_artifact_paths(artifacts):
     out, seen = [], set()
     for a in artifacts or []:
@@ -219,17 +197,14 @@ def _linux_skip_block(paths):
 
 def _windows_skip_header(paths):
     safe = [p.replace("'", "''") for p in paths if "\n" not in p]
-    # commas BETWEEN entries only: PowerShell 5.1 rejects a trailing comma
-    # before the closing paren ("Missing expression after ','", caught live)
+    # commas BETWEEN entries only: PowerShell 5.1 rejects a trailing comma before the closing paren.
     entries = ",\n".join(f"'{p}'" for p in safe)
     return (f"$skip = @(\n{entries}\n)\n"
             "function Test-SkipPath($p) { return ($skip -contains $p) }\n")
 
 
 def _run_windows_script(creds, ip, script, timeout=WIN_WIPE_TIMEOUT):
-    # -EncodedCommand dies above cmd.exe's 8191-char limit and `-Command -` parses stdin line by
-    # line, so multi-line constructs break; a staged .ps1 + -File has neither cliff. The script
-    # must stay ASCII.
+    # -EncodedCommand dies above cmd.exe's 8191-char limit and `-Command -` parses stdin line by line, so multi-line constructs break; a staged .ps1 + -File has neither cliff. The script must stay ASCII.
     base = box_ssh_base(creds, connect_timeout=15)
     env = {**os.environ, "SSHPASS": creds.get("BOX_PW") or ""}
     remote_path = "C:/Windows/Temp/.tz-wipe.ps1"
@@ -239,15 +214,13 @@ def _run_windows_script(creds, ip, script, timeout=WIN_WIPE_TIMEOUT):
         fh.write(script)
         local = fh.name
     try:
-        # base is an SSH argv; scp takes the same options with its own program name
         scp_argv = ["sshpass", "-e", "scp"] + base[1:] + [
             local, f"Administrator@{ip}:{remote_path}"]
         scp = procs.run_tree(scp_argv, timeout=90, check=False, env=env)
         if scp.returncode != 0:
             return subprocess.CompletedProcess(
                 ["scp"], scp.returncode, "", (scp.stderr or "scp failed")[-200:])
-        # del first (`&` runs both, exit code comes from the LAST command) so the
-        # returned rc is PowerShell's, not the cleanup's.
+        # del first (`&` runs both, exit code comes from the LAST command) so the returned rc is PowerShell's, not the cleanup's.
         return procs.run_tree(["sshpass", "-e"] + base + [
             f"Administrator@{ip}",
             f"cmd.exe /c del {remote_path} & "
@@ -286,13 +259,11 @@ def _linux_integrity_script(arts):
         elif a.get("paths"):
             lines.append(f"test -e {shlex.quote(str(a['paths'][0]))}")
         else:
-            lines.append("true")                             # uncheckable: rc 0, counted
+            lines.append("true")
         lines.append(f'echo "INTEG|{i}|$?"')
     return "\n".join(lines)
 
 
-# path-existence probes only: PowerShell check_cmds are too shape-diverse to batch
-# safely under one EncodedCommand; uncheckable artifacts report -1
 def _windows_integrity_script(arts):
     lines = []
     for i, a in enumerate(arts):
@@ -358,8 +329,7 @@ def _integrity_report(pre, post, artifacts, phase):
     return alive, checked, casualties
 
 
-# Planted paths go on the never-touch skip-list, and the plant is integrity-checked before AND
-# after the wipe so a casualty is named in the log; returns {ip: bool}, never raises
+# Planted paths go on the never-touch skip-list, and the plant is integrity-checked before AND after the wipe so a casualty is named in the log; returns {ip: bool}, never raises
 def clean_trails(comp, creds, targets=None, skip_paths=None, artifacts=None):
     targets = targets if targets is not None else box_targets(comp, creds)
     if artifacts is None and skip_paths is None:

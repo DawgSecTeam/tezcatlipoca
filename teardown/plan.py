@@ -1,5 +1,3 @@
-"""TeardownPlan: ordered steps as data, validated at construction (docs/internals.md#teardown)."""
-
 EVIDENCE = "evidence"
 TEARDOWN = "teardown"
 

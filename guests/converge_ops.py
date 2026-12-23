@@ -1,5 +1,3 @@
-"""Shared nakon stage-runner and failure ledger for deploy and redeploy paths."""
-
 import json
 from pathlib import Path
 
@@ -18,11 +16,6 @@ def stage_machines(path):
 def run_stage(path, machines, *, ssh_key, scoring_user, scoring_ip, jobs,
               strict=False, label=None, only=None, comp_dir=None, timeout=None,
               bundle=None):
-    """Run one nakon stage for `machines`; `only` narrows to those machine names.
-
-    `bundle` is the content-addressed bundle when the caller already built it — builds are
-    operator-side and need the vulndb, so nothing should build one per pass by accident.
-    """
     if only is not None:
         machines = [m for m in machines if m["name"] in set(only)]
     if not machines:
@@ -37,7 +30,6 @@ def run_stage(path, machines, *, ssh_key, scoring_user, scoring_ip, jobs,
 
 
 def merge_failures(state, result, stage):
-    """Append (never overwrite) this stage's failures, deduped and capped."""
     if not result or not result.failed:
         return
     merged = list(state.get("nakon_failed_steps") or [])
@@ -48,7 +40,6 @@ def merge_failures(state, result, stage):
 
 
 def record_coverage(state, stage_machines, result):
-    """Which configs a stage failed to land, keyed by machine name (verify's gate reads it)."""
     failed = result.failed_configs()
     cov = state.setdefault("plant_coverage_failed", {})
     if not failed:
@@ -67,18 +58,13 @@ def record_coverage(state, stage_machines, result):
 
 
 def record_stage(state, machines, result, save_state, stage):
-    """Merge the tally and re-record plant coverage; always saves.
-
-    A green pass must still save: recording coverage may have CLEARED a stale failure, and an
-    unsaved clear leaves verify's coverage gate red.
-    """
+    """Merge the tally and re-record plant coverage; always saves — a green pass may have CLEARED a stale failure, and an unsaved clear leaves verify's coverage gate red."""
     merge_failures(state, result, stage)
     record_coverage(state, machines, result)
     save_state()
 
 
 def record_clean_coverage(ctx):
-    """A stage with nothing to plant is clean, not absent: the gate fails closed on no record."""
     ctx.state.setdefault("plant_coverage_failed", {})
     ctx.state.setdefault("nakon_failed_steps", [])
     ctx.save_state()

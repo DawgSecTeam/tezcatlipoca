@@ -9,18 +9,10 @@ from ..errors import C2Error
 
 DEFAULT_TRANSPORTS = ("http", "webhook")
 AGENT_BY_OS = {"linux": "poseidon", "windows": "apollo"}
-# createTask names a COMMAND and carries its raw parameter string: a script sent as
-# `command` made Mythic look up a command that does not exist, and JSON-wrapping it handed
-# the agent a literal `{"command": ...}` line. Each agent runs a script through its own
-# command.
 SCRIPT_COMMAND = {"apollo": "powershell", "poseidon": "shell"}
-# An empty `commands` list ships only the bootstrap set for apollo; poseidon ignores it.
 AGENT_COMMANDS = {"apollo": ["powershell", "shell"]}
-# selected_os must match the payload type's capitalised supported_os; "linux" is rejected.
 OS_NAME = {"linux": "Linux", "windows": "Windows", "macos": "macOS"}
 
-# Mythic reports `submitted` while a task is only queued — treating it as
-# terminal reads an empty output as success.
 TERMINAL_OK = ("completed", "processed", "success")
 TERMINAL_BAD = ("error", "failed", "cancelled", "canceled", "expired")
 
@@ -49,7 +41,6 @@ class MythicClient:
         self.operation_name = c2.get("operation") or ""
         self.verify_tls = bool(c2.get("verify_tls", False))
         self.callback_max_age = float(c2.get("callback_max_age_sec", 120))
-        # The engine's DNAT gateway as the team boxes see it; empty = profile default.
         self.callback_host = str(c2.get("callback_host") or "")
         self.callback_port = int(c2.get("callback_port") or 0)
         self.timeout = float(c2.get("timeout_sec", 30))
@@ -103,7 +94,6 @@ class MythicClient:
         if not self._token:
             self.login()
         import requests
-        # The trailing slash is load-bearing: nginx 301s /graphql and a followed POST loses its body.
         response = requests.post(
             f"{self.base_url}/graphql/",
             json={"query": query, "variables": variables or {}},
@@ -270,11 +260,8 @@ query Payload($uuid: String!) {
         return {"ok": False, "detail": f"task {task_id} not finished within {timeout}s",
                 "output": output, "task_id": task_id}
 
-    # comp-prep only — never mid-event.
     def build_payload(self, box_id, os_name="linux", transport="http",
                       c2_profile="http", extra=None):
-        """The profile's callback params must ride the build: left on the
-        default loopback callback_host, the payload can never reach the range."""
         agent = AGENT_BY_OS.get(os_name, "poseidon")
         profile: dict = {"c2_profile": c2_profile}
         params = self.profile_parameters(extra)
@@ -314,7 +301,6 @@ query Payload($uuid: String!) {
         while self._now() < deadline:
             last = self.payload_status(uuid)
             phase = str(last.get("build_phase") or "").lower()
-            # "success" is the Mythic 4 finished phase; "built" is the older REST shape.
             if phase in ("built", "success", "completed"):
                 return last
             if phase in ("error", "failed"):

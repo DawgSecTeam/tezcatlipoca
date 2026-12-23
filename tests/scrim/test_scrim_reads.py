@@ -1,5 +1,3 @@
-"""Scoring reads: phantom mid-round polling, and counting blue inject deliverables."""
-
 import importlib.util
 import sys
 import tempfile
@@ -32,8 +30,7 @@ def _check(result, error=""):
 
 
 class PhantomRound(unittest.TestCase):
-    # /api/services Last10Rounds is newest-first; mid-round the head round has an
-    # EMPTY Checks — in flight, not a verdict.
+    # Last10Rounds is newest-first; mid-round the head round has EMPTY Checks — in flight, not a verdict
 
     def test_in_flight_empty_round_falls_back_to_the_last_completed_one(self):
         payload = [{"ServiceName": "web01-nginx", "Last10Rounds": [
@@ -57,8 +54,6 @@ class PhantomRound(unittest.TestCase):
         payload = [{"ServiceName": "db01-sql", "Last10Rounds": [_round([]), _round([])]}]
         self.assertFalse(quotient_api.services_to_rows(payload)[0]["up"])
 
-
-
     def test_a_multi_check_round_needs_every_check_to_pass(self):
         payload = [{"ServiceName": "web01-nginx",
                     "Last10Rounds": [_round([_check(True), _check(False)])]}]
@@ -66,7 +61,6 @@ class PhantomRound(unittest.TestCase):
 
 
 class InjectCounting(unittest.TestCase):
-    # teams write sub.md/sub7.md at the team-dir root, not only sub-*.md under submissions/
 
     def _team(self, *files, subdir=()):
         d = Path(tempfile.mkdtemp())
@@ -83,8 +77,6 @@ class InjectCounting(unittest.TestCase):
                        "sub11.md", "sub12.md")
         self.assertEqual(blue_side.count_inject_submissions(d), 7)
 
-
-
     def test_submissions_directory_still_counts_whatever_is_in_it(self):
         d = self._team(subdir=("brief.md", "notes.txt"))
         self.assertEqual(blue_side.count_inject_submissions(d), 2)
@@ -95,7 +87,6 @@ class InjectCounting(unittest.TestCase):
 
 
     def test_the_harness_prompt_writes_where_the_counter_looks(self):
-        # the prompt and the counter must agree, or the next run fails the gate the same way
         from unittest import mock
         creds = {"TEAM1_PW": "p", "BOX_USER": "u", "BOX_PASSWORD": "b", "KEY_PATH": "/k",
                  "VM_USER": "sysadmin", "ENGINE_IP": "10.0.0.248", "TEAM1_ID": 221,

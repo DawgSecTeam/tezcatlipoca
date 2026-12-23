@@ -1,5 +1,3 @@
-"""Windows provisioning via QEMU guest agent."""
-
 import base64
 import time
 
@@ -10,10 +8,7 @@ from infra.guest_exec import guest_agent_exec_windows, wait_for_guest_agent
 
 
 def ssh_windows(engine_ctx, ip, script, *, user, timeout):
-    """The gcp channel for a Windows box: no PVE guest agent exists there, and the deploy key
-    reaches `user` over sshd through the engine. The script rides -EncodedCommand so quoting
-    survives (the guest-agent API takes PowerShell source directly)."""
-    from common.ssh_ops import ssh_via_gateway  # ssh_ops imports this module's template rule
+    from common.ssh_ops import ssh_via_gateway
     encoded = base64.b64encode(script.encode("utf-16-le")).decode()
     return ssh_via_gateway(engine_ctx, ip, f"powershell -NoProfile -EncodedCommand {encoded}",
                            timeout=timeout, user=user)
@@ -29,30 +24,19 @@ _IMAGE_STATE_PS = (
     "-ErrorAction SilentlyContinue; if ($s) { $s.ImageState } else { 'IMAGE_STATE_COMPLETE' }"
 )
 
-# Uncapped nested waits ate whole 900 s windows uninterruptibly; cap so the outer loop re-checks.
 AGENT_POLL_CAP = 120
 
 AGENT_PROBE_CAP = 60
 
-# A first boot that keeps writing is making progress: on this shared rust datastore a nightly
-# backup stretches a 2-minute specialize past 40 minutes, and a fixed wall clock then kills a
-# box that was only queueing behind someone else's IO.
+# A writing first boot is making progress; a fixed wall clock kills a box queueing behind someone else's IO.
 SETUP_STALL_S = 1800
 
-# Total setup wall clock, hard cycle included, so a boot loop cannot hold the deploy forever.
 SETUP_CEILING_S = 5400
 
-# UNDEPLOYABLE is also what Setup reports while it *works* through specialize and OOBE on a good
-# image (a verified clone read it at t+45 s and COMPLETE at t+135 s), so only a sustained one means
-# the base cannot deploy — the failing base sat in it for the whole hour we used to wait.
+# UNDEPLOYABLE also shows while Setup works through specialize/OOBE on a good image; only a sustained one means a bad base.
 UNDEPLOYABLE_GRACE_S = 900
 
-# A wedged box still paged a few KB a second (run-73c36045's team1-web01 wrote 16-920 KB per
-# 20 s with no guest agent and sshd refused), so any change of the counter read as progress and
-# held the phase to the ceiling. Progress is an answered agent or MB-scale writes, not a tick —
-# and the bar has to sit above what a trickle accumulates inside one stall window: at ~10 KB/s a
-# wedged clone banks ~18 MiB per 1800 s, so 8 MiB let run-e1d455bf-run14's wks02 pair read as
-# progressing for 66 minutes. A real setup writes hundreds of MiB.
+# Progress is an answered agent or MB-scale writes, not a counter tick; the bar must sit above what a trickle banks in one stall window.
 SETUP_PROGRESS_BYTES = 64 * 1024 * 1024
 
 
@@ -61,7 +45,6 @@ def _bounded(timeout, remaining):
 
 
 def _disk_written(node, vmid):
-    """Cumulative bytes this guest has written; None when the sample fails (never a verdict)."""
     try:
         return proxmox_api("GET", f"/nodes/{node}/qemu/{vmid}/status/current")["data"].get("diskwrite")
     except Exception:
@@ -69,8 +52,6 @@ def _disk_written(node, vmid):
 
 
 def _wait_for_windows_setup_complete(node, vmid, deadline, stall=SETUP_STALL_S):
-# The agent answers during specialize, but the box then reboots and renames itself
-# minutes later — anything applied before COMPLETE races the reboot.
     written = _disk_written(node, vmid)
     last_progress = time.time()
     undeployable_since = None
@@ -86,15 +67,13 @@ def _wait_for_windows_setup_complete(node, vmid, deadline, stall=SETUP_STALL_S):
                     timeout=_bounded(60, deadline - time.time()))
                 state = out if rc == 0 else None
             except Exception:
-                pass  # agent busy/restarting mid-setup — keep waiting
+                pass
             if state and "IMAGE_STATE_COMPLETE" in state:
                 return True
             if state and "IMAGE_STATE_UNDEPLOYABLE" in state:
                 if undeployable_since is None:
                     undeployable_since = time.time()
                 elif time.time() - undeployable_since > UNDEPLOYABLE_GRACE_S:
-                    # A sustained undeployable image stops at an interactive OOBE screen, so no
-                    # wait, cycle or retry clears it — only a rebuilt base does.
                     raise RuntimeError(
                         f"vmid {vmid}: Windows Setup has held the image UNDEPLOYABLE for "
                         f"{UNDEPLOYABLE_GRACE_S}s — the base template it was cloned from cannot "
@@ -120,7 +99,6 @@ def _feature_block(features):
     if not features:
         return ""
     feature_list = ", ".join(f"'{f}'" for f in features)
-    # Retry transient ERROR_SHARING_VIOLATION (0x80070020) while Windows Update/setup holds files.
     return (
         f"$featureOk = $false\n"
         f"for ($attempt = 0; $attempt -lt 3 -and -not $featureOk; $attempt++) {{\n"
@@ -143,23 +121,17 @@ def _cycle_vm(node, vmid):
 
 def bootstrap_windows_box(node, vmid, ip, gateway, dns_server, admin_password, timeout=SETUP_STALL_S,
                           features=()):
-# `timeout` bounds STALLED time, not total wall clock — a box writing its way through sysprep
-# behind a backup stays alive until the ceiling, and only a silent one is hard-cycled.
+# `timeout` bounds STALLED time, not total wall clock; only a silent box is hard-cycled.
     deadline = time.time() + SETUP_CEILING_S
     if not _wait_for_windows_setup_complete(node, vmid, deadline, stall=timeout):
-        # First boot can deadlock pre-specialize (idle CPU, no agent); a stop/start clears it.
         print(f"    vmid {vmid}: setup wait expired without progress — hard-cycling once")
         _cycle_vm(node, vmid)
-        # The cycle needs a window of its own: run-e1d455bf-run14 cycled three boxes exactly at
-        # the ceiling and two of them were then measured against a deadline already spent, so a
-        # reset that had just unblocked the boot was reported as a second failure.
         retry_until = time.time() + timeout + AGENT_POLL_CAP
         if not _wait_for_windows_setup_complete(node, vmid, retry_until, stall=timeout):
             raise RuntimeError(f"vmid {vmid}: Windows setup (sysprep first boot) made no progress "
                                f"for {timeout}s twice (after one hard-cycle), and the "
                                f"{SETUP_CEILING_S + timeout}s budget was not enough")
 
-    # Install requested features + management tools before plan steps run (templates omit management tools).
     feature_block = _feature_block(features)
     ps_script = f"""
 $ErrorActionPreference = 'Stop'
@@ -173,7 +145,7 @@ if ($onTarget.Count -eq 0) {{
     if ($LASTEXITCODE -ne 0) {{
         Write-Output "netsh static address failed (rc=$LASTEXITCODE): $netshOut"
         # No -DefaultGateway: a stale MSFT_NetIPAddress instance still carrying one makes the
-        # cmdlet fail with "Instance DefaultGateway already exists" (run-e1d455bf, golden-wks02).
+        # cmdlet fail with "Instance DefaultGateway already exists".
         # The route block below owns the gateway.
         Remove-NetIPAddress -InterfaceIndex $adapter.ifIndex -Confirm:$false -ErrorAction SilentlyContinue
         New-NetIPAddress -InterfaceIndex $adapter.ifIndex -IPAddress '{ip}' -PrefixLength 24
@@ -190,8 +162,7 @@ try {{
 }} catch {{
     # A ghost MSFT_NetRoute instance survives Remove-NetRoute on a sysprepped clone, and
     # New-NetRoute then dies with 'Instance already exists' (Error 87) — fatal under
-    # ErrorActionPreference=Stop, which killed run-e1d455bf-run17's 133-ad01 bootstrap.
-    # netsh edits the live table instead.
+    # ErrorActionPreference=Stop. netsh edits the live table instead.
     & netsh interface ipv4 delete route prefix=0.0.0.0/0 interface="$($adapter.Name)" 2>&1 | Out-Null
     & netsh interface ipv4 add route prefix=0.0.0.0/0 interface="$($adapter.Name)" nexthop={gateway} 2>&1 | Out-Null
 }}
@@ -228,8 +199,7 @@ Start-Service -Name QEMU-GA -ErrorAction SilentlyContinue
 # profiles are on. Idempotent.
 Set-NetFirewallProfile -All -Enabled True -ErrorAction SilentlyContinue | Out-Null
 # The packet's FTP pin dials plaintext port 21, and a freshly created FTP site requires
-# SSL on the control channel: every scored login died on 534 (run-e1d455bf-run19) and the
-# silent variant of the same misconfiguration cost that run its gate. Only boxes carrying
+# SSL on the control channel or every scored login dies on 534. Only boxes carrying
 # the role do anything, and the site is planted after this pass, so a first boot no-ops
 # while every clone re-asserts the policy and proves it answers.
 if (Get-Service ftpsvc -ErrorAction SilentlyContinue) {{
@@ -307,9 +277,6 @@ Start-Service -Name TermService -ErrorAction SilentlyContinue
 Enable-NetFirewallRule -Name RemoteDesktop-UserMode-In-TCP,RemoteDesktop-UserMode-In-UDP,RemoteDesktop-Shadow-In-TCP -ErrorAction SilentlyContinue
 {feature_block}"""
     def _run_ps():
-        # The caller's budget is the only limit: a featureless box still uninstalls Defender and
-        # reconfigures the firewall, which outlasts a flat 120s. A timeout retries inside the
-        # budget — the script is idempotent, and a timed-out call usually completed in the guest.
         deadline = time.time() + timeout
         while True:
             exec_timeout = min(900, max(120, int(deadline - time.time())))
@@ -324,20 +291,17 @@ Enable-NetFirewallRule -Name RemoteDesktop-UserMode-In-TCP,RemoteDesktop-UserMod
     try:
         rc, out, err = _run_ps()
     except RuntimeError:
-        # Setup reported complete and the agent then never came back (run-e1d455bf-run15's
-        # team1-ad01 sat agentless for the whole budget): the same stop/start that clears a
-        # pre-specialize deadlock clears this, and only a second exhaustion is a real failure.
+        # The same stop/start that clears a pre-specialize deadlock clears an agent that vanished after setup; only a second exhaustion is a real failure.
         print(f"    vmid {vmid}: agent vanished after setup — hard-cycling once")
         _cycle_vm(node, vmid)
         rc, out, err = _run_ps()
     if rc != 0:
         raise RuntimeError(f"vmid {vmid}: bootstrap script failed (rc={rc}): {err or out}")
     if features:
-        # Feature installs stay InstallPending until reboot; wait for boot time to change since the agent answers during shutdown.
         before = _windows_boot_time(node, vmid)
         try:
             guest_agent_exec_windows(node, vmid, "Restart-Computer -Force", timeout=60)
-        except Exception:  # the agent drops the channel as the box goes down
+        except Exception:
             pass
         deadline = time.time() + 300
         while time.time() < deadline:
@@ -346,9 +310,6 @@ Enable-NetFirewallRule -Name RemoteDesktop-UserMode-In-TCP,RemoteDesktop-UserMod
             if now and now != before:
                 break
         else:
-            # An ACPI reboot needs the guest and on timeout leaves the VM down, which then reads
-            # as an unrelated box-unreachable later (run-e1d455bf-run4, team1-web01). Reset needs
-            # no guest; a box the failed reboot already powered off just needs starting.
             from infra.lifecycle import reset_vm, start_vm, vm_status
             if vm_status(node, vmid) == "running":
                 reset_vm(node, vmid)
@@ -394,7 +355,6 @@ def wait_for_adws(node, vmid, timeout=900, *, engine_ctx=None, box_ip=None,
     script = "(Get-ADDomain -ErrorAction Stop).DomainSID.Value"
     while time.time() < deadline:
         try:
-            # gcp has no guest agent: the box is asked over the same ssh channel it bootstrapped on.
             if engine_ctx is not None:
                 r = ssh_windows(engine_ctx, box_ip, script, user=box_user,
                                 timeout=_bounded(AGENT_PROBE_CAP, deadline - time.time()))
@@ -417,7 +377,6 @@ def wait_for_adws(node, vmid, timeout=900, *, engine_ctx=None, box_ip=None,
 
 def wait_for_windows_sshd(node, vmid, timeout=180, *, engine_ctx=None, box_ip=None,
                           box_user=WINDOWS_ADMIN_USER):
-# Agent up does not guarantee sshd up after an ADDS reboot.
     deadline = time.time() + timeout
     errors = 0
     script = "(Get-Service sshd -ErrorAction SilentlyContinue).Status"

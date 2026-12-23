@@ -1,14 +1,10 @@
-"""GCP Windows bootstrap: startup-script metadata and marker-stability wait."""
-
 import base64
 import re
 import subprocess
 
 from common.constants import WINDOWS_ADMIN_USER
 
-# The windows bootstrap marker must hold this long before the box is called done:
-# the script writes it immediately before a pending-features reboot, so one sighting
-# can race the shutdown.
+# The windows bootstrap marker must hold this long before the box is called done: the script writes it immediately before a pending-features reboot, so one sighting can race the shutdown
 BOOTSTRAP_STABLE_S = 60
 
 _SAFE_PW_RE = re.compile(r"^[A-Za-z0-9._+=:@%/-]+$")
@@ -22,9 +18,7 @@ def _chpasswd_cmd(username, password):
 
 
 def windows_startup_script(features, admin_password):
-    # The gcp Windows boot channel: the GCE guest environment runs
-    # windows-startup-script-ps1 as SYSTEM at EVERY boot, so the script must be
-    # idempotent and marker-guarded the way a resume is.
+    # The GCE guest environment runs windows-startup-script-ps1 as SYSTEM at EVERY boot, so the script must be idempotent and marker-guarded the way a resume is
     feature_block = ""
     reboot_line = ""
     if features:
@@ -125,12 +119,6 @@ Enable-NetFirewallRule -Name RemoteDesktop-UserMode-In-TCP,RemoteDesktop-UserMod
 
 
 def windows_bootstrap(ctx, target, features=(), timeout=1800):
-    """Windows boxes self-bootstrap at first boot from windows-startup-script-ps1,
-    baked into the instance metadata at box create (the plan features ride the same
-    metadata). This wait verifies the channel came up: sshd answering through the
-    engine gateway and the bootstrap marker written. The marker only proves the
-    script finished with nothing pending a restart, but its first sighting can race
-    the pending-features reboot's shutdown — so it must survive one poll cycle."""
     import time
     from common.ssh_ops import ssh_via_gateway
     deadline = time.time() + timeout
@@ -143,7 +131,6 @@ def windows_bootstrap(ctx, target, features=(), timeout=1800):
             ok = ssh_via_gateway(ctx.tf_ctx, ip, marker_cmd, timeout=30,
                                  user=ctx.tf_ctx.get("box_username", "ubuntu")).returncode == 0
         except subprocess.TimeoutExpired:
-            # A box still in sysprep may accept TCP and hang; keep waiting until deadline.
             ok = False
         if ok:
             now = time.time()

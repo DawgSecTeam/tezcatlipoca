@@ -1,11 +1,4 @@
-"""F-058/F-039: staged red evidence is root-only and short-lived, and the engine's healthcheck
-is collected with the run.
-
-`/tmp/ba` held 0644/0755 copies of red's world state and 0600 organizer report for as long as
-red01 lived; the range-healthcheck only wrote a log nobody read, so a dead watchdog was
-invisible after the event.
-"""
-
+# Staged red evidence is root-only (0600 in a 0700 dir) and short-lived; the engine healthcheck is collected with the run.
 import sys
 import tempfile
 import unittest
@@ -34,7 +27,6 @@ class RedStagingModes(unittest.TestCase):
         cmd = lifecycle._STAGE_CMD
         self.assertIn("sudo -n chmod 700 /tmp/ba", cmd)
         self.assertIn("sudo -n chmod 600 /tmp/ba/*", cmd)
-        # The collector scp's as this user; the copies stay unreadable to other non-root users.
         self.assertIn("sudo -n chown -R $(id -u):$(id -g) /tmp/ba", cmd)
         self.assertNotIn("chmod 755", cmd)
         self.assertNotIn("chmod 644", cmd)

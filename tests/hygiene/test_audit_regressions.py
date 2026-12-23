@@ -1,5 +1,3 @@
-"""Regression tests for architecture.md invariants across providers, lifecycle, and hygiene."""
-
 import contextlib
 import json
 import tempfile
@@ -10,7 +8,6 @@ from unittest import mock
 
 
 class GcpQuotientIpOffset(unittest.TestCase):
-    """Quotient event.conf must match GCP's +1 team box IP shift (architecture.md § 4, § 7)."""
 
     def test_event_conf_offsets_box_ips_on_gcp_only(self):
         from quotient.setup import build_event_conf
@@ -33,7 +30,6 @@ class GcpQuotientIpOffset(unittest.TestCase):
 
 
 class ClusterVolumeGcGuard(unittest.TestCase):
-    """Orphan volume GC must check cluster-wide QEMU+LXC occupancy before deleting volumes."""
 
     def test_lxc_or_sibling_node_holder_blocks_volume_gc(self):
         from infra import ownership
@@ -71,7 +67,6 @@ class ClusterVolumeGcGuard(unittest.TestCase):
 
 
 class GcpKeptTemplateAndVpcLifecycle(unittest.TestCase):
-    """GCP --teams-only keeps custom images for cross-worktree adoption while reclaiming VPC quota."""
 
     def test_find_kept_template_image_matches_comp_role_and_hash(self):
         from providers.gcp import image_ops, naming
@@ -124,7 +119,6 @@ class GcpKeptTemplateAndVpcLifecycle(unittest.TestCase):
 
 
 class PhaseOrderingAndRedLifecycle(unittest.TestCase):
-    """Phase 7 fixes services before late mode pins; Phase 8 snapshots before arming/starting."""
 
     def test_phase7_runs_service_fixups_before_late_mode_pins(self):
         from deploy_lib.phases import final as phase7
@@ -247,7 +241,6 @@ class PhaseOrderingAndRedLifecycle(unittest.TestCase):
 
 
 class ScrimAndFingerprintFixes(unittest.TestCase):
-    """Blue preflight keys on (base_url, model); rule parsing preserves rule order."""
 
     def test_preflight_blue_models_checks_distinct_models_on_same_gateway(self):
         from scrim import blue_agent

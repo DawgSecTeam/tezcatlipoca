@@ -1,9 +1,4 @@
-"""A3 — declared telemetry must be PROVEN fresh pre-T0, per team.
-
-run-14ac7f14 came within minutes of a 4-team event with zero windows events on any
-head; nothing in verify could notice. telemetry.json declares feeds; the gate asks
-each team's own box to query its ingest API over a freshness window; undeclared =
-informational skip, declared-and-stale = blocking FAIL."""
+# Declared telemetry must be proven fresh pre-T0 per team: undeclared = informational skip, declared-and-stale = blocking FAIL.
 
 import json
 import sys
@@ -82,8 +77,6 @@ class TelemetryGate(unittest.TestCase):
 
 
 class RetryWindow(unittest.TestCase):
-    """A3: the slow-ingest race gets ONE grace re-probe before the gate reddens."""
-
     def test_zero_then_fresh_passes_after_one_retry(self):
         seen = []
 
@@ -100,13 +93,12 @@ class RetryWindow(unittest.TestCase):
             nap.assert_called_once_with(telemetry.RETRY_WAIT_S)
 
     def test_still_empty_after_retry_fails_once_per_feed(self):
-        # two teams x one feed, both empty: FAIL lists both, retries bounded
         with tempfile.TemporaryDirectory() as td:
             (Path(td) / "telemetry.json").write_text(json.dumps({"expected": EXPECT}))
             result, calls = _run(Path(td), stdout='{"results":[{"n":"0"}]}')
             self.assertIs(result.status, Status.FAIL)
-            self.assertEqual(result.detail.count("team"), 2)   # each team named once
-            self.assertEqual(len(calls), 4)                    # 2 teams x (probe + retry)
+            self.assertEqual(result.detail.count("team"), 2)
+            self.assertEqual(len(calls), 4)
 
 
 class SummaryParse(unittest.TestCase):
@@ -127,8 +119,6 @@ if __name__ == "__main__":
 
 
 class ScrimAbortsOnGatingFail(unittest.TestCase):
-    """The authoritative verify's non-informational FAILs refuse the event (A3)."""
-
     def _verify_run(self, stdout, rc=0, allow=""):
         from argparse import Namespace
         from unittest import mock
@@ -163,8 +153,6 @@ class ScrimAbortsOnGatingFail(unittest.TestCase):
 
 
 def test_machine_list_shape_resolves_ips_from_generated_names(tmp_path, monkeypatch):
-    """Live runs pass the nakon MACHINE list (splunk01-team134 + ip), not boxes.json —
-    b2d-1706 failed the gate 6/0 'box/identifier unresolved' on a fully-wired range."""
     import json as _json
     from verifier import telemetry
 
@@ -199,4 +187,4 @@ def test_machine_shape_miss_still_fails_by_ip(tmp_path, monkeypatch):
     machines = [{"name": "splunk01-team134", "ip": "192.168.134.2"}]
     res = telemetry.check_telemetry({}, tmp_path, teams, machines)
     assert not res.passed
-    assert seen == ["192.168.134.2"] * 2      # grace-retry on the same resolved ip
+    assert seen == ["192.168.134.2"] * 2

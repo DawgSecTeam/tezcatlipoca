@@ -1,5 +1,3 @@
-"""The machine-readable KNOWN_BROKEN_CONFIGS list is enforced at generate/compile/validate time. Offline."""
-
 import contextlib
 import io
 import json
@@ -22,16 +20,12 @@ REMAINING = {
 }
 
 
-
-
 class ValidateKnownBrokenPins(unittest.TestCase):
 
     def test_dict_pin_is_checked_too(self):
         with self.assertRaises(SystemExit):
             nakon_pin_ops._validate_known_broken_pins(
                 [{"name": "mailenable-cleartext-mail-win", "vars": {}}], "pins for 'web01'")
-
-
 
 
 BOXES = [{"name": "web01", "template": "base-ubuntu24.04-fix", "last_octet": 10}]
@@ -56,7 +50,6 @@ class WindowsLocalUserPasswordGate(unittest.TestCase):
                 nakon_config_ops.generate_nakon_config(TEAMS, BOXES, 1, comp, "pw")
 
 
-
 class GenerateNakonConfigGate(unittest.TestCase):
     def test_recorded_pin_keeps_existing_competition_deployable(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -69,7 +62,6 @@ class GenerateNakonConfigGate(unittest.TestCase):
             self.assertIn("mailenable-cleartext-mail-win", machines[0]["configurations"])
 
     def test_fresh_randomized_selection_is_filtered_not_fatal(self):
-        # Fresh picks of broken configs are filtered, not fatal — no abort over a pin nobody chose.
         with tempfile.TemporaryDirectory() as tmp:
             comp = _comp(tmp)
             out = io.StringIO()
@@ -108,7 +100,6 @@ class DropUnplantableBare(unittest.TestCase):
 
 
     def test_literal_var_config_is_dropped_but_identity_only_survives(self):
-        # The drop predicate is literal-scoped, not name-based: hosts-redirect-linux has a literal (HOSTS).
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             kept = nakon_pin_ops._drop_unplantable_bare(
@@ -118,8 +109,6 @@ class DropUnplantableBare(unittest.TestCase):
         self.assertIn("hosts-redirect-linux", out.getvalue())
 
     def test_catalog_var_configs_dropped_from_fresh_selection(self):
-        # Regression: catalog required_vars missing from REQUIRED_VARS were picked bare and
-        # the bundle lint aborted the whole deploy.
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             kept = nakon_pin_ops._drop_unplantable_bare(
@@ -129,10 +118,8 @@ class DropUnplantableBare(unittest.TestCase):
         self.assertIn("requires operator vars", out.getvalue())
 
 
-
 class DenylistNormalization(unittest.TestCase):
-    # The list is authored in its own casing; a pin typed in another case (or padded)
-    # must still match instead of slipping through to a live deploy.
+    # Case/whitespace variants of a pin must still match, or it slips through to a live deploy.
     def test_validate_profile_matches_case_and_whitespace_variants(self):
         for pin in ("Mssql", "mssql", " MSSQL "):
             with self.subTest(pin=pin):

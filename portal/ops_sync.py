@@ -1,14 +1,3 @@
-"""Reset-request sync to the run-queue dashboard (the notification bell's source).
-
-Enabled when TEZ_OPS_URL + TEZ_OPS_TOKEN are set — portal_ops writes both into the
-portal's .env only when the DASHBOARD ran the deploy, so a dashboard-deployed range
-gets the channel and an ssh-deployed one silently doesn't (requests still record
-locally). One converging call: the portal posts its whole request list, the dashboard
-answers with the authoritative status per id (it is the resolution authority — an
-operator's Approve/Deny/reset-run outcome must not be overwritten locally). The
-dashboard being down must never take the portal down: failures retry next tick.
-"""
-
 import threading
 import time
 

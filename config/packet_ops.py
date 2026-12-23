@@ -1,5 +1,3 @@
-"""Packet profiles: load, validate, compile into competition bundles, render fidelity."""
-
 import json
 import re
 from pathlib import Path
@@ -42,18 +40,12 @@ _SCORE_CHECK_DEFAULTS = {
     "smtp": "Smtp", "imap": "Imap", "sql": "Sql",
 }
 _CHECK_SLICES = set(_SCORE_CHECK_DEFAULTS.values())
-# Baseline (packet-promised, non-scored) account pins ride box_baseline.json keyed by
-# platform; only Windows boxes need explicit credlist account pins.
 _BASELINE_WIN_CONFIG = "local-user-win"
 _BASELINE_LINUX_CONFIG = "local-user"
 
-# Every key the compiler reads, per level. An unread key is a typo the compile used to
-# swallow (box_passsword), silently producing a valid-but-different competition.
+# Every key the compiler reads, per level — an unread key is a typo that would silently produce a valid-but-different competition.
 _PROFILE_KEYS = {"packet", "event", "domain", "credentials", "boxes", "services",
                  "injects", "scoring", "schedule", "_source"}
-# `teams_suggested` is intentional metadata (a UI hint) that no engine code reads; it stays
-# allowed so the reference profiles compile, but it is not a silent typos escape: every other
-# unknown event key is an error.
 _EVENT_KEYS = {"comp_id", "name", "scenario", "difficulty", "team_identifiers",
                "teams_suggested"}
 _DOMAIN_KEYS = {"name_template"}
@@ -63,18 +55,12 @@ _DOMAIN_ACCOUNT_KEYS = {"username", "password", "admin", "full_name"}
 _BOX_KEYS = {"name", "template", "last_octet", "cpu", "memory_mb", "disk_gb",
              "disk_iface", "domain_role", "fidelity", "unmanaged", "in_path",
              "packet_os", "note"}
-# Bound the compile-time fan-out; cpu/memory mirror config.comp_validation's box limits.
 _MAX_SERVICES_PER_BOX = 200
 _MAX_INJECTS = 200
 _MAX_OUT_OF_SCOPE = 200
 
-# Decoy baseline passwords come from config_ops.random_password — its charset is load-bearing,
-# and a second copy could silently drift on it.
-
 
 def team_domain_parts(name_template):
-# "mira-{team}.corp.sus" -> ("mira-", ".corp.sus"); the Compfile domain_prefix/domain_suffix
-# knobs domain_ops.team_domain consumes.
     pieces = str(name_template).split("{team}")
     if len(pieces) != 2:
         raise SystemExit(
@@ -103,7 +89,6 @@ def _check_unknown_keys(err, mapping, allowed, where):
 
 
 def _check_packet_password(err, value, where):
-# The deploy boundary's rule, reused so the two cannot drift; it raises, validation collects.
     try:
         validate_packet_password(value, where)
     except SystemExit as e:
@@ -183,8 +168,6 @@ def validate_profile(p):
                 f"(got {box_password!r})")
         else:
             _check_packet_password(err, box_password, "credentials.box_password")
-            # The 8-char floor is a Windows local-account rule (net user / the guest-agent
-            # push), so it applies to box_password itself, not just the baseline credlist users.
             win_boxes = [b.get("name") for b in (p.get("boxes") or [])
                          if not b.get("unmanaged")
                          and _platform_of(b.get("template")) == "windows"]
@@ -216,8 +199,6 @@ def validate_profile(p):
                         f"(got {acct!r})")
                     continue
                 _check_unknown_keys(err, acct, _DOMAIN_ACCOUNT_KEYS, where)
-                # domain_ops adds each account at phase 6 after DC promotion, and AD names are
-                # mixed-case, so only presence/type is checked, not the unix regex.
                 if not isinstance(acct.get("username"), str) or not acct["username"].strip():
                     err(f"{where}.username is required and must be a non-empty string "
                         f"(got {acct.get('username')!r})")
@@ -225,7 +206,6 @@ def validate_profile(p):
                     err(f"{where}.password is required and must be a non-empty string "
                         f"(got {acct.get('password')!r})")
                 else:
-                    # Planted via PowerShell/guest-agent command text, same secret grammar.
                     _check_packet_password(err, acct["password"], f"{where}.password")
     credlists = creds.get("credlists") or {}
     unknown_lists = set(credlists) - {"linux", "domain"}
@@ -276,8 +256,6 @@ def validate_profile(p):
             err(f"box {name!r}: an in-path firewall owns the team gateway address — "
                 f"last_octet must be 1 (got {lo})")
         if lo == 1 and not b.get("unmanaged"):
-            # An unmanaged appliance at .1 is a packet-fidelity stand-in; a managed host
-            # must never claim the gateway address.
             err(f"box {name!r}: last_octet 1 is the team gateway — only an unmanaged "
                 "firewall/appliance (in_path or a packet stand-in) may sit there")
         if b.get("in_path"):
@@ -338,12 +316,10 @@ def validate_profile(p):
             err(f"service {s.get('name')!r}: pin {pin!r} has no Quotient check mapping — it "
                 f"would plant but score nothing. Fix the name, use a score-only pin "
                 f"({SCORE_PIN_PREFIX}<check>), or mark it `scored: false` (plant-only)")
-        # Same known-broken list the deploy-time pin gate enforces, so fail at compile time.
         broken = _known_broken_config(pin)
         if broken:
             err(f"service {s.get('name')!r}: pin {pin!r} is a known-broken catalog config: "
                 f"{broken}")
-        # render_fidelity defaults a missing fidelity to "exact", silently claiming parity.
         fidelity = s.get("fidelity")
         if fidelity not in FIDELITY_LEVELS:
             err(f"service {s.get('name')!r}: fidelity must be one of {FIDELITY_LEVELS} "
@@ -351,8 +327,6 @@ def validate_profile(p):
         svc_vars = s.get("vars")
         if svc_vars is not None and not isinstance(svc_vars, dict):
             err(f"service {s.get('name')!r}: vars must be a mapping (got {svc_vars!r})")
-        # REQUIRED_VARS "literal" vars must be pinned at compile time, not discovered after the
-        # golden is built; identity kinds are auto-filled per machine.
         required = REQUIRED_VARS.get(str(pin)) or {}
         missing = [v for v, kind in required.items()
                    if kind == "literal" and v not in (svc_vars or {})]
@@ -420,8 +394,6 @@ def validate_profile(p):
 
 
 def _service_pins(svc):
-# Score-only services become {'name': 'score/<x>', 'score_only': True}; plant-only is a real
-# catalog plant with no check. dual_credit adds the domain twin so local-only scores half.
     pin = svc["pin"]
     display = svc.get("display")
     out = []
@@ -440,8 +412,6 @@ def _service_pins(svc):
                 f"one of {sorted(_CHECK_SLICES)} (set `check:` explicitly)")
         entry = {"name": str(pin), "score_only": True, "check": check,
                  "display": display, "port": svc["port"]}
-        # _pin_overrides honors these on score-only pins too; dropping them here emitted a
-        # check for the wrong URL/status/scheme.
         for key in ("path", "scheme", "status"):
             if svc.get(key) is not None:
                 entry[key] = svc[key]
@@ -484,14 +454,10 @@ def _cred_carrying_services(p, box_name):
 
 
 def _platform_of(template):
-# Packet-side wrapper over os_to_platform: packet YAML tolerates a box with no template key,
-# so coerce first. Nothing else may re-implement the map — nakon's machine tagging must agree.
     return os_to_platform(str(template))
 
 
 def build_baseline(p):
-# box_baseline.json payload: {box: [pins]} — out-of-scope decoys on every managed box, plus
-# credlist local users on Windows boxes. Decoy passwords are random and live only in this file.
     creds = p.get("credentials") or {}
     out_of_scope = list((creds.get("out_of_scope") or []))
     credlist_users = sorted((creds.get("credlists") or {}).get("linux") or {})
@@ -505,7 +471,6 @@ def build_baseline(p):
         win_cfg, linux_cfg = (_BASELINE_WIN_CONFIG, _BASELINE_LINUX_CONFIG)
         for user in out_of_scope:
             if platform == "windows":
-                # New-LocalUser caps -Description at 48 chars (Windows API).
                 password = random_password()
                 while _windows_password_error(user, password, "Scoring infrastructure"):
                     password = random_password()
@@ -518,8 +483,6 @@ def build_baseline(p):
                     "USERNAME": user, "PASSWORD": random_password()}})
         if platform == "windows" and credlist_users and _cred_carrying_services(p, b["name"]):
             for user in credlist_users:
-                # Windows local-account creation enforces an 8-char minimum; a shorter credlist
-                # password stays Linux-only (the engine's check iterates the whole credlist).
                 if len(str(credlists_cfg["linux"][user])) < 8:
                     continue
                 pins.append({"name": win_cfg, "vars": {
@@ -556,8 +519,7 @@ def packet_secret_files(p):
 
 
 def missing_packet_secret_files(comp_dir):
-# compile-packet's outputs are 0600 gitignored, so a comp dir that arrived by git deploys
-# without them and verify --packet aborts. Re-emits ONLY the secret files packet_source promises.
+# compile-packet's outputs are 0600 gitignored, so a comp dir that arrived by git deploys without them and verify --packet aborts. Re-emits ONLY the secret files packet_source promises.
     compfile = Path(comp_dir) / "Compfile"
     if not compfile.exists():
         return None, {}
@@ -640,8 +602,7 @@ def compile_profile(profile_path, competitions_dir=None, force=False, dry_run=Fa
         if b.get("unmanaged"):
             entry["unmanaged"] = True
         if b.get("in_path"):
-            # The engine's whole firewall bootstrap (transit NICs, phase 5, the cutover) keys
-            # on this flag; dropping it here silently produced a range with no firewall.
+            # The engine's whole firewall bootstrap (transit NICs, phase 5, the cutover) keys on this flag; dropping it here silently produced a range with no firewall.
             entry["in_path"] = True
         boxes.append(entry)
 
@@ -728,7 +689,6 @@ def _display_source(p):
 
 
 def render_fidelity(p):
-# packet-fidelity.md — the honesty surface: what the packet promised vs what this range delivers.
     event = p["event"]
     lines = [
         f"# Packet fidelity — {event['name']}",

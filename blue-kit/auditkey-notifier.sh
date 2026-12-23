@@ -1,18 +1,13 @@
 #!/bin/sh
-# When auditd rules are triggered, sends a discord notification
-# Uses flags exclusive to GNU grep!!
 
-# Configuration
 SOCKET_PATH="/var/run/audispd_events"
 ALERT_KEY1="recon"
 ALERT_KEY2="susp_activity"
-# YOU NEED TO FILL THE webhook VARIABLE TO MAKE THE PROGRAM WORK
 echo "Starting Auditd Socket Listener..."
 
-# -U is for Unix Socket. 
 # We use 'case' instead of 'grep' to avoid triggering new audit events.
 nc -U "$SOCKET_PATH" | while read -r line; do
-    
+
     case "$line" in
         *"$ALERT_KEY1"*)
 	    PID=$(echo "$line" | grep -oP '\bpid=\K\d+')

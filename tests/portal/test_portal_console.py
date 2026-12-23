@@ -1,5 +1,3 @@
-"""Console broker (portal/console.py): ticket mint, one-shot relay ids, frame relay — offline."""
-
 import asyncio
 import sys
 import unittest
@@ -82,7 +80,6 @@ class MintAndTake(unittest.TestCase):
                               "vncwebsocket?port=5901&vncticket=PVEVNC%3Aabc%2B%2F%3D")
 
 
-# Starlette-WebSocket-shaped browser side
 class FakeClient:
     def __init__(self, incoming):
         self.incoming = list(incoming)

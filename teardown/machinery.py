@@ -1,5 +1,3 @@
-"""Teardown mechanics: every refusal is a Refusal and every destroy-shaped call takes an Ownership."""
-
 from concurrent.futures import ThreadPoolExecutor
 
 from common.constants import GOLDEN_TAG, SCORING_ENGINE_VMID
@@ -15,7 +13,6 @@ from infra.ownership import Ownership, Refusal, ownership_identity
 from pathlib import Path
 from estate import config
 
-# Deletes are metadata-light on ZFS; 4 workers keeps even a shared node comfortable.
 TEARDOWN_WORKERS = 4
 
 
@@ -44,8 +41,6 @@ def load_ownership(comp_dir):
                    f"cannot be proven and nothing will be destroyed. Every deploy since 0.2.0 "
                    f"stamps one; a range without it predates 0.2.0 — remove it by hand on "
                    f"the node.")
-    # The recorded platform decides what the loaded env must match: a gcp range's
-    # deployed_endpoint is the gcp:// label, never a PVE URL.
     import providers
     deployed = (deployed_state.get("deployed_endpoint") or deployed_state.get("endpoint")
                 or "").rstrip("/")
@@ -85,7 +80,6 @@ def pre_stop_windows_boxes(teams, boxes, default_node, team_nodes=None,
                 live_by_node[node] = []
         for v in live_by_node[node]:
             vm_name = v.get("name") or ""
-            # team 1 is named `team1-<box>` (targets.enumerate_targets)
             prefix = team_key if team_key == "team1" else team["identifier"]
             if vm_name not in {f"{prefix}-{box}" for box in windows}:
                 continue
@@ -112,9 +106,7 @@ def pre_stop_windows_boxes(teams, boxes, default_node, team_nodes=None,
             print(line, flush=True)
 
 
-# Every node the deploy recorded for this run: identity.node, the inventory rows and the
-# placement record. The profile's current node is NOT the deploy's — a cross-node profile copy
-# scoped teardown to the wrong host and verified "clean" with the range intact (F-063).
+# Every node the deploy recorded; the profile's current node is NOT the deploy's — a cross-node profile copy verified "clean" with the range intact.
 def recorded_nodes(comp_dir):
     document = estate_state.EstateState.load(comp_dir)
     nodes = {row.get("node") for row in document.resources() if row.get("node")}
@@ -135,9 +127,7 @@ def recorded_nodes(comp_dir):
     return nodes
 
 
-# Full ownership set only: a same-comp VM with a different run id is another worktree's run.
-# A tagless clone-marker VM is NOT destroyed here (the marker names no run); verify_clean
-# reports it as not clean instead.
+# Full ownership set only: a different run id is another worktree's run; a tagless clone-marker VM is NOT destroyed here (the marker names no run).
 def sweep_tagged_leftovers(nodes, ownership, keep_templates=False):
     comp_tags = set(ownership.tags)
     ours = []
@@ -147,7 +137,6 @@ def sweep_tagged_leftovers(nodes, ownership, keep_templates=False):
         except Exception as e:
             print(f"  WARNING: leftover sweep skipped on {node} — listing failed: {e}")
             continue
-        # Reused templates carry this run's tags, so teams-only exempts them via PVE's `template` flag.
         ours += [dict(v, _node=node) for v in vms
                  if comp_tags <= parse_vm_tags(v.get("tags"))
                  and not (keep_templates and v.get("template"))]
@@ -234,7 +223,6 @@ def _collect_gcp_box_logs(ctx, out_dir):
 
 
 def collect_box_logs(ctx, out_dir):
-    """Last copy of every owned VM's logs: run before anything destructive; an unreadable box is recorded, never fatal."""
     import providers
     from infra.guest_exec import guest_agent_exec_root, guest_agent_exec_windows
     out_dir = Path(out_dir)
@@ -243,8 +231,6 @@ def collect_box_logs(ctx, out_dir):
     if isinstance(comp_dir, (str, Path)) and providers.platform_from_state(comp_dir) == providers.GCP:
         return _collect_gcp_box_logs(ctx, out_dir)
     written = []
-    # An Alpine jump VM has no journalctl and its 180 s timeout would stall the whole
-    # collection; the guest-agent channel is also independent, so collect concurrently.
     targets = [(node, vm) for node, vm in ctx.inventory.owned(ctx.ownership)
                if vm.get("status") == "running"
                and not str(vm.get("name") or "").startswith("jump-")]
@@ -289,11 +275,8 @@ def engine_vmid_from_state(deployed_state):
 
 # Templates are the clones' base disks: they can only go after every clone is destroyed.
 def teardown_templates(comp_dir, deployed_state, ownership, boxes, placement, full, node=None):
-    """Reclaim this competition's templates by vmid math; a message means "not this run's"."""
     skipped = []
     engine_vmid = engine_vmid_from_state(deployed_state)
-    # The deploy's recorded node, never the ambient profile's (a cross-node profile copy would
-    # destroy on the wrong host and leave the range's templates standing) — F-063.
     node = node or config.active().proxmox.node
     if not full:
         print("  Teams-only teardown — templates kept for THIS competition's next run only.")
@@ -318,8 +301,6 @@ def teardown_templates(comp_dir, deployed_state, ownership, boxes, placement, fu
             node, engine_vmid, expect_tags=ownership.with_role("engine-template").tags)
     except Refusal as e:
         skipped.append(str(e))
-    # A stale hash record makes the next deploy clone from a dead vmid.
     forget_template_hashes(comp_dir)
     print("  Template hash record removed from the state document.")
-    # A kept template at this fallback slot belongs to another run; leave it for that run to reclaim.
     return skipped

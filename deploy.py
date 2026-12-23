@@ -1,10 +1,3 @@
-"""Deploy entry module: loads .env, then hands off to the `deploy_lib` package.
-
-The pipeline lives in deploy_lib/ (layout: deploy_lib/__init__.py). This module performs the
-import-time `.env` load every config read depends on and re-exports the three names callers
-use: `main` (create-competition.py), `deploy` and `prepare`/`DeployContext`.
-"""
-
 import os
 from pathlib import Path
 

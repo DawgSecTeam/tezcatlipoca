@@ -1,5 +1,3 @@
-"""No nested agent wait may consume the whole enclosing deadline in one uninterruptible call: every probe is bounded by AGENT_POLL_CAP and the remaining budget."""
-
 import sys
 import unittest
 from pathlib import Path
@@ -28,7 +26,7 @@ class NestedWaitIsBounded(unittest.TestCase):
     def test_setup_wait_never_hands_the_whole_budget_to_one_call(self):
         clock = FakeClock()
         calls = []
-        deadline = clock.now + 900          # bootstrap_windows_box's default budget
+        deadline = clock.now + 900
 
         def fake_agent(node, vmid, timeout=None):
             calls.append(timeout)
@@ -164,7 +162,6 @@ class NestedWaitIsBounded(unittest.TestCase):
         self.assertGreaterEqual(clock.now, deadline - 15)
 
     def test_a_trickling_box_with_no_agent_is_wedged_not_waited_on(self):
-        # run-73c36045's team1-web01: agent gone, sshd refused, ~30 KB/s of paging.
         clock = FakeClock()
         deadline = clock.now + windows_ops.SETUP_CEILING_S
         counter = {"n": 0}
@@ -191,7 +188,7 @@ class NestedWaitIsBounded(unittest.TestCase):
         def half_time_agent(node, vmid, timeout=None):
             clock.now += timeout
             state["n"] += 1
-            return state["n"] % 2 == 0       # answers every other poll, never completes
+            return state["n"] % 2 == 0
 
         with patch.object(windows_ops, "time", clock), \
                 patch.object(windows_ops, "_disk_written", return_value=7), \

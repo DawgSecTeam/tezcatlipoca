@@ -1,5 +1,3 @@
-"""spray_access — the credential-spray port: candidates, caps, and honesty."""
-
 from tests.helpers import DEFAULT_COMP, FakeSSH, base_cfg, make_ctx
 from tlaloc.effects import execute
 from tlaloc.effects.spray_access import candidate_pairs
@@ -40,8 +38,7 @@ def test_candidates_are_intel_facts_first_then_bounded_guesses(tmp_path):
     facts = list(ctx.intel.candidate_pairs(IP))
     assert facts and pairs[:len(facts)] == facts, \
         "intel's per-box facts are tried before any generic guess"
-    # a planted pam_permit makes any password authenticate — an intel
-    # fact, not module knowledge.
+    # a planted pam_permit makes any password authenticate — an intel fact
     assert ("root", PAM_ANY_PASSWORD) in facts
     assert len(pairs) > len(facts), "the generic pool follows the exact pairs"
 
@@ -152,7 +149,7 @@ def test_two_failures_switch_the_candidate_off(tmp_path):
     assert ctx.world.failure_count("spray_access", IP) == 2
 
     ssh = FakeSSH().on("id -un", rc=0, out="ubuntu\n")
-    ctx = _ctx(tmp_path, ssh)                # same state dir: the tally persists
+    ctx = _ctx(tmp_path, ssh)
     result = execute("spray_access", {"ip": IP}, ctx)
     assert result.ok is False and "precondition" in result.detail
     assert ssh.calls == [], "a burned box must not be sprayed again"

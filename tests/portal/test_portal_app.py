@@ -1,7 +1,4 @@
-"""Portal HTTP surface (portal/app.py): login, team scoping, the gate, admin-only routes.
-
-The isolation boundary lives here — the console token can open any team VM — so the
-cross-team refusals are the tests that matter most."""
+"""Cross-team refusals matter most here: the console token can open any team VM."""
 
 import json
 import sys
@@ -15,10 +12,7 @@ sys.path.insert(0, str(ROOT))
 
 import toml  # noqa: E402
 
-# The portal (upstream student-portal work) needs fastapi; it is not a dependency of
-# the deploy pipeline, and without this guard a missing fastapi raises at COLLECTION
-# time and takes the whole `pytest tests/` / `unittest discover` run down with it —
-# which is the Step-0 green-suite gate in docs/e2e-testing.md.
+# Without this guard a missing fastapi raises at collection time and takes the whole pytest run down
 try:
     from fastapi.testclient import TestClient  # noqa: E402
 except ImportError as _exc:  # pragma: no cover - environment-dependent
@@ -132,7 +126,6 @@ class PortalApp(unittest.TestCase):
         self.assertEqual(reset.json()["by"], "team1")
         self.assertNotIn("Individual", (self.state / "access.log").read_text())
 
-    # team scoping (the isolation boundary)
     def test_team_sees_only_its_own_boxes_and_no_vmids(self):
         self.login("team1", "t1pw")
         me = self.client.get("/api/me").json()
@@ -168,7 +161,6 @@ class PortalApp(unittest.TestCase):
         self.assertEqual(r.status_code, 403)
         self.assertEqual(self.broker.minted, [])
 
-    # the vpn enrollment is scoped like the boxes: a session sees only its own team's key
     def test_vpn_enrollment_is_scoped_to_the_session_team(self):
         self.login("team1", "t1pw")
         me = self.client.get("/api/me").json()
@@ -176,9 +168,6 @@ class PortalApp(unittest.TestCase):
         self.assertEqual(me["vpn"]["key"], "k1")
         self.assertNotIn("k2", json.dumps(me))
 
-
-
-    # team2's web01 shares team1's box NAME: a team session always gets its own
     def test_a_box_name_resolves_inside_the_session_team_only(self):
         self.open_gate()
         self.login("team1", "t1pw")
@@ -207,8 +196,6 @@ class PortalApp(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.json()["ws_path"], "/console/ws/rid-1220")
 
-
-
     def test_consoles_unconfigured_returns_503(self):
         self.make(broker=FakeBroker(configured=False), default_open=True)
         self.login("team1", "t1pw")
@@ -232,12 +219,11 @@ class PortalApp(unittest.TestCase):
             r = self.client.get(path)
             self.assertEqual((r.status_code, r.text), (200, "<div id=root></div>"), path)
         self.assertEqual(self.client.get("/assets/a.js").text, "x")
-        self.assertEqual(self.client.get("/api/me").status_code, 401)       # API, not the SPA
+        self.assertEqual(self.client.get("/api/me").status_code, 401)
         self.assertEqual(self.client.get("/api/nope").status_code, 404)
         self.assertEqual(self.client.get("/healthz").json()["comp"], "probe")
 
 
-    # reset requests (the team → operator channel; the dashboard resolves the status)
     def test_team_requests_own_box_and_gets_one_open_request_per_box(self):
         self.login("team1", "t1pw")
         r = self.client.post("/api/requests", json={"box": "web01"})
@@ -245,7 +231,6 @@ class PortalApp(unittest.TestCase):
         self.assertEqual((r.json()["team"], r.json()["box"], r.json()["status"]),
                          ("team1", "web01", "pending"))
         self.assertEqual(self.client.post("/api/requests", json={"box": "web01"}).status_code, 409)
-        # a second box is fine, and the team's list carries both
         self.assertEqual(self.client.post("/api/requests", json={"box": "dc01"}).status_code, 200)
         rows = self.client.get("/api/requests").json()["requests"]
         self.assertEqual(sorted(r["box"] for r in rows), ["dc01", "web01"])
@@ -300,7 +285,6 @@ class PortalApp(unittest.TestCase):
         self.assertEqual(seen["body"]["requests"][0]["status"], "pending")
         rows = self.client.get("/api/requests").json()["requests"]
         self.assertEqual(rows[0]["status"], "approved")
-        # an agreeing sync changes nothing
         with mock.patch.object(ops_sync.requests, "post", side_effect=fake_post):
             ops_sync.sync_once(self.app.requests_store, "http://dash:8787", "tok")
         self.assertEqual(self.client.get("/api/requests").json()["requests"][0]["status"],

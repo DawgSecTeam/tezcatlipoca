@@ -1,11 +1,3 @@
-"""The pre-T0 gate must refuse an estate whose scored pins are already down.
-
-An availability competition that starts with pins DOWN scores nothing: red cannot take
-down what is down, blue restores nothing it did not break, and the scoreboard runs flat
-(live: scrim-one, 6/12 and 5/12 at T0 and again at the bell, run-1b74a06f). The
-authoritative verify judged only red's summary lines and rode the services gate on the
-same rc it deliberately ignores. Offline: a fake verify result, no network."""
-
 import subprocess
 import sys
 import unittest
@@ -74,8 +66,7 @@ class PreT0PinGate(unittest.TestCase):
         self.assertIn("team2:splunk01-splunk", msg)
 
     def test_an_unscored_scoreboard_is_refused_too(self):
-        # a scoreboard with no scored round has no DOWN lines, so the DOWN scan alone
-        # would pass it — the services row is what makes that a refusal
+        # A scoreboard with no scored round has no DOWN lines — the services row is what makes it a refusal
         with self.assertRaises(RuntimeError) as ctx:
             self._run(UNSCORED)
         self.assertIn("not green", str(ctx.exception))

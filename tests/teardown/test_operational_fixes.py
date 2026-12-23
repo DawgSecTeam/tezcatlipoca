@@ -1,12 +1,3 @@
-"""Owner-requested operational fixes.
-
-- Another run's kept templates are never destroyed, and they never block this run's teardown.
-- Golden plant checkpoints are run-scoped, and --replant-goldens clears them.
-- Box logs are captured (guest agent) before anything destructive runs.
-- The Windows trail wipe always clears the event logs.
-- `.env` and the profile resolve from the repo root, not the working directory.
-"""
-
 import sys
 import tempfile
 import unittest
@@ -141,7 +132,7 @@ if __name__ == "__main__":
 
 def test_a_redeploy_forgets_the_previous_ranges_teardown_journal(tmp_path):
     from estate import state
-    state.clear_teardown_journal(tmp_path)          # nothing to clear: no document written
+    state.clear_teardown_journal(tmp_path)
     document = state.EstateState.load(tmp_path)
     document.data["teardown"] = {"run_id": "run-1", "done": {"artifacts": {"detail": "x"}}}
     document.save()

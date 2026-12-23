@@ -1,12 +1,3 @@
-"""dpatch: patch one name in every deploy_lib/infra module (and the `deploy` facade) that binds it.
-
-The deploy pipeline is split across many small modules, each of which imports the names it
-uses (`from infra.ownership import destroy_vm_if_exists`), so a test cannot know -- and should
-not care -- which module's binding the code under test resolves. dpatch("destroy_vm_if_exists")
-replaces the binding everywhere it exists, with ONE shared mock, and restores it on exit.
-Usable as a context manager, via ExitStack.enter_context, or with start()/stop().
-"""
-
 import importlib
 import pkgutil
 import sys
@@ -17,10 +8,7 @@ _REPO = Path(__file__).resolve().parents[1]
 if str(_REPO) not in sys.path:
     sys.path.insert(0, str(_REPO))
 
-# Every package a deploy phase can bind a step name from. `estate`, `guests`, `engine`,
-# `golden`, `nakonops`, `multinode` and `net` hold most of the real implementations now; walking
-# only deploy_lib/infra silently missed them. `providers` holds the platform dispatch layer's
-# call-side helpers.
+# Walk every package a phase can bind from — deploy_lib/infra alone silently missed estate/guests/engine.
 _PACKAGES = ("deploy_lib", "infra", "estate", "golden", "engine", "guests", "nakonops",
              "multinode", "net", "red", "portal", "providers")
 
@@ -73,12 +61,6 @@ class dpatch:  # noqa: N801 - reads like patch.object at the call site
 
 
 class FakeNakonResult:
-    """The shape a nakon run returns: `.failed` lines plus per-machine failed configs.
-
-    `record_stage` reads `failed_configs()`, so a bare SimpleNamespace/MagicMock fake makes
-    the coverage bookkeeping raise (or silently record nonsense).
-    """
-
     def __init__(self, failed=(), failed_configs_map=None):
         self.failed = list(failed)
         self.machines = []

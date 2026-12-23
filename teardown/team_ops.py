@@ -1,8 +1,3 @@
-"""Per-team teardown: remove ONE team from a live range (the mid-event drop-out).
-
-Everything is scoped to the deleted team — the other teams' VMs, the engine and the
-templates are never addressed. Resumable by re-running."""
-
 import base64
 import json
 import os
@@ -30,7 +25,6 @@ def _engine_ctx(state):
 
 
 def _team_prefix(team_key, team):
-    # team 1 is named `team1-<box>` (targets.enumerate_targets), every other team `<identifier>-<box>`.
     return team_key if team_key == "team1" else str(team["identifier"])
 
 
@@ -85,7 +79,6 @@ def team_resources(document, team_key, team):
 
 
 def _deactivate_team(base_url, scoring_password, team_key, identifier):
-    # Quotient has no team delete: active:false drops it from scoring rounds.
     session = requests.Session()
     r = session.post(f"{base_url}/api/login",
                      json={"username": "scoring", "password": scoring_password}, timeout=10)
@@ -117,7 +110,6 @@ def _refresh_engine_conf(comp_dir, teams, boxes, state, name, log):
 
 
 def _refresh_portal_config(comp_dir, team_key, log):
-    # The portal reads portal.json once at startup: drop the team and restart the container.
     from engine.engine_cmd_ops import _run_engine_cmd
     config_path = Path(comp_dir) / "portal.json"
     if not config_path.exists():
@@ -139,9 +131,7 @@ def _refresh_portal_config(comp_dir, team_key, log):
 def run_team_teardown(comp_dir, team_key, *, name=None, env=None, log=print):
     comp_dir = Path(comp_dir)
     env = dict(env if env is not None else os.environ)
-    # Activate the placement BEFORE the ownership gate reads the ambient endpoint: a
-    # multi-node range's engine host is only in the placement record, so load_ownership
-    # against the ambient config refused its own range.
+    # Activate the placement BEFORE the ownership gate reads the ambient endpoint: a multi-node range's engine host is only in the placement record.
     early_placement = read_placement(comp_dir)
     if early_placement:
         activate_placement(early_placement)
@@ -179,7 +169,6 @@ def run_team_teardown(comp_dir, team_key, *, name=None, env=None, log=print):
         if placement:
             nodes = [record_of(placement, s["name"]).node for s in placement["satellites"]] + [default_node]
             activate_placement(placement)
-            # Callers snapshot os.environ BEFORE activate_placement — see run_terminal_teardown.
             env.update(config.proxmox_env())
             if team_key in (placement.get("team_nodes") or {}):
                 team_nodes = {team_key: record_of(placement, placement["team_nodes"][team_key]).node}
@@ -212,8 +201,7 @@ def run_team_teardown(comp_dir, team_key, *, name=None, env=None, log=print):
             except Exception as e:  # noqa: BLE001
                 problems.append(f"could not verify on {node}: {e}")
                 continue
-            # Tag-proof too: team1's VMs are named `team1-<box>` in EVERY competition, so a
-            # name match alone reported a concurrent range's box as this one's survivor.
+            # Tag-proof too: team1's VMs are named `team1-<box>` in EVERY competition, so a name match alone is not proof.
             alive = [v for v in vms if (v.get("name") or "").startswith(prefix)
                      and set(ownership.tags) <= parse_vm_tags(v.get("tags"))]
             if alive:

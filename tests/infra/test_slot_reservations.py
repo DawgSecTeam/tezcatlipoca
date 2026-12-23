@@ -1,5 +1,3 @@
-"""The slot ledger: a claim whose holder is gone must not block the next deploy."""
-
 import json
 import os
 import sys
@@ -16,7 +14,7 @@ from infra import reservations  # noqa: E402
 
 def dead_pid():
     pid = os.fork()
-    if pid == 0:                                    # the child exits at once: its pid is gone
+    if pid == 0:
         os._exit(0)
     os.waitpid(pid, 0)
     return pid

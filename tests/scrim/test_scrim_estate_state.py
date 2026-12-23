@@ -1,5 +1,3 @@
-"""The scrim reads the competition's ONE state document, estate-state.json; nothing in scrim/ may reach for a second one."""
-
 import re
 import sys
 import tempfile
@@ -75,7 +73,6 @@ if __name__ == "__main__":
 
 class GeneratedHelpers(unittest.TestCase):
     def test_scrim_envs_credlist_is_a_valid_bash_array(self):
-        # `;`-separated entries inside `( )` are a bash syntax error — scrim.env must source
         import os
         import subprocess as sp
         import tempfile

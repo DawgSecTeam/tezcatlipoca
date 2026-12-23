@@ -12,8 +12,7 @@ from . import run as run_mod
 from . import seed as seed_mod
 from .errors import ConfigError, RosterError, TlalocError
 
-# Fields the deploy pushes to /etc/tlaloc/config.yaml; an unlisted DEFAULTS leaf is
-# dead on the VM while local tests stay green. The engine and tests/test_config_contract.py key off this list.
+# Deploy-pushed to /etc/tlaloc/config.yaml; an unlisted leaf is dead on the VM while local tests stay green (tests/test_config_contract.py keys off this list).
 CONFIG_CONTRACT = (
     "c2.base_url",
     "c2.build_servers",
@@ -126,7 +125,6 @@ def verify_config(cfg, *, pushed=None):
             continue
         remote = _dotted(pushed, field)
         if remote is None:
-            # Not pushed => the VM uses the default. Compare against that.
             remote = _dotted(config_mod.DEFAULTS, field)
         if remote is None:
             problems.append({"field": field, "problem": "missing from the pushed config"})
@@ -304,9 +302,6 @@ def cmd_c2_prep(args):
 
 
 def _transports_arg(raw, engine="sliver"):
-    # The two engines' transport vocabularies differ (Mythic has webhook, Sliver has
-    # mtls/dns/wg/...); validating a Mythic prep against Sliver's list rejected the
-    # engine's own default "http,webhook" before it could build anything.
     from .c2 import TRANSPORTS
     from .c2.mythic import DEFAULT_TRANSPORTS as MYTHIC_TRANSPORTS
     allowed = MYTHIC_TRANSPORTS if engine == "mythic" else TRANSPORTS
@@ -329,8 +324,6 @@ def _prep_sliver(ctx, client, out_dir, manifest, transports, *, write=True):
     for box in ctx.intel.boxes():
         box_id = f"{box['box']}-{box['identifier']}"
         os_name = "windows" if box["windows"] else "linux"
-        # The implant's callback host is the ENGINE's address in the team subnet: .1 on
-        # proxmox, .2 on a platform whose fabric owns .1 (gcp) — the deploy declares which.
         octet = str(((getattr(ctx, "cfg", None) or {}).get("c2") or {})
                     .get("gateway_octet") or "1")
         gateway = f"192.168.{box['identifier']}.{octet}"
@@ -352,8 +345,6 @@ def _prep_sliver(ctx, client, out_dir, manifest, transports, *, write=True):
         entry["file"] = (f"{entry['name']}."
                          f"{'exe' if job['os'] == 'windows' else 'bin'}")
         entry["pivot"] = job["transport"] in PIVOT_TRANSPORTS
-        # Pivots need a parent listener and beacons are the alternate control
-        # path; both are built and shipped, not seeded blind.
         entry["plant"] = (not job["beacon"]
                           and job["transport"] not in PIVOT_TRANSPORTS)
         return entry
@@ -361,12 +352,8 @@ def _prep_sliver(ctx, client, out_dir, manifest, transports, *, write=True):
     def _run_builder(builder, jobs):
         return [_build(job, builder) for job in jobs]
 
-    # One server cannot run concurrent Generate calls (Sliver's Go importer is
-    # not re-entrant), so each build-only server gets its own thread and the
-    # jobs are split across them; each thread stays serial for its server.
     builders = [b for b in (getattr(ctx, "c2_builders", None) or [client])
                 if b is not None]
-    # Pin WG jobs to the main builder: WG peers register in the generating process, and only main owns the WG listener.
     chunks = [[] for _ in builders]
     for index, job in enumerate(jobs):
         target = 0 if job["transport"] == "wg" else index % len(builders)
@@ -442,8 +429,7 @@ def main(argv=None):
     try:
         return args.func(args)
     except RosterError as exc:
-        # Exit 3, not a generic failure: the unit's RestartPreventExitStatus=3 keeps a
-        # bad roster a visible one-shot abort instead of a silent crash/restart loop.
+        # Exit 3: RestartPreventExitStatus=3 keeps a bad roster a visible one-shot abort, not a restart loop.
         print(f"tlaloc: {type(exc).__name__}: {exc}", file=sys.stderr)
         print("tlaloc: refusing to start — fix the competition's intel (boxes.json/"
               "teams.json/nakon-config.json); this failure is not restarted.", file=sys.stderr)

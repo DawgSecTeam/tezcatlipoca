@@ -1,5 +1,3 @@
-"""One preflight implementation: single-node is a one-share plan, multi-node is N shares; "ours" via ownership.ownership_verdict, the same proof destroy uses."""
-
 import os
 import sys
 import tempfile
@@ -56,10 +54,10 @@ class SlotMath(unittest.TestCase):
         single = {s.vmid for s in expected_slots(_share(), _plan(_share()))}
         multi = {s.vmid for s in expected_slots(_share(multi=True), _plan(_share(multi=True)))}
         self.assertEqual(single, multi)
-        self.assertIn(1000, single)          # engine
-        self.assertIn(1140, single)          # engine template
-        self.assertIn(1150, single)          # golden 0
-        self.assertIn(1210, single)          # team 101 box 0
+        self.assertIn(1000, single)
+        self.assertIn(1140, single)
+        self.assertIn(1150, single)
+        self.assertIn(1210, single)
 
 
 
@@ -113,8 +111,6 @@ class SlotBandsAreDisjoint(unittest.TestCase):
                                 f"in both {seen.get(vmid)} and {name}")
                             seen[vmid] = name
                     if min(team) > max(reserved):
-                        # "red below the team block" holds only for team blocks above the engine
-                        # span: team vmids are absolute, red is engine-relative; disjointness is the invariant.
                         self.assertLess(red, min(team),
                                         f"engine {engine} slots {slots} id {identifier}: red "
                                         f"{red} is not below the team block {min(team)}")
@@ -130,7 +126,6 @@ class RedAddressSelection(unittest.TestCase):
             return select_red_ip(vms, claimed)
 
     def test_claimed_addresses_are_never_selected(self):
-        # Engine/gateway IPs look free to a scan before their VMs exist; claimed excludes them.
         ip, _unchecked = self._scan({100: ["10.0.0.240"], 101: ["10.0.0.241"]},
                                     claimed={"10.0.0.240", "10.0.0.241", "10.0.0.240"})
         self.assertEqual(ip, "10.0.0.242")
@@ -158,11 +153,10 @@ class PlacementSelfProof(unittest.TestCase):
 
     def test_a_vmid_in_two_of_this_runs_bands_is_refused(self):
         with self.assertRaises(SystemExit) as cm:
-            check_placement(self._placement(golden_vmids={"n1": [1131]}))  # also the jump
+            check_placement(self._placement(golden_vmids={"n1": [1131]}))
         self.assertIn("two of this run's own bands", str(cm.exception))
 
     def test_a_team_block_over_a_band_is_refused(self):
-        # engine 1000, red01 1170: identifier 97 maps to vmids 1170..1179.
         with self.assertRaises(SystemExit):
             check_placement(self._placement(team_identifiers={"team1": "97"}))
 
@@ -218,17 +212,13 @@ class Collisions(unittest.TestCase):
 
 
     def test_kept_templates_are_adopted_not_refused(self):
-        # The --teams-only loop keeps templates carrying the PRACTICE run id: cached
-        # build artifacts, adopted or rebuilt by hash (phase 2/4), not a leftover range.
         kept = [dict(_vm(1140, "tezcatlipoca,comp-c1,run-practice,engine-template"),
                      template=1),
                 dict(_vm(1150, "tezcatlipoca,comp-c1,run-practice,tezcatlipoca-golden"),
                      template=1)]
-        self._run(_share(), kept)          # must not raise
+        self._run(_share(), kept)
 
     def test_our_own_dead_template_build_is_reclaimed_by_phase_2(self):
-        # A failed template build leaves an untagged clone wearing the base image's tags:
-        # the run's own wreckage, adopted and rebuilt by phase 2, not a leftover to reclaim.
         self._run(_share(), [dict(_vm(1140, "cloud-init;template"), name="engine-template")])
 
     def test_another_competitions_range_in_a_template_slot_is_a_leftover(self):

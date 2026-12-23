@@ -11,7 +11,6 @@ OUT=$(tail -n1 /var/tmp/port-sources)
 download_ports=false
 nuke=false
 
-# parse flags
 while [ $# -gt 0 ]; do
   case $1 in
   -h | --help)
@@ -23,7 +22,6 @@ Valid flags:
   -d | --download   Unlocks port 80 and 53 reguardless of the port sources
                     to allow package managers to download files.
 EOF
-    #      -s | --source     Specify a source file
     exit 0
     ;;
 
@@ -33,7 +31,6 @@ EOF
     shift $#
     ;;
 
-  # enables ports required by package managers
   -d | --download)
     echo "[*] Enabled package manager ports 80 and 53"
     download_ports=true
@@ -49,9 +46,6 @@ EOF
   *)
     shift 1
     ;;
-    # someone else can add this feature if needed (potential input injection vulnerability)
-    # -s|--source)
-    #   echo "[*] Attempting to set ports source"
   esac
 done
 
@@ -59,7 +53,6 @@ if [ "$nuke" = false ]; then
   echo "[*] Applying hardened firewall rules..."
 fi
 
-# Stop and disable ufw/firewalld to prevent collisions
 if command -v systemctl >/dev/null 2>&1; then
   if systemctl list-unit-files 2>/dev/null | grep -q '^firewalld\.service'; then
     systemctl stop firewalld 2>/dev/null || true
@@ -76,7 +69,6 @@ if command -v ufw >/dev/null 2>&1; then
   ufw disable 2>/dev/null || true
 fi
 
-#precaution
 iptables -P INPUT ACCEPT
 iptables -P OUTPUT ACCEPT
 
@@ -93,19 +85,13 @@ if [ "$nuke" = true ]; then
   exit 0
 fi
 
-# Loopback
 iptables -A INPUT -i lo -j ACCEPT
 iptables -A OUTPUT -o lo -j ACCEPT
 
-# Allow established / related
 iptables -A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 iptables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 
-# --------------------------------------------------
-# Allow inbound traffic ONLY to listening TCP ports
-# --------------------------------------------------
 
-#INBOUND
 for port in $IN; do
   printf "[+] Allow inbound TCP port $port\n"
   iptables -A INPUT -p tcp --dport "$port" -m conntrack --ctstate NEW -j ACCEPT
@@ -116,7 +102,6 @@ done
 printf "[+] Deny outbound ICMP\n"
 iptables -A OUTPUT -p icmp -j DROP
 
-#OUTBOUND
 for port in $OUT; do
   printf "[+] Allow outbound TCP port $port\n"
   iptables -A OUTPUT -p tcp --dport "$port" -m conntrack --ctstate NEW -j ACCEPT
@@ -124,12 +109,8 @@ for port in $OUT; do
   iptables -A OUTPUT -p udp --dport "$port" -m conntrack --ctstate NEW -j ACCEPT
 done
 
-# ICMP
 iptables -A INPUT -p icmp -j ACCEPT
 
-# --------------------------------------------------
-# Allows port 80 and port 53 if applicable
-# --------------------------------------------------
 if [ "$download_ports" = true ]; then
   printf "[+] Allow outbound UDP port 53 (DNS)\n"
   iptables -A OUTPUT -p udp --dport 53 -m conntrack --ctstate NEW -j ACCEPT
@@ -148,16 +129,13 @@ fi
 iptables -I INPUT 1 -m conntrack --ctstate INVALID -j DROP
 iptables -I OUTPUT 1 -m conntrack --ctstate INVALID -j DROP
 
-# Allow vertical intra-team subnet dynamically (detected from active 192.168.<id>.x NIC)
 TEAM_SUBNET=$(ip -4 -o addr show scope global 2>/dev/null | awk '{print $4}' | grep -E '^192\.168\.[0-9]+\.' | head -n1 | sed -E 's|\.[0-9]+/[0-9]+$|.0/24|')
 if [ -n "$TEAM_SUBNET" ]; then
   iptables -A INPUT -s "$TEAM_SUBNET" -j ACCEPT
   iptables -A OUTPUT -d "$TEAM_SUBNET" -j ACCEPT
 fi
 
-# --------------------------------------------------
-# Optional logging (rate limited, placed AFTER all allow rules)
-# --------------------------------------------------
+# optional logging (rate limited), placed AFTER all allow rules
 iptables -A INPUT -m limit --limit 5/min -j LOG --log-prefix "DROP_INPUT "
 iptables -A OUTPUT -m limit --limit 5/min -j LOG --log-prefix "DROP_OUTPUT "
 
@@ -166,7 +144,6 @@ iptables -P INPUT DROP
 iptables -P OUTPUT DROP
 iptables -P FORWARD DROP
 
-#v6
 sysctl -w net.ipv6.conf.all.disable_ipv6=1
 sysctl -w net.ipv6.conf.default.disable_ipv6=1
 
@@ -182,5 +159,3 @@ ip6tables-save > /etc/iptables/ip6tables.rules
 
 echo "[✓] Firewall locked down successfully."
 
-# autofirewall.sh automatically logs dropped packets to /var/log/syslog or /var/log/messages
-# to view the specific ones, use `cat /var/log/syslog | grep "DROP_OUTPUT" > messages`

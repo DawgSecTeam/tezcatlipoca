@@ -2,10 +2,7 @@
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
-# This file declares the interpreter's packages and the pytest options; the tree is a set of
-# flat top-level modules driven by entry scripts, not a distributable package, so setuptools
-# auto-discovery has nothing to install. The extras are the per-surface dependency list —
-# install the packages by name (docs/tests.md, docs/usage-people.md), not via `pip install .`.
+# Flat top-level modules driven by entry scripts, not a distributable package (setuptools auto-discovery has nothing to install); the extras are the per-surface dependency list — install packages by name, not via `pip install .`.
 [project]
 name = "tezcatlipoca"
 version = "0.5.0"
@@ -41,8 +38,7 @@ red = [
 dev = [
     "pytest>=8.0",
     "pyflakes>=3.2",
-    # starlette's TestClient (tests/portal/test_portal_app.py) needs it; without it the
-    # portal test module fails at COLLECTION and takes the whole suite with it.
+    # starlette's TestClient (tests/portal/test_portal_app.py) needs it; without it the portal test module fails at COLLECTION and takes the whole suite with it.
     "httpx2>=0.27",
 ]
 

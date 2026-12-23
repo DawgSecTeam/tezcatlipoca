@@ -1,7 +1,3 @@
-"""Datastore headroom gate: TEZ_THIN_HEADROOM factor for thin-provisioned pools
-(a loadtest: 8x7 boxes = ~1.9 TB provisioned vs pools with
-~900 GB free; ZFS linked clones only allocate written blocks). Offline; fake API."""
-
 import sys
 import unittest
 from pathlib import Path
@@ -12,8 +8,6 @@ sys.path.insert(0, str(_REPO))
 import infra.resources as preflight_headroom
 
 BOXES = [{"disk_gb": 60}, {"disk_gb": 15}, {}]  # {} -> unset disk counts as 40 GB
-# team clones = 2 teams x 115 = 230 GB (thin-scalable); full-clone artifacts (one golden per
-# box type, engine template, engine, red01) = 115 + 40 + 40 + 60 = 255 GB (not thin).
 TEAM_GB, FIXED_GB = 230, 255
 
 
@@ -37,7 +31,7 @@ class ThinHeadroomGate(unittest.TestCase):
     def test_provisioned_math_unchanged_by_default(self):
         with patch.dict("os.environ", {}, clear=True):
             with self.assertRaises(SystemExit):
-                self.run_gate(avail_gb=100)  # needs TEAM_GB + FIXED_GB
+                self.run_gate(avail_gb=100)
             self.run_gate(avail_gb=TEAM_GB + FIXED_GB)
 
     def test_a_failed_status_read_raises_instead_of_skipping_the_gate(self):
@@ -46,7 +40,6 @@ class ThinHeadroomGate(unittest.TestCase):
                 preflight_headroom.check_datastore_headroom("proxmox", "hdd", BOXES, 2)
 
     def test_thin_factor_counts_fraction(self):
-        # 230 x 0.25 = 57.5 GB of team clones, plus the 255 GB of full-clone artifacts.
         self.run_gate(avail_gb=-(-TEAM_GB * 25 // 100) + FIXED_GB, thin="0.25")
 
     def test_thin_factor_still_rejects_when_counted_exceeds_free(self):

@@ -1,71 +1,43 @@
 # Architecture
 
 ```
-tezcatlipoca (engine + dashboard + competitions repo)
-│  plan ── deploy ── run ── verdict ── destroy
-│  │       │         │      │          │
-│  │       │         │      │          └─ restore table + evidence
-│  │       │         │      └─ tlaloc report/verdict on red01
-│  │       │         └─ tlaloc loop (red01)
-│  │       └─ red01_ops: clone red01, red segment, engine rules + C2 DNAT (30s re-assert)
-│  │       └─ clone_ops/terraform + nakon_ops (existing)
-│  └─ Compfile: red.{assume_breach, depth, duration_min, ladder, caps, windows, budget, clef_url, c2_*}
-│
-├── nakon (facts + mechanisms + catalog CI gate)
-├── Mythic C2 (installed/configured by Gaia) — callbacks DNAT'd by the engine
-│     agents: Apollo (win), Poseidon (linux) · profile: http + webhook
-│     payloads: built at comp-prep, frozen into competitions/<id>/red/payloads/
-└── clef-flash (shared club infra, POST /v1/systemone) — choice/score/noul
+tezcatlipoca (engine + dashboard + competitions repo): plan ── deploy ── run ── verdict ── destroy
+│  phase 7: stage red01, red segment, engine rules + C2 DNAT (30s re-assert)
+│  phase 8: deploy implants (the seed) + start the loop (red01)
+│  └─ restore table + evidence; tlaloc report/verdict pulled from red01
+│  Compfile: red.{assume_breach, depth, duration_min, ladder, caps, windows, budget, clef_url, c2_*}
+├── nakon (facts) · Sliver C2 (default; legacy Mythic) · clef-flash (POST /v1/systemone)
 ```
 
-Red is planted during deploy (phase 7): every competition stages tlaloc, with no
-engine selector and no fallback.
+No engine selector, no fallback. Deploy sequence: [deploy.md](deploy.md).
 
 ## Runtime on red01
 
-One systemd unit running `python3 -m tlaloc run`, state in `/var/lib/tlaloc/`,
-config at `/etc/tlaloc/config.yaml` (pushed by the deploy pipeline; the pushed
-file must carry every field in `cli.CONFIG_CONTRACT` or the feature is dead on
-the VM — `tlaloc verify-config` diffs it). tlaloc talks to: Quotient (read-only),
-Mythic (HTTPS), clef (HTTPS), SSH (team boxes), and nothing else. It never talks
-to Proxmox, the engine's Docker, or the dashboard: infrastructure belongs to the
-engine.
+One systemd unit running `python3 -m tlaloc run`, state in `/var/lib/tlaloc/`, config at `/etc/tlaloc/config.yaml`
+(pushed; it must carry every field in `cli.CONFIG_CONTRACT` or the feature is dead on the VM — `tlaloc verify-config`
+diffs it). tlaloc talks to Quotient (read-only), the C2 (Sliver gRPC; legacy Mythic HTTPS), clef (HTTPS) and SSH
+(team boxes) — never Proxmox, the engine's Docker, or the dashboard.
 
 ## The pieces and what each owns
 
 | module | owns | must not |
 |---|---|---|
-| `policy.py` | the event clock, the ladder, the caps, the windows; the candidate list and its deterministic score; the question bundle | execute anything, or call a model |
-| `decide.py` | clef client + circuit breaker, the confidence gate, the arbiter, per-decision logging, replay | invent a candidate; open a gate |
+| `policy.py` | event clock, ladder, caps, windows; candidate list + score; question bundle | execute anything, or call a model |
+| `decide.py` | clef client + breaker, confidence gate, arbiter, decision log, replay | invent a candidate; open a gate |
 | `llm.py` | command authoring, arbitration, narrative | decide; return `reasoning_content` as prose |
-| `sensors.py` | the scoreboard mirror, DOWN→UP restore detection | write to the scoreboard |
-| `seed.py` | the assume-breach pipeline stage (full/light/off), its per-box record, `red/manifest.json` | bypass the gate or the registry |
-| `run.py` | the loop, cadence, circuit breakers, host guard, report invocation | hold doctrine (it lives in the registry + config) |
-| `effects/` | one capability per module, its preconditions, its undo recipe | call gate primitives; return `ok=True` for a give-up |
+| `sensors.py` | scoreboard mirror, DOWN→UP restore detection | write to the scoreboard |
+| `seed.py` | the assume-breach stage (full/light/off), per-box record, `red/manifest.json` | bypass the gate or the registry |
+| `run.py` | the loop, cadence, breakers, host guard, report invocation | hold doctrine (registry + config) |
+| `effects/` | one capability per module, its preconditions, its undo recipe | call gate primitives; `ok=True` for a give-up |
 | `exec/` | the single transport, the single gate, the Windows idioms | decide anything; hold state |
-| `intel/` | facts (nakon) and the blind fallback | hand-maintain what nakon already knows |
+| `intel/` | facts (nakon) and the blind fallback | hand-maintain what nakon knows |
 | `state/` | World + the compact digest | merge concurrent writers (flock, reload-then-mutate) |
-| `c2/` | Mythic tasking + callback evidence + payload planting | build payloads mid-event |
-| `report.py` | report, organizer secrets file, restore table | re-derive the undo recipes (effects recorded them) |
+| `c2/` | the C2 clients (Sliver, legacy Mythic), callback evidence, payload planting | build payloads mid-event |
+| `report.py` | report, organizer secrets file, restore table | re-derive undo recipes (effects recorded them) |
 
 ## One cycle, end to end
 
-```
-gate.check_kill_switch()                     (per cycle; the template re-checks per command)
-world.reload()                               disk is truth
-sensors.observe()                            scoreboard mirror + blue restores -> world
-c2.callbacks() -> world.note_callback()      freshness evidence, never liveness by process
-verify_artifacts()                           each artifact's check_cmd -> dead set (re-plant trigger)
-candidates = policy.candidates(ctx)          bounded, scored, reasoned
-digest, questions = decider.compose(ctx, candidates)
-decision = decider.next_effect(...)          clef -> gate(theta) -> arbiter? -> deterministic
-executed += run(decision.chosen)             policy.validate -> effects.execute -> ledger/audit
-escalate_now / pressure_count                the same answers, applied to already-legal candidates
-decider.record(cycle, executed=...)          one decision_result per cycle
-sleep(cadence)                               decision_window_min (+jitter) | endgame_cycle_min
-```
-
-At the end of the event (or on halt): `report.write_artifacts()` writes
-`report.md` (secrets-free), `report-secrets.md` (0600, organizer), and
-`restore-table.json` (machine-readable; the engine's `red-verdict` and destroy
-consume it).
+Canonical order: [AGENTS.md](../AGENTS.md) § The loop; `run.py` `Loop.step` implements it, plus `blue_hunting`
+every N cycles, a refused pick falling through, per-cycle `world.note_access` health, one `decision_result` per
+cycle, cadence `decision_window_min` (+jitter) | `endgame_cycle_min` in the final window. At the end (or on halt)
+`report.write_artifacts()` writes `report.md`, `report-secrets.md` (0600), `restore-table.json` (for `red-verdict`/destroy).

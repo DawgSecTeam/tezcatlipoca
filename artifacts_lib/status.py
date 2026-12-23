@@ -1,5 +1,3 @@
-"""What state each canonical document is in, and the warnings that follow from it."""
-
 import re
 from pathlib import Path
 
@@ -7,8 +5,7 @@ from .constants import ABSENT, LOST, NOT_COLLECTED, SIDES
 
 
 def document_state(test_path, filename, collection):
-    # A stub is a file that exists saying "not available" — checking only for a
-    # missing file misses every real gap.
+    # a stub is a file that exists saying "not available" — checking only for a missing file misses every real gap
     test_path = Path(test_path)
     path = test_path / filename
     for derived in collection.get("derived", []):
@@ -21,8 +18,7 @@ def document_state(test_path, filename, collection):
 
 
 def warn_summary(collection, manifest, test_path=None):
-    # Severity comes from the manifest: a run with no red agent is not missing a red report.
-    # Nothing blocks — a dead guest box must never wedge a teardown.
+    # severity comes from the manifest (a run with no red agent is not missing a red report); nothing blocks — a dead guest box must never wedge a teardown
     warnings = []
     for target in collection.get("targets", []):
         for item in target.get("files", []):
@@ -61,8 +57,6 @@ def side_status(collection, side):
 
 
 def why_missing(collection, side):
-    # Never-attempted, attempted-and-lost, and no-such-side must not be conflated or the
-    # folder lies; a wholesale-failed target's own status answers for the documents it carried.
     filename = SIDES[side]
     attempted = False
     for target in collection.get("targets", []):

@@ -1,5 +1,3 @@
-"""Live-ops healthcheck timer and NAT/forwarding on the scoring engine."""
-
 import base64
 import subprocess
 from pathlib import Path
@@ -9,13 +7,6 @@ from common.ssh_ops import engine_ssh_opts
 
 
 def gcp_docker_egress_pair(platform):
-    """The check|add iptables pair that SNATs docker-sourced egress toward team boxes.
-
-    GCE's fabric drops egress whose source the NIC does not own, so Quotient's
-    containerized service checks died mid-flight ('check timeout exceeded' with
-    :25 provably reachable from the engine host, live gcp-acc21) — the engine must
-    mask its containers' team-bound traffic as its own. Proxmox bridges never check
-    sources, so the pair is gcp-only."""
     if platform != "gcp":
         return ""
     return ("iptables -t nat -C POSTROUTING -s 172.16.0.0/12 -d 192.168.0.0/16 "
@@ -25,9 +16,7 @@ def gcp_docker_egress_pair(platform):
 
 
 def healthcheck_script(platform="proxmox"):
-    # The STATUS file is the machine-readable marker: the log is append-only and teardown pulls
-    # both into the run artifacts, so a watchdog that only ever talked to a log nobody read is
-    # visible after the event (F-039).
+    # The STATUS file is the machine-readable marker: a watchdog that only talked to a log nobody read must be visible after the event.
     script = (
         "#!/bin/bash\n"
         "LOG=/var/log/range-healthcheck.log\n"
@@ -112,8 +101,7 @@ def healthcheck_script(platform="proxmox"):
 
 
 def round_loop_heal_script():
-# The engine-side actor for round_loop.heal_actions. It reads the engine's own account file,
-#     authenticates over localhost, and logs outcomes only — never credentials or config.
+# Logs outcomes only — never credentials or config.
     return '''#!/usr/bin/env python3
 """Restart a stale Quotient round loop after an engine reboot (installed by the deploy)."""
 
@@ -238,8 +226,6 @@ def install_range_healthcheck(ctx):
                 f"echo '{healthcheck_service_b64}' | base64 -d | sudo tee /etc/systemd/system/range-healthcheck.service > /dev/null && "
                 f"echo '{healthcheck_timer_b64}' | base64 -d | sudo tee /etc/systemd/system/range-healthcheck.timer > /dev/null && "
                 "sudo touch /var/log/range-healthcheck.log && "
-                # Before the timer's first run the status says PENDING, so a watchdog that
-                # never executed is distinguishable from one that never failed.
                 "sudo sh -c 'echo \"PENDING $(date +%Y-%m-%dT%H:%M:%S)\" > "
                 "/var/log/range-healthcheck.status' && "
                 "sudo systemctl daemon-reload && sudo systemctl enable --now range-healthcheck.timer"

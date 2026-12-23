@@ -1,7 +1,3 @@
-"""The red loop persists event_start; a re-staged range kept up past its duration
-exits immediately on restart (live: cde-2026 resume: "could not start
-tlaloc.service"). A fresh attempt clears it; a resumed event keeps its start."""
-
 import sys
 import unittest
 from pathlib import Path
@@ -39,8 +35,6 @@ class Reset(unittest.TestCase):
 
 class StopForPreT0(unittest.TestCase):
     def test_the_skip_deploy_path_stops_the_live_loop(self):
-        """A reused range's red loop races the pre-T0 fire test (restore vs next
-        takedown); --skip-deploy must quiet it, and stage_red restarts it."""
         seen = []
 
         def fake_run_tree(argv, **kw):

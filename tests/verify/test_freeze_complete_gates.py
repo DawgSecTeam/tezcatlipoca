@@ -1,9 +1,3 @@
-"""Freeze requires the COMPLETE gate set (F-004/F-026): a default-flag verify over a DOWN
-scoreboard, or one that skipped a flag-dependent probe (strict services, red identity/team
-reachability, packet credentials), must refuse to write a freeze record and must NAME the gate
-that did not run. A "did not run" refusal is distinct from a gate FAIL (exit 3 vs 1), and a
-fully passing freeze-grade run still freezes. Offline; git state and the gate run are patched."""
-
 import contextlib
 import io
 import json
@@ -53,8 +47,6 @@ def _run_freeze(comp, results, coverage=True, dirty=()):
 
 class DefaultVerifyDoesNotFreeze(unittest.TestCase):
     def test_down_scoreboard_with_default_flags_refuses_and_names_strict_services(self):
-        # The F-004 shape: with default flags the services gate is informational, so a fully
-        # DOWN scoreboard still "passes" the run — it must not produce a freeze record.
         tmp, comp = _comp_dir()
         self.addCleanup(tmp.cleanup)
         results = [v_model.gate_pass("logins"),
@@ -92,7 +84,6 @@ class FreezeRequiresRedProbe(unittest.TestCase):
         self.assertIn("red_identity", out)
 
     def test_a_waived_red_probe_still_blocks_a_freeze(self):
-        # --allow-unverified may waive the ordinary exit code; the freeze verdict has no waiver.
         tmp, comp = _comp_dir()
         self.addCleanup(tmp.cleanup)
         results = _passing()

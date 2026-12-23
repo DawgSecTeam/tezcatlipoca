@@ -1,11 +1,4 @@
 #!/usr/bin/env python3
-"""Compile a packet profile (<comps-root>/<event>/packet.yaml) into a competition bundle.
-
-The packet a competition publishes days ahead carries the general shape — boxes,
-scored services, IP scheme, default credentials, schedule. Packets live beside their
-competition definitions in the comps repo; this compiles that shape into
-<comps-root>/<id>/ ready for `create-competition.py --competition <id>
---teams N --yes`. See docs/packet-profiles.md."""
 
 import argparse
 import sys
@@ -30,7 +23,7 @@ def main():
 
     profile_path = resolve_packet_source(args.profile)
     if profile_path is None or profile_path.is_dir():
-        profile_path = packet_yaml_for_event(args.profile)  # bare event name
+        profile_path = packet_yaml_for_event(args.profile)
     if not profile_path.exists():
         print(f"ERROR: no packet profile at {args.profile} "
               "(path, comp-dir/comps-root relative, or an event name)", file=sys.stderr)

@@ -1,14 +1,3 @@
-"""Lifecycle transitions are ordered and proven, not assumed (F-045/F-050).
-
-Offline: the HTTP layer is a fake session, red's SSH helpers are mocked, the comp dir is a
-tmpdir state document. What is pinned:
-  * freeze/end stop red FIRST and a failed hold aborts the transition instead of warning;
-  * `ended` is recorded only after the hold is proven, and a re-run retries the hold even
-    when Quotient 400s the pause POST as "already paused";
-  * resume refuses a finished event;
-  * injects anchor at the recorded T0, not at the re-run's wall clock.
-"""
-
 import contextlib
 import io
 import json
@@ -164,12 +153,10 @@ class EndRequiresTheHold(unittest.TestCase):
         end.assert_called_once()
 
     def test_a_rerun_retries_the_hold_when_the_engine_is_already_paused(self):
-        # The first end died before the pause was recorded; Quotient now 400s the stale pause
-        # POST (end_event returns 1) but the live GET proves the engine is already paused.
         rc, order, state, _end_event, _session = self._end(
             end_event_rc=1, engine={"running": False})
         self.assertEqual(rc, 0)
-        self.assertEqual(order, ["red"])        # the hold was retried, not skipped
+        self.assertEqual(order, ["red"])
         self.assertTrue(state["ended"])
         self.assertTrue(state["red_loop_held"])
 
@@ -205,7 +192,6 @@ class StartRecordsT0(unittest.TestCase):
                 self.assertEqual(ops.cmd_start(_args(), comp), 0)
                 self.assertEqual(estate_state.load_flat(comp)["t0"],
                                  "2030-01-01T00:00:00Z")
-            # A re-run against an engine whose clock already started keeps that anchor.
             with mock.patch.object(ops, "utc_now_rfc3339",
                                    return_value="2031-02-02T00:00:00Z"), \
                     mock.patch.object(ops, "login",

@@ -1,5 +1,3 @@
-"""GCP red01 instance lifecycle."""
-
 from pathlib import Path
 
 from common import utils

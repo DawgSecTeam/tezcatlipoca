@@ -1,5 +1,3 @@
-"""rotate_credlist — change a credlist account's password so the scoring engine's authenticated checks fail while the service stays up."""
-
 import re
 import secrets
 import shlex
@@ -14,7 +12,6 @@ PROTECTED = ("root", "administrator", "admin")
 
 _USER_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 
-# Plain alnum so every shell, chpasswd and net user quoting path survives unchanged.
 _PASSWORD_LEN = 14
 _ALPHABET = string.ascii_letters + string.digits
 
@@ -26,8 +23,7 @@ def gen_password(rng=None):
 
 
 def protected(user, ctx, fh):
-    """An account red must never rotate (self-lockout); planted `svc-*` names
-    collide with credlist ones, so `is_planted_account` is the discriminator."""
+    """An account red must never rotate (self-lockout); planted `svc-*` names collide with credlist ones, so `is_planted_account` is the discriminator."""
     from . import artifactnames as names_mod
     user = (user or "").strip()
     if not user:
@@ -54,7 +50,6 @@ def eligible_users(ctx, ip, fh):
 
 
 def ground_truth(ctx, users):
-    """{user: original password} from nakon's artifacts (never from world state)."""
     out = {}
     for cred in (ctx.intel.known_creds() or []):
         user, password = cred.get("user"), cred.get("password")
@@ -138,9 +133,6 @@ class RotateCredlist(Effect):
         names = [user] if requested else [u for u in [user] + eligible_users(ctx, ip, fh) if u]
         user, why = self._first_existing(ctx, ip, fh, names)
         if user is None:
-            # The issued credlist is a Debian account list; a Windows box has none of
-            # them. Picking one anyway spent 33-35 cycles per event (live, twice) — the
-            # box says "never" once, and the candidate stops being offered.
             if not requested:
                 ctx.world.mark_effect_unavailable(
                     ip, self.id, "no credlist account exists on the box")
@@ -164,14 +156,10 @@ class RotateCredlist(Effect):
         artifact = {"ip": ip, "kind": f"impact-{self.id}",
                     "detail": (f"credlist account {user} password rotated "
                                f"(original {'recorded' if old else 'unknown to red'})"),
-                    # No check_cmd: reading the shadow hash needs root, and a failing
-                    # check marks the artifact dead — which switches off every
-                    # pressure candidate on the box (policy._dead_artifacts).
                     "check_cmd": None, "paths": []}
         data = {"user": user, "old": bool(old), "users_on_box": users}
 
-        # ok=True is gated on proof over SSH: a planted pam_permit stack accepts ANY
-        # password, so ok means the NEW credential authenticates and the OLD one does not.
+        # ok=True is gated on proof over SSH: a planted pam_permit stack accepts ANY password, so ok means the NEW credential authenticates and the OLD one does not.
         new_ok = self._authenticates(ctx, ip, user, new, windows)
         old_dead = None if old is None else not self._authenticates(
             ctx, ip, user, old, windows)
@@ -212,13 +200,10 @@ class RotateCredlist(Effect):
             return None, (f"no credlist account on {ip} is safe to rotate — all of "
                           "them are red's own or protected")
         known = ground_truth(ctx, users)
-        # Prefer an account whose original intel knows: the organizer's undo is exact.
         return next((u for u in users if u in known), users[0]), ""
 
     @staticmethod
     def _previous_original(ctx, ip, user):
-        """Last non-rotation password world saw for this account; our own
-        rotations are excluded, or a second pass would restore the first's."""
         for cred in ctx.world.valid_creds(ip):
             if cred.get("user") == user and cred.get("source") not in (
                     "rotate_credlist", "sabotage"):
@@ -227,7 +212,6 @@ class RotateCredlist(Effect):
 
     @classmethod
     def _first_existing(cls, ctx, ip, fh, users):
-        """(user, "") for the first name the box actually has, else (None, last reason)."""
         windows = bool(fh.get("windows"))
         why = "no eligible account"
         for user in dict.fromkeys(u for u in users if u):
@@ -274,7 +258,6 @@ class RotateCredlist(Effect):
 
     @staticmethod
     def _authenticates(ctx, ip, user, password, windows):
-        """Zero exit means the session authenticated; every failure mode is False."""
         probe = "whoami" if windows else "id"
         try:
             rc, _, _ = ctx.ssh.ssh(ip, user, password, probe, timeout=30,

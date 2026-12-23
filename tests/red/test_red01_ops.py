@@ -1,10 +1,3 @@
-"""red01: the red VM is a tezcatlipoca-owned range component.
-
-Identity is reserved per competition, the network is pinned (both NICs + the team
-route), the engine's red-segment rules are ours, and destroy is bound to the
-run's ownership tags.
-"""
-
 import sys
 import tempfile
 import unittest
@@ -66,8 +59,7 @@ class Network(unittest.TestCase):
         self.assertIn("nameservers:\n        addresses: [1.1.1.1, 8.8.8.8]", text)
 
     def test_each_nic_is_matched_by_mac_not_only_by_name(self):
-        # A name the guest does not carry on the next boot leaves net0 DOWN, which is what a
-        # snapshot rollback is: the reboot is part of the reset, not an edge case.
+        # A name the guest does not carry after reboot leaves net0 DOWN — snapshot rollback reboots
         text = r._netplan("eth0", "10.0.0.241", "10.0.0.1", "ens19",
                           "bc:24:11:ea:89:62", "bc:24:11:bc:79:7b")
         self.assertIn("macaddress: 'bc:24:11:ea:89:62'", text)
@@ -97,8 +89,7 @@ class Rules(unittest.TestCase):
         self.assertIn("RANGE-RED-DNAT -p udp", s)
 
     def test_callback_accepts_are_scoped_to_the_team_sources(self):
-        # F-044: the DNAT'd callback exception is for team-sourced traffic only; an
-        # unscoped ACCEPT let any peer routing to the red segment hit the C2 ports.
+        # The DNAT'd callback exception is for team-sourced traffic only; an unscoped ACCEPT hits the C2 ports
         s = self._script()
         for line in s.splitlines():
             if "-d 10.200.0.10 --dport 80 -j ACCEPT" in line:
@@ -109,17 +100,13 @@ class Rules(unittest.TestCase):
         self.assertIn("-t nat -A RANGE-RED-SNAT -s 192.168.0.0/16 -d 10.200.0.10", s)
 
     def test_gcp_does_not_exempt_the_callback_from_snat(self):
-        # The reply cannot return through the engine on gcp (the fabric delivers subnet
-        # traffic directly and a custom route may not override a subnet range), so the
-        # callback is SNAT'd to the engine's red address and red01's peer is 10.200.0.2.
+        # On GCP the reply cannot return through the engine (fabric delivers subnet traffic directly), so the callback is SNAT'd to the engine's red address
         s = self._script(platform="gcp")
         self.assertNotIn("-A RANGE-RED-SNAT", s)
         self.assertIn("RANGE-RED-DNAT", s)
 
     def test_our_chains_are_hooked_first_so_docker_cannot_shadow_the_dnat(self):
-        # An appended DNAT sits after `--dst-type LOCAL -j DOCKER`: the engine's own
-        # published :80 answered a team box with a 404 and the DNAT counter stayed at 0
-        # (live run-b0bd41fe). Our chain is hooked at position 1, never appended.
+        # Hook our chain at position 1, never append: an appended DNAT sits after DOCKER and never matches
         s = self._script()
         self.assertIn("-I PREROUTING 1 -j RANGE-RED-DNAT", s)
         self.assertIn("-I FORWARD 1 -j RANGE-RED-FWD", s)
@@ -127,8 +114,6 @@ class Rules(unittest.TestCase):
         self.assertNotIn("-A FORWARD", s)
 
     def test_the_script_is_idempotent_without_positional_rule_checks(self):
-        # A 30 s timer re-runs this: the old "is it at head -1?" check deleted and
-        # re-inserted every DNAT rule on every tick. Our own chains are rebuilt instead.
         s = self._script()
         self.assertIn("-F RANGE-RED-DNAT", s)
         self.assertNotIn("head -1", s)
@@ -262,15 +247,13 @@ class Deploy(unittest.TestCase):
         self.assertEqual(identity["vmid"], 1777)
         self.assertEqual(len(waits), 2)
         self.assertEqual(wait.call_count, 2)
-        # red01 is raised on THIS clone; the shared base template is not touched.
         pushed = config_put.call_args.args[2]
         self.assertEqual(pushed["cores"], r.RED01_CORES)
         self.assertEqual(pushed["memory"], r.RED01_MEMORY_MB)
         self.assertEqual(pushed["balloon"], 0)
 
     def test_ssh_is_established_before_the_deploy_returns(self):
-        # cloud-init's package_upgrade bounces sshd; every later step speaks ssh, so the
-        # deploy must prove the channel before handing red01 on (run-2cd2e47c died there).
+        # cloud-init's package_upgrade bounces sshd; every later step speaks ssh, so prove the channel first
         from infra.ownership import Ownership
         with tempfile.TemporaryDirectory() as tmp:
             comp = _comp(tmp, "red01_vmid 1777\nred01_ip 10.0.0.241\n")
@@ -291,8 +274,6 @@ class Deploy(unittest.TestCase):
         self.assertEqual(ssh.call_args.args[1], "10.0.0.241")
 
     def test_a_stopped_ssh_socket_is_started_through_the_guest_agent(self):
-        # The exact 2026-11-17 failure: apt's upgrade "Could not get APT lock" left
-        # ssh.socket dead. Waiting alone just burns the bound, so the agent kicks it.
         from infra.ownership import Ownership
         with tempfile.TemporaryDirectory() as tmp:
             comp = _comp(tmp, "red01_vmid 1777\nred01_ip 10.0.0.241\n")

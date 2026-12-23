@@ -1,9 +1,7 @@
-"""One key for a scored service: the engine names it `<box>-<short>`, intel names the package."""
-
 import re
 
 _ALIASES = {"ldap": "adds", "http": "nginx", "https": "nginx",
-            "apache": "nginx", "httpd": "nginx",   # cde-2026's web01 intel
+            "apache": "nginx", "httpd": "nginx",
             "smtp": "postfix", "imap": "dovecot", "sql": "mysql",
             "mariadb": "mysql", "mysqld": "mysql",
             "ftp": "iisftp", "winrm": "enablewinrm"}

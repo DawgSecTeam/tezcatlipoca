@@ -1,5 +1,3 @@
-"""Quotient scoreboard gates: logins and per-team service UP/DOWN (with pin registration)."""
-
 import json
 
 import requests
@@ -41,10 +39,7 @@ def _check_passed(check):
 
 
 def check_services(base_url, admin_session, teams, strict, expected_names=frozenset()):
-# Returns the service gate plus (when box_services.json pins exist) a separate `pins_registered`
-#     result. pins_registered gates the scoreboard's ServiceName set against the pins' expected set.
-#     Under --strict-services nothing-scored is a FAIL, not a vacuous pass; round freshness is
-#     check_round_loop's job (verifier/engine.py), not this gate's.
+# Under --strict-services nothing-scored is a FAIL, not a vacuous pass; round freshness is check_round_loop's job, not this gate's.
     print("\n[2/5] SERVICES")
     name = "services(strict)" if strict else "services"
 
@@ -56,7 +51,6 @@ def check_services(base_url, admin_session, teams, strict, expected_names=frozen
         out = [gate_skip(name, "no admin session (login failed)", gating=strict, label="services")]
         pins = _pins_status(False, "no admin session")
         if pins:
-            # Could not be evaluated, not a proven regression — but pins are always gating.
             pins.status = Status.SKIP_UNAVAILABLE
             out.append(pins)
         return out
@@ -91,7 +85,6 @@ def check_services(base_url, admin_session, teams, strict, expected_names=frozen
             all_up = False
             continue
         if services is None:
-            # A range that has not started has no scoreboard rows; fall back to preflight rounds.
             if pf is _UNSET:
                 try:
                     pf = admin_session.get(f"{base_url}/api/engine/preflight", timeout=10).json()
@@ -139,7 +132,6 @@ def check_services(base_url, admin_session, teams, strict, expected_names=frozen
               "exit code")
     detail = f"{'UP' if all_up else 'some DOWN/unscored'} " \
              f"({'query ok' if query_ok else 'query failed'})"
-    # A held range has not run a round yet, so missing service rows mean unstarted, not missing pins.
     started = None
     if expected_names and not any_service:
         try:

@@ -5,13 +5,7 @@ import re
 
 from ..errors import GuardrailError
 
-# Screened for LLM-authored commands (improvise, task_channel). rm with ANY
-# flags is banned: combined-flag forms evade naive "-r ... -f" matching.
-#
-# A blocklist has a miss set, so the wrappers that turn an innocent-looking
-# one-liner into a destructive one (a pipe into a shell, an interpreter fed code
-# or an encoded payload, `find -delete`, a redirect truncating a system file) are
-# denied as signals in their own right.
+# LLM-authored command screen (improvise, task_channel); rm with ANY flags is banned (combined forms evade naive matching). A blocklist has a miss set, so wrapper shapes (pipe-to-shell, interpreter-fed code, encoded payloads, find -delete, truncating redirects) are denied as signals in their own right.
 SYSTEM_PATHS = r"(?:etc|boot|usr|bin|sbin|lib|lib64|var/lib/(?:dpkg|rpm))"
 
 DANGEROUS_POSIX = [
@@ -77,9 +71,7 @@ DANGEROUS_WINDOWS = [
 
 
 def danger_lint(command, os_name="linux"):
-    # BOTH sets always apply. The audited defect was that the target-os label chose
-    # the set, so a mislabelled box (boxes.json `template`) ran the other OS's
-    # destructive verbs unlinted; the union costs at most one candidate.
+    # BOTH lint sets always apply (a mislabelled box must not run the other OS's destructive verbs unlinted); the union costs at most one candidate.
     for patterns, flags in ((DANGEROUS_POSIX, 0), (DANGEROUS_WINDOWS, re.IGNORECASE)):
         for pattern, why in patterns:
             if re.search(pattern, command, flags):

@@ -1,5 +1,3 @@
-"""Red-team vantage gates (--red-identity, --red-teams all): routed source address and per-team reachability."""
-
 import ipaddress
 import subprocess
 import time
@@ -12,7 +10,6 @@ from verifier.model import CheckError, gate_fail, gate_pass, gate_skip
 
 
 def _ipv4(value):
-    """The probe host, or None unless `value` is a plain IPv4 literal."""
     try:
         return str(ipaddress.IPv4Address(str(value or "")))
     except ValueError:
@@ -20,23 +17,18 @@ def _ipv4(value):
 
 
 def default_red_seg_ip(comp_dir=None):
-    """--red-seg-ip fallback: the one red segment every range uses."""
     from common.constants import RED_SEGMENT_IP
     return RED_SEGMENT_IP
 
 
 def check_red_identity(ctx, boxes, red_ip, seg_ip, red_user="sysadmin"):
-    """--red-identity: prove red's attack traffic arrives at boxes carrying its red-segment source
-    address (routed mode), not the team gateway. Gateway-peer lines in the ss output are the verify
-    jump itself — expected, not a red sighting."""
+    # Gateway-peer lines in the ss output are the verify jump itself — expected, not a red sighting.
     print(f"\n[+RED] RED IDENTITY (routed-mode source address; red01 {red_ip}, "
           f"expecting source {seg_ip})")
     if not red_ip:
         print("  SKIP  — no red01 address recorded for this run (deploy it, or pass --red-ip)")
         return gate_skip("red_identity", "no red01 address recorded")
-    # A satellite team's jump SNATs red to 192.168.<id>.1 by design, so observing the source
-    # there is a guaranteed false FAIL: pick a box on a slot-0 team, where red's source
-    # survives end-to-end.
+    # A satellite team's jump SNATs red to 192.168.<id>.1 by design, so observing the source there is a guaranteed false FAIL: pick a box on a slot-0 team, where red's source survives end-to-end.
     candidates = _engine_node_linux_boxes(ctx, boxes)
     if not candidates:
         print("  SKIP  — no slot-0 Linux box to observe the connection from (ss)")
@@ -56,7 +48,7 @@ def check_red_identity(ctx, boxes, red_ip, seg_ip, red_user="sysadmin"):
         observed = ""
         for _ in range(5):
             if hold.poll() is not None:
-                break  # probe died early
+                break
             time.sleep(2)
             try:
                 proc = context.ssh_via_gateway(
@@ -75,7 +67,6 @@ def check_red_identity(ctx, boxes, red_ip, seg_ip, red_user="sysadmin"):
     finally:
         hold.wait()
 
-    # A positive rc means the remote bash died, i.e. the /dev/tcp connect to the box failed.
     if hold.returncode is not None and hold.returncode > 0:
         print(f"  FAIL  — red01 could not open the probe connection to "
               f"{box_ip}:22 at all (probe rc={hold.returncode}): red cannot "
@@ -84,8 +75,7 @@ def check_red_identity(ctx, boxes, red_ip, seg_ip, red_user="sysadmin"):
     if seg_ip in observed:
         print(f"  PASS  {seg_ip} visible on {box_ip} as an established :22 peer — "
               "red's source address survives end-to-end")
-        # The other direction: the engine's FORWARD island rules, not only red's own
-        # 30 s chain, must keep a team box off red01 (blue->red isolation).
+        # The other direction: the engine's FORWARD island rules, not only red's own 30 s chain, must keep a team box off red01 (blue->red isolation).
         verdict, detail = _blue_to_red_blocked(ctx, box_ip, red_ip, seg_ip)
         if verdict is True:
             print(f"  PASS  {detail}")
@@ -109,7 +99,6 @@ def check_red_identity(ctx, boxes, red_ip, seg_ip, red_user="sysadmin"):
 
 
 def _blocked_from_box(ctx, from_ip, to_ip):
-    """True blocked / False reachable / None unproven — a team box's TCP :22 to red."""
     try:
         proc = context.ssh_via_gateway(ctx, from_ip, _tcp_probe_cmd(to_ip, 22))
     except (CheckError, subprocess.TimeoutExpired):
@@ -120,12 +109,6 @@ def _blocked_from_box(ctx, from_ip, to_ip):
 
 
 def _blue_to_red_blocked(ctx, from_ip, red_ip, seg_ip):
-    """(True blocked / False reachable / None unproven, detail).
-
-    A team box must not reach red01 on either address: its management NIC or the red
-    segment. The engine's own 30 s FORWARD rules must carry the drop — red01's
-    red-segment timer is not the only thing keeping blue off red.
-    """
     for label, ip in (("management", _ipv4(red_ip)), ("red-segment", _ipv4(seg_ip))):
         if ip is None:
             return None, f"the {label} address is not an IPv4 literal"
@@ -147,11 +130,6 @@ def _blue_to_red_blocked(ctx, from_ip, red_ip, seg_ip):
 
 
 def _engine_node_linux_boxes(ctx, boxes):
-    """Linux box IPs on teams the ENGINE hosts — where red's source survives end-to-end.
-
-    A satellite team's jump SNATs red to 192.168.<id>.1 by design (docs/multi-node.md), so
-    observing the red source there is a guaranteed false FAIL.
-    """
     from common.targets import frozen_roster
     from common.comp_paths import resolve_comp_dir
     from estate import state as estate_state
@@ -178,9 +156,7 @@ def _engine_node_linux_boxes(ctx, boxes):
 
 
 def check_red_teams(ctx, boxes, red_ip, red_user="sysadmin", timeout=12):
-    """--red-teams all: every team must be reachable from red01, not just one — --red-identity
-    only proves red reaches one box on its own segment. Fails closed: a team whose boxes all refuse
-    the connect is a FAIL, an unreadable team list is a SKIP."""
+    # Fails closed: a team whose boxes all refuse the connect is a FAIL, an unreadable team list is a SKIP.
     print(f"\n[+RED] RED REACHABILITY (red01 {red_ip} -> one box per team)")
     if not red_ip:
         print("  SKIP  — no red01 address recorded for this run (deploy it, or pass --red-ip)")

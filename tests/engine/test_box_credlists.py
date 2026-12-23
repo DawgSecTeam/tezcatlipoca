@@ -1,4 +1,4 @@
-"""Per-box PCR credential lists: one list per box, one account set per OS."""
+# Per-box PCR credential lists: one list per box, one account set per OS.
 
 import json
 import sys

@@ -1,5 +1,3 @@
-"""Test-process isolation for the two deliberate process-globals: `estate.config` and the `TEZ_*` environment."""
-
 import atexit
 import os
 import shutil
@@ -12,8 +10,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-# Locks live under ~/.tezcatlipoca/locks and would contend with a REAL deploy on a
-# shared ops host; point home at a temp dir instead.
+# Locks under ~/.tezcatlipoca/locks would contend with a REAL deploy; point home at a temp dir.
 _HOME = tempfile.mkdtemp(prefix="tez-tests-home-")
 atexit.register(shutil.rmtree, _HOME, True)
 Path.home = classmethod(lambda cls: Path(_HOME))

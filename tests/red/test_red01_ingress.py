@@ -1,5 +1,3 @@
-"""red01's host ingress policy: operator SSH from the management LAN and the red segment only."""
-
 import sys
 import unittest
 from pathlib import Path

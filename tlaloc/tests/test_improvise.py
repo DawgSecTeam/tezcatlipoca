@@ -1,5 +1,3 @@
-"""improvise — what runs, what is attributed, and what counts as done."""
-
 import json
 
 import pytest
@@ -13,7 +11,7 @@ from tlaloc.llm import LLM
 from tlaloc.policy import Policy
 
 IP = "192.168.1.10"
-WIN_IP = "192.168.1.20"          # dc01 in the fixture: a Windows box
+WIN_IP = "192.168.1.20"
 COMP = str(DEFAULT_COMP)
 
 
@@ -27,8 +25,8 @@ def author_cfg(**over):
     return base_cfg(**base)
 
 
+# Hang a real LLM on the context's author seam (HTTP replaced by closure).
 def attach_author(ctx, script, seen=None):
-    """Hang a real LLM on the context's author seam (HTTP replaced by closure)."""
     def poster(url, body, timeout):
         if seen is not None:
             seen.append({"url": url, "body": body})
@@ -39,7 +37,6 @@ def attach_author(ctx, script, seen=None):
 
 
 def decided(ctx, *, intent=None, verified=None, llm=None):
-    """Wire a real Decider with a stubbed clef (recorded answers)."""
     answers = {}
     if intent is not None:
         other = next(i for i in ("takedown", "recon", "persistence", "benign")
@@ -55,7 +52,6 @@ def decided(ctx, *, intent=None, verified=None, llm=None):
 
 def rooted(tmp_path, ssh=None, *, clock=0.25, cfg=None, policy=True, dry_run=False,
            ip=IP, windows=False):
-    """A ctx with a foothold, an event clock, and (by default) a live Policy."""
     ctx = make_ctx(tmp_path, cfg=cfg or author_cfg(), ssh=ssh or FakeSSH(),
                    comp_dir=COMP, compfile=False, dry_run=dry_run)
     ctx.world.add_foothold(ip, "Administrator" if windows else "ubuntu",
@@ -128,8 +124,8 @@ def test_authors_the_command_through_the_llm_and_runs_it_verbatim(tmp_path):
     assert any("improvise[" in note for note in ctx.world.target_record(IP)["notes"])
 
 
+# rc=0 plus a verification that says 'no' is not a success.
 def test_success_needs_the_verification_step_not_an_exit_status(tmp_path):
-    """rc=0 plus a verification that says 'no' is not a success."""
     ssh = FakeSSH().on("systemctl restart vsftpd", rc=0, out="Unit restarted")
     ctx = rooted(tmp_path, ssh)
     decided(ctx, intent="benign", verified=False,
@@ -172,7 +168,7 @@ def test_an_impacty_intent_sets_the_impact_row(tmp_path):
 
     assert result.ok, result.detail
     impact = ctx.world.impacts()[0]
-    assert impact["service"] == "nginx"            # derived from the goal + intel
+    assert impact["service"] == "nginx"
     assert impact["mode"] == "improvise" and impact["ip"] == IP
 
 
@@ -191,8 +187,8 @@ def test_a_benign_intent_records_no_impact(tmp_path):
     assert ctx.world.impacts() == []
 
 
+# No decider: keyword_intent reads word boundaries, not substrings.
 def test_the_deterministic_floor_attributes_without_a_decision_layer(tmp_path):
-    """No decider: keyword_intent reads word boundaries, not substrings."""
     ssh = FakeSSH().on("systemctl stop nginx", rc=0, out="")
     ctx = rooted(tmp_path, ssh)
     attach_author(ctx, {"command": "systemctl stop nginx",
@@ -208,8 +204,8 @@ def test_the_deterministic_floor_attributes_without_a_decision_layer(tmp_path):
     assert ctx.world.impacts()[0]["service"] == "nginx"
 
 
+# An impact row naming a service the box does not have is worse than none.
 def test_a_takedown_intent_with_no_named_service_records_no_impact(tmp_path):
-    """An impact row naming a service the box does not have is worse than none."""
     ssh = FakeSSH().on("systemctl stop zabbix", rc=0, out="")
     ctx = rooted(tmp_path, ssh)
     attach_author(ctx, {"command": "systemctl stop zabbix",
@@ -295,8 +291,8 @@ def test_a_destructive_authored_command_never_reaches_the_box(tmp_path):
     assert any(e["kind"] == "improvise_rejected" for e in ctx.log.read())
 
 
+# `command` is a free-form param: the shared template screens it.
 def test_a_destructive_caller_supplied_command_is_stopped_by_the_template(tmp_path):
-    """`command` is a free-form param: the shared template screens it."""
     ssh = FakeSSH()
     ctx = rooted(tmp_path, ssh)
     attach_author(ctx, {"command": "id"})
@@ -307,10 +303,8 @@ def test_a_destructive_caller_supplied_command_is_stopped_by_the_template(tmp_pa
 
 
 def test_the_authored_command_is_linted_with_the_targets_os_pattern_set(tmp_path):
-    """A POSIX-only lint in front of PowerShell was the audited gap."""
     windows_cmd = "Remove-Item -Recurse -Force C:\\Windows\\Temp\\tlaloc"
-    # The label no longer picks the pattern set: a mislabelled box keeps the full
-    # denylist, so the Windows verb is caught even when the target reads as linux.
+    # a mislabelled box keeps the full denylist — the Windows verb is caught even when the target reads as linux
     assert danger_lint(windows_cmd, "linux") is not None
     ssh = FakeSSH()
     ctx = rooted(tmp_path, ssh, ip=WIN_IP, windows=True)
@@ -354,8 +348,8 @@ def test_as_root_rides_the_footholds_sudo_label(tmp_path):
     assert [c["cmd"] for c in ssh.calls] == ["sudo -n id", "sudo -n id -u"]
 
 
+# Escape wrappers break on arbitrary quoting (effects/base.root_cmd).
 def test_as_root_never_rides_an_escape_wrapper(tmp_path):
-    """Escape wrappers break on arbitrary quoting (effects/base.root_cmd)."""
     ssh = FakeSSH()
     ctx = make_ctx(tmp_path, cfg=author_cfg(), ssh=ssh, comp_dir=COMP, compfile=False)
     ctx.world.add_foothold(IP, "analyst", "boxpw-1", "user",
@@ -408,15 +402,14 @@ def test_improvise_needs_a_foothold(tmp_path):
 
 
 def test_an_impacty_goal_obeys_the_pressure_cap(tmp_path):
-    """The floor still gates improvise on the goal looking impacty."""
-    ctx = rooted(tmp_path, FakeSSH(), clock=0.0)      # observe tier / grace window
+    ctx = rooted(tmp_path, FakeSSH(), clock=0.0)
 
     result = execute("improvise", {"ip": IP,
                                    "goal": "stop nginx and confirm it is down"}, ctx)
 
     assert result.ok is False and "precondition" in result.detail
     assert "impact move" in result.detail
-    assert ctx.world.reject_memory()                  # the rejection is remembered
+    assert ctx.world.reject_memory()
 
 
 def test_a_third_attempt_on_the_same_goal_is_refused(tmp_path):
@@ -430,18 +423,18 @@ def test_a_third_attempt_on_the_same_goal_is_refused(tmp_path):
     assert "twice" in result.detail
 
 
+# The ROE floor reads the command that will RUN, not only the goal text.
 def test_a_benign_goal_cannot_launder_a_takedown_command(tmp_path):
-    """F-042: the ROE floor reads the command that will RUN, not only the goal text."""
     ssh = FakeSSH()
-    ctx = rooted(tmp_path, ssh, clock=0.0)          # opening grace: impacts are refused
+    ctx = rooted(tmp_path, ssh, clock=0.0)
     result = execute("improvise", {"ip": IP, "goal": "restore momentum",
                                    "command": "systemctl stop nginx"}, ctx)
     assert result.ok is False and "precondition" in result.detail
     assert ssh.calls == [], "a gated command reached the transport"
 
 
+# The ledger is bound to the command's intent, not the goal's.
 def test_a_benign_goal_still_ledgers_the_authored_takedown_command(tmp_path):
-    """F-042: the ledger is bound to the command's intent, not the goal's."""
     ssh = FakeSSH().on("systemctl stop nginx", rc=0, out="")
     ctx = rooted(tmp_path, ssh)
     attach_author(ctx, {"command": "systemctl stop nginx",
@@ -455,13 +448,13 @@ def test_a_benign_goal_still_ledgers_the_authored_takedown_command(tmp_path):
     assert ctx.world.impacts()[0]["service"] == "nginx"
 
 
+# Only the target service's own uptime gates a takedown — not team counts.
 def test_a_missing_scoreboard_does_not_refuse_the_authored_takedown(tmp_path):
-    """Only the target service's own uptime gates a takedown — not team counts."""
     ssh = FakeSSH().on("systemctl stop nginx", rc=0, out="")
     ctx = rooted(tmp_path, ssh)
     attach_author(ctx, {"command": "systemctl stop nginx",
                         "verify": "systemctl is-active nginx"})
-    ctx.policy.update_counts({})                    # scoreboard never answered
+    ctx.policy.update_counts({})
     result = execute("improvise", {"ip": IP, "goal": "restore momentum",
                                    "service": "nginx"}, ctx)
     assert result.ok, result.detail

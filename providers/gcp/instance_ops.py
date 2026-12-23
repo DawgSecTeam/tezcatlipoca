@@ -1,23 +1,12 @@
-"""Instance lifecycle: create from an image with pinned NICs, power, delete, MAC readback.
-
-GCP pins each NIC's private IP at create time (`networkIP`), so the whole per-box
-netplan dance the Proxmox flow needs is replaced by the API call itself; the guest
-DHCP-leases exactly the pinned address with the subnet's .1 (the engine) as its
-default route and the GCE resolver for names. `wait_for_*` boot artifacts land via
-the same SSH paths the neutral phases already use (through the engine).
-"""
-
 from providers.gcp import compute
 from providers.gcp.client import gapi
 
-# The guest SA is only there for the Windows image's own needs: the narrowest useful
-# OAuth scope is the default and cloud-platform is an explicit profile opt-in (F-088).
+# The guest SA is only there for the Windows image's own needs: the narrowest useful OAuth scope is the default and cloud-platform is an explicit profile opt-in
 DEFAULT_GUEST_SCOPE = "https://www.googleapis.com/auth/logging.write"
 CLOUD_PLATFORM_SCOPE = "https://www.googleapis.com/auth/cloud-platform"
 
 
 def guest_scopes():
-    """The Windows guest SA's OAuth scopes — the ceiling on what a vulnerable guest can mint."""
     from estate import config
     raw = str(config.active().get("gcp.windows_service_account_scopes") or "").strip()
     return ([s.strip() for s in raw.split(",") if s.strip()]
@@ -25,17 +14,11 @@ def guest_scopes():
 
 
 def machine_type(cpu, memory_mb):
-    """E2 custom carries the boxes.json shapes verbatim (cpu x memory_mb exactly)."""
     return f"e2-custom-{int(cpu)}-{int(memory_mb)}"
 
 
 def nic(subnet_name, ip, external=None):
-    """The create order IS the guest's NIC order: mgmt first, then teams, transit, red.
-
-    `external="EPHEMERAL"` gets an auto-assigned public IP (the ONE_TO_ONE_NAT accessConfig
-    with NO natIP field — a present natIP names a SPECIFIC reserved address, and a bare
-    IP value is refused); any other truthy value must be an address selfLink.
-    """
+    """The create order IS the guest's NIC order: mgmt first, then teams, transit, red"""
     if external == "EPHEMERAL":
         access = {"name": "External NAT", "type": "ONE_TO_ONE_NAT"}
     elif external:
@@ -73,7 +56,6 @@ def create(creds, name, *, image="", machine, nics, labels, disk_gb=0,
         "metadata": meta or {"items": []},
     }
     if machine_image:
-        # Machine images are instance-level (`sourceMachineImage`), not disk initializeParams; GCE creates the boot disk.
         body["sourceMachineImage"] = machine_image
     else:
         boot_source = {"sourceImage": image,
@@ -95,8 +77,7 @@ def create(creds, name, *, image="", machine, nics, labels, disk_gb=0,
     else:
         body["serviceAccounts"] = []
     if can_ip_forward:
-        # The engine is the range's router: the VPC default route's next hop must be
-        # allowed to forward, or GCP drops every forwarded packet.
+        # The engine is the range's router: the VPC default route's next hop must be allowed to forward, or GCP drops every forwarded packet
         body["canIpForward"] = True
     if network_tags:
         body["tags"] = {"items": list(network_tags)}
@@ -114,7 +95,6 @@ def start(creds, name):
 
 
 def boot_disk(creds, name):
-    """The instance's boot PD selfLink — the resource resize calls in take it."""
     info = compute.instance(creds, name) or {}
     source = next((d.get("source") for d in info.get("disks") or [] if d.get("boot")), None)
     if not source:
@@ -123,7 +103,6 @@ def boot_disk(creds, name):
 
 
 def resize_boot_disk(creds, disk_url, target_gb):
-    """Grow a PD to an absolute size, only when smaller; returns the size it had before."""
     disk = gapi(creds, "GET", disk_url)
     current = int(disk.get("sizeGb") or 0)
     if current < int(target_gb):
@@ -162,18 +141,11 @@ def delete(creds, name):
 
 
 def nic_macs(creds, name):
-    """MACs after NIC0 (the mgmt NIC), in create order — the netplan's pin indexes.
-
-    This project's instance GET does not expose macAddress (not even as a fields
-    selection), so the readback pads empty strings and the netplan pins by NAME —
-    GCE udev names NICs ens4+ in create order, which is just as deterministic.
-    """
     info = compute.instance(creds, name)
     return [n.get("macAddress") or "" for n in (info.get("networkInterfaces") or [])[1:]]
 
 
 def primary_nic_info(creds, name):
-    """NIC0's addresses (the recorded identity for the engine: public + private)."""
     info = compute.instance(creds, name)
     first = (info.get("networkInterfaces") or [{}])[0]
     external = ""

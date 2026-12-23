@@ -1,5 +1,3 @@
-"""prepare(): everything deploy() must do before phase 1, as one ordered, testable step."""
-
 import os
 
 import providers
@@ -18,8 +16,7 @@ from deploy_lib.estate_inputs import build_estate_inputs, engine_mgmt_ip_from_en
 
 
 def _select_engine_mgmt_ip(ctx):
-# Scan every hosting node the placement covers; skip this run's own engine/jumps and claim
-#     the gateway + jump addresses so an auto-selected engine never takes one of them.
+# Scan every hosting node the placement covers; skip this run's own engine/jumps and claim the gateway + jump addresses so an auto-selected engine never takes one of them.
     from infra import collisions
     from common.constants import DEFAULT_ENGINE_MGMT_GW
     from estate import config
@@ -35,7 +32,6 @@ def _select_engine_mgmt_ip(ctx):
 
 
 def _gcp_engine_public_ip(ctx):
-    """The live engine instance's public IP (the run's gcp address), or "" when absent."""
     from providers.gcp import compute, instance_ops, naming
     run_id = getattr(ctx, "run_id", "") or (ctx.previous_state or {}).get("run_id") or ""
     if not run_id:
@@ -48,7 +44,6 @@ def _gcp_engine_public_ip(ctx):
 
 
 def _reconcile_gcp_addresses(ctx):
-    """Record live engine and red01 public IPs into the run document on resume (ephemeral IPs change on stop/start)."""
     from providers.gcp import compute, instance_ops, naming
     run_id = getattr(ctx, "run_id", "") or (ctx.previous_state or {}).get("run_id") or ""
     if not run_id:
@@ -79,26 +74,20 @@ def _resolve_engine_mgmt_ip(ctx, override):
     from common.constants import DEFAULT_ENGINE_MGMT_GW
     from estate import config
     if ctx.platform == providers.GCP:
-        # Query live ephemeral public IP first (stop/start reassigns it); never use Proxmox's TEZ_ENGINE_MGMT_IP.
         recorded = (ctx.previous_state or {}).get("engine_mgmt_ip") or ""
         return _gcp_engine_public_ip(ctx) or recorded
     from multinode.placement_record import engine_record
     record = engine_record(ctx.placement) if ctx.placement else None
-    # Fall back to the state document for single-node ranges so resumes keep the built IP.
     recorded = ((record.engine_mgmt_ip if record else "")
                 or ((ctx.placement or {}).get("engine_mgmt_ip") or "")
                 or ((ctx.previous_state or {}).get("engine_mgmt_ip") or ""))
     ip = override or recorded
-    # Auto-select only on a fresh deploy where nobody chose an address. An incomplete
-    # agent scan makes every candidate a guess, so the default is kept and the preflight
-    # refuses (the decision beside ENGINE_MGMT_BAND).
     if (override is None and not recorded and not ctx.resuming
             and not config.active().is_set("engine.mgmt_ip")):
         selected, _unchecked = _select_engine_mgmt_ip(ctx)
         if selected:
             ip = selected
             ctx.engine_mgmt_ip_auto_selected = True
-            # Marked so engine_mgmt_ip_gate cannot read this as an operator pin.
             os.environ["TEZ_ENGINE_MGMT_IP_IS_AUTO_SELECTED"] = "1"
             print(f"  Engine mgmt IP: {selected} (auto-selected — agent scan complete)")
     ip = engine_mgmt_ip_from_env(ip)
@@ -109,7 +98,6 @@ def _resolve_engine_mgmt_ip(ctx, override):
 
 
 def _record_placement_identities(ctx, *, persist=True):
-# Write every identity this run will create into the placement, before preflight reads it.
     from estate import config
     from multinode.placement_record import record_placement_identities
     from red import red01_ops
@@ -124,14 +112,10 @@ def _record_placement_identities(ctx, *, persist=True):
 def prepare(comp_dir, num_teams=None, assume_yes=False, from_phase=1, scoring_vmid=None,
             team_node=None, engine_node=None, force_from_phase=False, nodes_path=None,
             team_identifiers=None, engine_mgmt_ip=None, platform=None, auto_block=False):
-# Deliberately no write lock here: deploy() holds it across the whole run. The frozen
-# gate still runs here so a config-class freeze refuses before any estate mutation.
-# Preflight and interactive confirmation run BEFORE any disk or credential mutation:
-# declining or failing preflight leaves the workspace untouched.
+# Deliberately no write lock here (deploy() holds it across the whole run); the frozen gate still runs so a config-class freeze refuses before any estate mutation, and preflight/confirmation run BEFORE any disk or credential mutation — declining leaves the workspace untouched.
     ctx = DeployContext(comp_dir=comp_dir, from_phase=from_phase, assume_yes=assume_yes)
     from estate import state as estate_state
     resolve_engine_vmid(ctx, comp_dir, from_phase, scoring_vmid)
-    # The engine lock is taken further down: placement must point the env at the engine's host first.
 
     load_competition_spec(ctx, comp_dir)
 
@@ -146,7 +130,7 @@ def prepare(comp_dir, num_teams=None, assume_yes=False, from_phase=1, scoring_vm
         check_stale_estate_state(comp_dir, ctx.comp_name, ctx.previous_state,
                                  ctx.engine_vmid, from_phase=2)
     ctx.state["platform"] = ctx.platform
-    # Gate 1 (gates.py): refuse an unsound resume before anything else keys on it.
+    # Refuse an unsound resume before anything else keys on it (gate 1, gates.py).
     check_resume_gates(comp_dir, ctx.state_path, ctx.previous_state, from_phase,
                        force=force_from_phase)
 
@@ -182,11 +166,9 @@ def prepare(comp_dir, num_teams=None, assume_yes=False, from_phase=1, scoring_vm
         _reconcile_gcp_addresses(ctx)
     if ctx.placement:
         _record_placement_identities(ctx, persist=False)
-    # Restate the effective target now that placement and flags are resolved.
     from common.utils import env_summary
     print(f"  Effective target: {env_summary()}")
 
-    # Gate 2 (gates.py): stale-estate refusal + capacity/collision preflight.
     run_range_gates(ctx, comp_dir, from_phase)
 
     if not assume_yes and not ctx.resuming:

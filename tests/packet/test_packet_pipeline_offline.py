@@ -1,5 +1,3 @@
-"""A compiled packet can be loaded, minted and verified offline."""
-
 import json
 import sys
 import tempfile
@@ -51,20 +49,16 @@ class PacketPipelineOffline(unittest.TestCase):
             with patch("builtins.print"):
                 self.assertTrue(vpacket.check_packet_creds(comp, profile))
 
-            # a rotated password is exactly what the gate must catch
             text = (comp / "credentials.txt").read_text().splitlines()
             tampered = [l.rsplit(" ", 1)[0] + " rotated-x" if l.startswith("box-login") else l
                         for l in text]
             (comp / "credentials.txt").write_text("\n".join(tampered) + "\n")
             with patch("builtins.print"):
                 self.assertFalse(vpacket.check_packet_creds(comp, profile))
-            # a missing credlist line fails too
             dropped = [l for l in text if not l.startswith("box-credlist-")]
             (comp / "credentials.txt").write_text("\n".join(dropped) + "\n")
             with patch("builtins.print"):
                 self.assertFalse(vpacket.check_packet_creds(comp, profile))
-
-
 
 
 if __name__ == "__main__":

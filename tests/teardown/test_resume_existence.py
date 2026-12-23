@@ -1,5 +1,3 @@
-"""Resume existence gates: team_vmids reads the resource inventory; guard_resume_existence refuses a resume whose skipped phases left nothing built."""
-
 import json
 import sys
 import tempfile
@@ -28,8 +26,6 @@ STATE_RESOURCES = [
 ]
 STATE_JSON = json.dumps({"version": 4, "serial": 14, "resources": STATE_RESOURCES})
 
-# team_box address keys are box names, not vmids; the vmid lives in instance attributes.
-
 
 class InventoryReading(unittest.TestCase):
     def _comp(self, tmp, rows=()):
@@ -57,7 +53,6 @@ class InventoryReading(unittest.TestCase):
             with self.assertRaises(SystemExit) as raised:
                 estate_state.team_vmids(comp)
         self.assertIn("corrupt", str(raised.exception))
-
 
 
 class ResumeExistenceGuard(unittest.TestCase):
@@ -97,14 +92,11 @@ class ResumeExistenceGuard(unittest.TestCase):
         self.assertIn("no team boxes at all", str(raised.exception))
 
     def test_a_few_missing_boxes_still_refuses(self):
-        # Partial infra is not a resume target: downstream phases address every box by computed vmid.
         with self.assertRaises(SystemExit):
             self._guard(5, vmids=(221, 222, 225), live=(1900, 221, 222))
 
 
     def test_phase_6_resume_is_accepted_without_a_sweep_marker(self):
-        # Regression: .postclone-swept lands only at the end of phase 6, so a phase-6
-        # failure must still accept the --from-phase 6 its own hint prints.
         self.assertFalse((self.comp / ".postclone-swept").exists())
         self._guard(6)
 
@@ -125,8 +117,6 @@ class ResumeExistenceGuard(unittest.TestCase):
                 3, self.comp, self._state(), vmids_from_state=lambda: [],
                 vm_exists=boom)
         self.assertIn("Refusing to resume blind", str(raised.exception))
-
-
 
 
 if __name__ == "__main__":

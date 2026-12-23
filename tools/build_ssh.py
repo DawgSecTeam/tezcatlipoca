@@ -1,5 +1,3 @@
-"""SSH transport into a template builder's scratch VM, in node/operator/direct modes."""
-
 import argparse
 import subprocess
 import sys
@@ -7,8 +5,7 @@ from contextlib import contextmanager
 
 from estate import config
 
-# The scratch guest keeps the deploy-contract LAN 192.168.1.1/24; direct mode puts the
-# bootstrap address there instead, and builders restore the contract before sealing.
+# the scratch guest keeps the deploy-contract LAN 192.168.1.1/24; direct mode puts the bootstrap address there instead, and builders restore the contract before sealing
 ALIAS_IP = "192.168.1.2"
 CONTRACT_IP = "192.168.1.1"
 MODES = ("node", "operator", "direct")
@@ -42,8 +39,6 @@ def guest_argv(opts, *, node, key, user, command=None, extra=()):
     if opts.mode == "node":
         proxy = (f"ssh -i {key} -o BatchMode=yes -o StrictHostKeyChecking=no "
                  f"-o UserKnownHostsFile=/dev/null -W %h:%p root@{node}")
-        # Two argv elements: ssh parses `-o` and its value separately, and a single
-        # "-o ProxyCommand=..." token is not a valid option.
         argv += ["-o", f"ProxyCommand={proxy}"]
     argv.append(f"{user}@{guest_ip(opts)}")
     if command is not None:
@@ -52,8 +47,7 @@ def guest_argv(opts, *, node, key, user, command=None, extra=()):
 
 
 def _node_ssh(node, key, command, timeout=30):
-    # BatchMode plus no known_hosts entry fails closed: a builder host that was never
-    # TOFU'd could not run at all.
+    # BatchMode plus no known_hosts entry fails closed: a builder host that was never TOFU'd could not run at all
     return subprocess.run(
         ["ssh", "-i", str(key), "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
          "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",

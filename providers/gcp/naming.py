@@ -1,12 +1,3 @@
-"""Names and ownership labels for a GCP range's resources.
-
-One VPC per range is the isolation unit: its NAME carries the comp+run identity
-(VPCs take no labels), everything inside it carries the same set as LABELS. The
-roster's positional unit number (the proxmox 'vmid') stays the pipeline's stable
-unit key and rides the resource name, so two concurrent ranges of one competition
-never collide on instance or image names.
-"""
-
 import re
 
 from common.constants import comp_slug
@@ -35,7 +26,6 @@ def _clean(name):
 
 
 def prefix(comp_name, run_id):
-    """Every resource of this range: tz-<comp-slug>-<run8>."""
     return _clean(f"tz-{comp_slug(comp_name)}-{run_hex(run_id)}")
 
 
@@ -73,9 +63,6 @@ def nat_name(prefix):
 
 
 def team_tag(identifier):
-    """The per-team network tag: the intra-range firewall rules scope by it, so a
-    cross-team packet has no allow anywhere on its path (the engine's iptables FORWARD
-    DROP stays as the second gate)."""
     return _clean(f"tz-team-{identifier}")
 
 
@@ -87,7 +74,6 @@ def route_wan_name(prefix):
     return _clean(f"{prefix}-route-engine-wan")
 
 
-
 def address_name(prefix, role):
     return _clean(f"{prefix}-ip-{role}")
 
@@ -97,8 +83,6 @@ LABEL_RANGE = "tz-range"
 LABEL_COMP = "tz-comp"
 LABEL_RUN = "tz-run"
 LABEL_ROLE = "tz-role"
-# The roster's positional unit (the proxmox 'vmid') rides the name AND this label, so
-# resume guards can answer "is the recorded unit live?" without a vmid-shaped API.
 LABEL_UNIT = "tz-unit"
 BUILD_ROLES = {"engine-build", "golden-build"}
 
@@ -106,7 +90,6 @@ _ALL = object()
 
 
 def labels(comp_name, run_id, role=None, unit=None):
-    """The ownership proof every destroy path compares (PVE: tags; GCP: labels)."""
     values = {LABEL_RANGE: "1", LABEL_COMP: comp_slug(comp_name)}
     if run_id:
         values[LABEL_RUN] = run_hex(run_id)
@@ -118,12 +101,6 @@ def labels(comp_name, run_id, role=None, unit=None):
 
 
 def owned(info, comp_name, run_id=None, role=_ALL, *, allow_any_run=False):
-    """True when a listed resource's own labels prove this run's ownership.
-
-    Fails closed when `run_id` is empty unless `allow_any_run=True` is passed explicitly.
-    `role=_ALL` accepts a role-free match (the clone sweep); a role narrows it
-    (template reclaims), mirroring infra.ownership's expectations.
-    """
     found = info.get("labels") or {}
     if found.get(LABEL_COMP) != comp_slug(comp_name) or found.get(LABEL_RANGE) != "1":
         return False
@@ -143,6 +120,5 @@ def require_owned(info, comp_name, run_id, role=_ALL):
 
 
 def unproven(info, comp_name):
-    """A resource carrying this competition's label but not this run's: another range's."""
     found = info.get("labels") or {}
     return found.get(LABEL_COMP) == comp_slug(comp_name)

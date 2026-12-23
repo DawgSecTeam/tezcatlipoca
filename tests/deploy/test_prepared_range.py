@@ -1,11 +1,4 @@
-"""The prepared-range seam: a range is built and armed one stage, then reset whole.
-
-Two properties are load-bearing and cheap to break:
-  * no implant is on a box at the prepared restore point (`deploy_implants_now=False`),
-  * a reset is range-atomic — boxes, red01 and the engine share one restored moment,
-  * the event start arms the range before the clock, never after.
-"""
-
+# Invariants: no implant at the prepared point; a reset is range-atomic; start arms before the clock.
 import contextlib
 import sys
 import tempfile
@@ -57,11 +50,9 @@ class PreparedReset(unittest.TestCase):
         self.assertEqual(sorted(c.args[1] for c in rollback.call_args_list),
                          [1000, 1690, 2001])
         self.assertEqual(done, [BOX])
-        # The rollback reboots red01: the reset holds the loop itself instead of trusting
-        # whatever enablement the restore point carries (a prepared range is an unarmed one).
+        # The rollback reboots red01: the reset holds the loop itself, not the restore point's enablement (a prepared range is unarmed).
         hold.assert_called_once_with("/k", "10.0.0.241")
         check.assert_called_once()
-        # The rollback took the inject windows with it: start must recreate them at now.
         self.assertNotIn("injects_created", state)
         self.assertNotIn("injects_fingerprint", state)
         self.assertFalse(state["engine_unpaused"])
@@ -92,9 +83,6 @@ class PreparedReset(unittest.TestCase):
         self._reset([], sliver=True).assert_called_once_with("/k", "10.0.0.241")
 
     def test_the_reset_leaves_the_engine_rules_to_the_arm(self):
-        # The restore point carries the range-red-firewall script and its enabled timer, so the
-        # kernel chains come back from the timer, not from the reset — a reset that installed
-        # them too would hide a broken timer behind its own work.
         with mock.patch("red.tlaloc_ops.install_red_rules") as rules:
             self._reset([])
         rules.assert_not_called()
@@ -130,7 +118,6 @@ class StartArmsTheRange(unittest.TestCase):
                 return SimpleNamespace(status_code=200,
                                        raise_for_status=lambda: None)
 
-        # A real (temp) comp dir: the state writer fails closed on an unopenable lock path.
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.object(lifecycle_ops, "load_state", return_value=state), \
                 mock.patch.object(lifecycle_ops, "login", return_value=Session()), \
@@ -177,7 +164,7 @@ class Phase8PreparedPoint(unittest.TestCase):
         class Ctx:
             from_phase, comp_dir, scoring_ip = 1, Path("/nonexistent"), "10.0.0.9"
             teams, admin_password, injects = {}, "a", []
-            boxes, box_creds = [], {}   # falsy: the event.conf drift branch is not under test
+            boxes, box_creds = [], {}
             all_targets = [{"vm_name": "team1-web01", "vmid": 2001, "node": "pve",
                             "box": {"name": "web01", "template": "base-debian13-lite"}}]
             engine_vmid, node, ssh_key = 1000, "pve", "/k"
@@ -193,8 +180,6 @@ class Phase8PreparedPoint(unittest.TestCase):
                 return value
             return _f
 
-        # snap_prepared pairs each target with its result and re-raises a failed snapshot,
-        # so run_concurrent's mock owes it one non-error result per target.
         with dpatch("wait_for_http"), dpatch("engine_paused", return_value=False), \
                 dpatch("timed", side_effect=lambda *a, **k: contextlib.nullcontext()), \
                 dpatch("seed_teams", side_effect=note("seed")), \
@@ -212,14 +197,10 @@ class Phase8PreparedPoint(unittest.TestCase):
                 mock.patch("red.tlaloc_ops.start_director", side_effect=note("loop")):
             dl_seed.phase8_seed(Ctx())
 
-        # The portal must already exist when the points are taken: a reset restores what
-        # the deploy left, and a portal deployed after the snapshot is absent after a reset.
         self.assertLess(order.index("portal"), order.index("snap_engine"))
-        # One prepared moment for every VM class, then arming, then red attacks.
         self.assertLess(order.index("snap_boxes"), order.index("arm"))
         self.assertLess(order.index("snap_red"), order.index("arm"))
         self.assertLess(order.index("snap_engine"), order.index("arm"))
-        # The reading of the range is taken with the points it describes, never after arming.
         for name in ("snap_boxes", "snap_red", "snap_engine"):
             self.assertLess(order.index(name), order.index("fingerprint"))
         self.assertLess(order.index("fingerprint"), order.index("arm"))
@@ -227,8 +208,6 @@ class Phase8PreparedPoint(unittest.TestCase):
 
 
 class RestorePointIsFingerprinted(unittest.TestCase):
-    """The snapshots alone do not prove a reset: the reading of the range at that moment does."""
-
     def setUp(self):
         from prepared import fingerprint
         self.ref = fingerprint.REFERENCE
@@ -237,7 +216,6 @@ class RestorePointIsFingerprinted(unittest.TestCase):
         from deploy_lib.phases import _snapshots
         ctx = SimpleNamespace(comp_dir=comp, node="pve", all_targets=[], state={},
                               engine_vmid=1000)
-        # the listing is the PROVIDER's (a pve snapshot listing was the gcp 500)
         from providers.proxmox import pipeline as pve
         with mock.patch.object(pve, "restore_points_list", return_value={"tz-ready"}), \
                 mock.patch.object(_snapshots, "record_fingerprint") as rec:
@@ -250,8 +228,6 @@ class RestorePointIsFingerprinted(unittest.TestCase):
         self._snap(Path(tmp.name)).assert_called_once_with(Path(tmp.name))
 
     def test_a_resume_keeps_the_reading_taken_by_the_attempt_that_made_the_point(self):
-        # tz-ready is taken once, by whoever took it: re-reading the range after a resume would
-        # fingerprint a disk an earlier attempt already armed.
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         (Path(tmp.name) / self.ref).write_text("{}")
@@ -263,8 +239,6 @@ if __name__ == "__main__":
 
 
 class EngineRulesSettle(unittest.TestCase):
-    """The reset's claim is the whole rule set; the engine's filter chains return before nat."""
-
     REF = {"engine": {"rules": [
         "-A FORWARD -j RANGE-RED-FWD",
         "-A RANGE-RED-DNAT -d 192.168.152.1/32 -p tcp -m tcp --dport 8888 "
@@ -272,7 +246,7 @@ class EngineRulesSettle(unittest.TestCase):
 
     def test_it_waits_for_the_reference_set_not_just_a_non_empty_one(self):
         from prepared import fingerprint
-        partial = {"rules": ["-A FORWARD -j RANGE-RED-FWD"]}      # Docker has wiped nat
+        partial = {"rules": ["-A FORWARD -j RANGE-RED-FWD"]}
         with mock.patch.object(fingerprint, "_engine",
                                side_effect=[partial, self.REF["engine"]]), \
                 mock.patch.object(fingerprint.time, "sleep"):
@@ -288,9 +262,6 @@ class EngineRulesSettle(unittest.TestCase):
 
 
 class GcpPreparedReset(unittest.TestCase):
-    """A gcp range resets through the provider: a machine image restores by recreating the
-    instance, and the platform's instance stems are not the role words."""
-
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -323,7 +294,6 @@ class GcpPreparedReset(unittest.TestCase):
         self.assertEqual(rolls, [("team1-web01", "tz-ready")])
 
     def test_a_gcp_range_names_the_platform_stems_in_its_missing_list(self):
-        # "red01"/"engine" are roles, not gcp machine names: the listing would never match.
         state = {"platform": "gcp", "scoring_vm_id": 1000, "node": "us-central1-a",
                  "red": {"vmid": 1690}}
         rctx = _rctx(self.comp, state)
@@ -336,9 +306,6 @@ class GcpPreparedReset(unittest.TestCase):
 
 
 class SnapshotAddressRefresh(unittest.TestCase):
-    """A gcp prepared point stops the machine; this project re-assigns its ephemeral address,
-    and the rest of the deploy dials what it recorded (live 2026-11-29: phase 8 timed out)."""
-
     def _snap(self, phase, ctx, ip, target_check=None):
         from deploy_lib.phases import _snapshots
         impl = SimpleNamespace(restore_point_create=lambda *a, **k: True,

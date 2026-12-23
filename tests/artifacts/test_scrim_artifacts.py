@@ -1,5 +1,3 @@
-"""The scrim harness writes into its run's per-run test folder (artifacts_lib/artifacts_ops.py)."""
-
 import contextlib
 import importlib.util
 import json
@@ -24,7 +22,6 @@ from estate import state as estate_state
 
 
 def _load(name, filename):
-# tests/teardown tests' pattern: the harness filename has hyphens.
     spec = importlib.util.spec_from_file_location(name, _REPO / filename)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -60,14 +57,9 @@ def make_args(comp, **over):
 
 class TmpCase(unittest.TestCase):
     def setUp(self):
-        # Pin `_red_vm_still_exists`: it asks the real cluster, and a live red01 made
-        # teardown assert "STILL PRESENT" in tests that are about ordering.
-        #
-        # enterContext(), not addCleanup(patcher.start): the latter registered `patcher.start`
-        # as the cleanup, so every setUp applied a patch nothing ever stopped.
+        # Pin the cluster-facing seams: these tests must not dial red01 or the real cluster.
         self.enterContext(mock.patch.object(teardown_stage, "_red_vm_still_exists",
                                             lambda *a, **k: False))
-        # These tests must not dial red01 (a real ssh per case turned a 1s file into 170s).
         self.enterContext(mock.patch.object(red_link, "pull_red_state", lambda *a, **k: []))
         self.enterContext(mock.patch.object(red_link, "start_red_director",
                                             lambda *a, **k: True))
@@ -83,9 +75,6 @@ class TmpCase(unittest.TestCase):
 
 
 class KeepTemplates(TmpCase):
-# INV11: --keep-templates reaches run_terminal_teardown as full=False and survives a resume —
-# otherwise the next run silently rebuilds, or destroys, the artifacts the practice verified.
-
     def _comp_with_lineup(self):
         (self.comp / "teams.json").write_text(json.dumps({"team1": {"identifier": 1}}))
         return self.comp
@@ -115,9 +104,7 @@ class KeepTemplates(TmpCase):
 
 
 class EvidenceDoneFollowsTheCollection(TmpCase):
-# A collection that never produced a record must not journal the artifact step done: the destroy
-# that follows makes a second attempt impossible. red01's absence proof is journalled either way.
-
+    # A collection that never produced a record must not journal the artifact step done: the destroy that follows makes a second attempt impossible.
     def _stage(self, collection):
         args = make_args(self.comp)
         args.test_dir = str(self.comp / ".automated-tests" / RUN_ID)
@@ -146,8 +133,6 @@ class EvidenceDoneFollowsTheCollection(TmpCase):
 
 
 class TeardownCollection(TmpCase):
-# INV6/INV9: collect -> scrim-report -> ingest_verdict, all before `red destroy`.
-
     def setUp(self):
         super().setUp()
         self.args = make_args(self.comp, run_dir=None, competition="demo")
@@ -176,10 +161,8 @@ class TeardownCollection(TmpCase):
             mock.patch.object(procs, "run", side_effect=run or self._fake_run),
             mock.patch.object(ao, "collect", side_effect=collect),
             mock.patch.object(ao, "ingest_verdict", side_effect=ingest),
-            # the range teardown is in-process now: the label records the seam
             mock.patch.object(teardown_stage, "run_range_teardown",
                               side_effect=lambda *a, **k: self.calls.append("destroy-competition")),
-            # this scenario is a run that DID stage red (a red01 exists to destroy)
             mock.patch.object(teardown_stage, "_manifest_red_vmid", lambda *a, **k: 999),
             mock.patch("red.tlaloc_ops.destroy_tlaloc_red",
                        side_effect=lambda *a, **k: self.calls.append("red destroy") or
@@ -229,12 +212,9 @@ class TeardownCollection(TmpCase):
 
 
     def test_interaction_md_reaches_the_verdict_ingest_reads(self):
-    # The bridge that makes the ordering useful: scrim-report writes <run_dir>/, ingest reads
-    # <test_dir>/evidence/harness/ — the same place the collector would have put it.
         (self.run_dir / "INTERACTION.md").write_text(
             "# INTERACTION — demo\n\n## Verdict\n\n"
             "**GREEN** — interaction score 11; gates 9 pass / 1 fail / 3 n/a\n")
-        # the REAL ingest_verdict, so this fails if the report never reaches its source path
         with mock.patch.object(endpoints, "api_key", lambda *a, **k: "k"), \
                 mock.patch.object(test_folder, "log", side_effect=self.warnings.append), \
                 mock.patch.object(teardown_stage, "_manifest_red_vmid", lambda *a, **k: 999), \
@@ -256,8 +236,6 @@ class TeardownCollection(TmpCase):
 
 
 class Finalize(TmpCase):
-# INV6: finalize is the last step and runs even when --keep-range skipped the destroy.
-
     def setUp(self):
         super().setUp()
         self.args = make_args(self.comp, run_dir=None, competition="demo")
@@ -272,8 +250,6 @@ class Finalize(TmpCase):
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
     def test_finalize_runs_last_on_the_keep_range_path(self):
-        # --keep-range keeps red01 with the range: a later --resume-event re-enters a
-        # red that is still running, so the teardown must not destroy it.
         self.args.keep_range = True
         with mock.patch.object(event_run, "stage_run", lambda *a: self.calls.append("stage_run")), \
                 mock.patch.object(evidence, "stage_capture",
@@ -301,10 +277,6 @@ class Finalize(TmpCase):
 
 
 class FireTest(TmpCase):
-# The fire test, with the box and the scoreboard scripted (no SSH, no engine): pins the residue
-# guard (an aborted earlier run can leave the unit down), the watched row (web01-<display>, not
-# "first web01*"), and agreement polling (probe and scoreboard agree, not one stale sample).
-
     def setUp(self):
         super().setUp()
         (self.comp / "box_services.json").write_text(json.dumps({"web01": ["ssh", "nginx"]}))
@@ -319,8 +291,6 @@ class FireTest(TmpCase):
         self.logs = []
 
     def _ssh(self, states, units=None):
-    # ssh to the fired box, scripted by command content; `states` is the is-active answer queue
-    # and `units` says which unit name each box's list-unit-files reports ("" = none installed).
         self.ssh_boxes = []
         units = units if isinstance(units, dict) else {"*": units or "nginx"}
 
@@ -347,7 +317,6 @@ class FireTest(TmpCase):
         return runner
 
     def _scoreboard(self, downs, box="web01"):
-    # one row-set per poll: `downs` says whether the fired box's http row is down on each poll
         seq = [[{"service": f"{box}-ssh", "up": True},
                 {"service": f"{box}-http", "up": not d}] for d in downs]
 
@@ -357,8 +326,6 @@ class FireTest(TmpCase):
         return parsed
 
     def _run(self, states, downs, codes, box="web01", units=None):
-    # Run the fire test on a FAKE clock: sleep is a no-op and each time.time() call advances 30s,
-    # so the deadline loops terminate after a few polls.
         clock = {"t": 0.0}
 
         def fake_time():
@@ -390,8 +357,6 @@ class FireTest(TmpCase):
                             for l in self.logs))
 
     def test_a_windows_web01_fires_the_next_serviceable_box(self):
-        # MACCDC-real case: web01 is Windows/IIS, whose pins have no systemd unit. The fired row
-        # is the serviceable box's, not web01's — the old code aborted the whole run instead.
         (self.comp / "box_services.json").write_text(json.dumps({
             "web01": [{"name": "IIS HTTP", "display": "http", "port": 80}],
             "ecom01": [{"name": "apache", "display": "http", "port": 80}]}))
@@ -404,8 +369,6 @@ class FireTest(TmpCase):
         self.assertEqual([self.args.web_unit, ], ["apache2"])
 
     def test_a_candidate_whose_unit_is_not_installed_is_skipped(self):
-        # splunk01 pins "splunk" -> Splunkd, but carries no Splunk unit at all; firing it can
-        # never be restored, so the next box that really has its unit must be used.
         (self.comp / "box_services.json").write_text(json.dumps({
             "splunk01": [{"name": "splunk", "display": "splunk", "port": 8000}],
             "ecom01": [{"name": "apache", "display": "http", "port": 80}]}))
@@ -444,8 +407,6 @@ class FireTest(TmpCase):
 
     def test_unrestorable_outage_aborts_before_the_stop(self):
         with self.assertRaises(RuntimeError) as raised:
-            # every is-active poll answers inactive; time.time advances 30s per call so the
-            # guard's bounded loop terminates
             clock = {"t": 0.0}
 
             def fake_time():

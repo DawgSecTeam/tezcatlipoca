@@ -10,7 +10,6 @@ from scrim_report import red_side
 from scrim_report import timefmt
 
 
-# Snapshot series must start within this grace window of T0 to judge restorations.
 SNAPSHOT_GRACE_S = 60
 
 
@@ -19,7 +18,7 @@ def injects_due(final, t0, duration_min):
     for inj in (final or {}).get("injects") or []:
         try:
             opens.append(timefmt.parse_ts(inj.get("OpenTime") or ""))
-        except ValueError:            # a capture without the window cannot be judged
+        except ValueError:
             continue
     opens.sort()
     if not opens:
@@ -40,9 +39,7 @@ def build_report(run_dir):
     down = blue_side.down_windows(snaps)
     bm = blue_side.blue_metrics(run_dir)
 
-    # No T0 means no event: the harness's phase list has no `event` entry, so red and blue
-    # never shared a clock. The report still renders (a crash here would hide the stall and
-    # pressure numbers the gates doc asks for), but nothing is scored — see the verdict.
+    # No T0 means no event: the report still renders (a crash would hide the stall), but nothing is scored.
     no_event = t0 is None
     run_meta = loaders.load_run(run_dir)
     duration_min = float(run_meta.get("duration_min") or 0)
@@ -61,24 +58,18 @@ def build_report(run_dir):
     empty_room = (bm["cycles_rc0"] == 0 and restorations == 0
                   and rm["blue_restore_events"] == 0)
     evictions = rm["evictions"]   # only red's own health checks count; blue prose is not evidence
-    # A restore-reaction is any takedown inside the window after a restore (see
-    # blue_side.reactions_after_restores for why the same-service rule never fires).
     answered = blue_side.reactions_after_restores(down, rm["timeline"])
     reactions = max(rm["restore_reactions"], answered)
-    # Tactics that cannot change a scored service are attempts, not breadth: `escalate`
-    # self-documents as "changes no file", and rotate_credlist/lockout only count when they
-    # moved a pin (which the takedown timeline already books).
+    # Tactics that cannot change a scored service are attempts, not breadth.
     UNSCORED_TACTICS = {"escalate", "rotate_credlist", "lockout"}
     scored_tactics = [t for t in rm["distinct_tactics"] if t not in UNSCORED_TACTICS]
     unattributed = blue_side.pins_down_without_a_takedown(down, rm["timeline"])
     score = (restorations + reactions + evictions + bm["injects"] + bm["eradication"])
-    # Per-run gate calibration: cap max_simultaneous_down at pacing cap and downable services.
     pacing = loaders.load_pacing(run_dir)
     max_sim_threshold = int(pacing.get("max_concurrent_down_end") or 4)
     final = loaders.load_final_scoreboard(run_dir)
     incomplete = sorted((final or {}).get("capture_incomplete") or [])
-    # An event with no final capture has no evidence to judge: never let the missing file
-    # quietly turn gates n/a. A run that never reached an event is judged as FAILED RUN below.
+    # No final capture means no evidence: never let the missing file quietly turn gates n/a.
     if final is None and not no_event:
         incomplete = ["final-scoreboard.json (capture never wrote it)"]
     downable = [sum(1 for r in rows if not red_side.is_access_service(r.get("service")))
@@ -87,12 +78,10 @@ def build_report(run_dir):
         max_sim_threshold = min(max_sim_threshold, max(downable))
     takedowns_threshold = (min(gate_table.TAKEDOWNS_GATE, sum(downable))
                            if downable else gate_table.TAKEDOWNS_GATE)
-    # Require the least-pressured team to receive at least half a fair split of takedowns.
     n_teams = len(rm["takedowns_by_team"])
     balance_threshold = max(1, int(rm["takedowns"] / (2 * n_teams))) if n_teams >= 1 else 1
     injects_published = len((final or {}).get("injects") or [])
     injects_threshold = min(2, injects_published) if injects_published else None
-    # Cap injects gate at injects that actually opened within the event window.
     if injects_threshold is not None and duration_min:
         due = injects_due(final, t0, duration_min)
         if due is not None:
@@ -102,11 +91,9 @@ def build_report(run_dir):
     window_short = cal["affordable"] is False
     drop = set()
     if window_short:
-        # The window cannot afford two cycles, so a cadence gate is arithmetic, not coaching.
-        # It becomes n/a and one explicit `window_affordable` gate fails with the numbers.
         drop.update(cadence_gates)
     if coverage_bad:
-        drop.add("restorations")   # no T0 snapshot: the series cannot prove a restoration
+        drop.add("restorations")
     gate_rows = {"red": [k for k in gate_table.GATES["red"]
                          if k[0] != "windows_footholds" or windows_boxes],
                  "blue": [k for k in gate_table.GATES["blue"]
@@ -155,8 +142,7 @@ def build_report(run_dir):
              + (f", {len(snaps)} scoreboard snapshots" if snaps else "") + ".\n")
     L.append("## Verdict\n")
     if incomplete:
-        # The dump says the engine was unreachable at capture: a score computed from it
-        # would read as a bad game, not a bad measurement.
+        # A score computed from an unreachable capture would read as a bad game, not a bad measurement.
         verdict = (f"**INCOMPLETE — engine unreachable at capture** ({', '.join(incomplete)}). "
                    f"The event ran; the final scoreboard, injects and services could not be "
                    f"read, so this file cannot judge it. Partial score would be {score}.")
@@ -213,9 +199,6 @@ def build_report(run_dir):
         L.append(f"  - per team: {dist}")
     for tp, host, svc, mode in rm["timeline"]:
         L.append(f"  - {timefmt.fmt_t(tp)} {host} {svc} ({mode})")
-    # Rotation health (informational, not gated — yet): the biggest single target's
-    # share of all takedowns (measured pathological skew: 20 of 22 were one service;
-    # the number that justifies — and then measures — the rotation rule).
     if rm["timeline"]:
         per_host = Counter(host for _, host, _, _ in rm["timeline"])
         top_host, top_n = per_host.most_common(1)[0]
@@ -338,8 +321,7 @@ def build_report(run_dir):
               else "FAILED RUN" if verdict.startswith("**FAILED RUN")
               else "NOT READY")
     return "\n".join(L) + "\n", {
-        # A set with no event is not scored: the number would describe a rehearsal that never
-        # happened (the render still prints context, the summary must not carry a score).
+        # No event means no score: the number would describe a rehearsal that never happened.
         "score": None if no_event else score,
         "gates_failed": len(gates_failed), "verdict": status,
         "gates": {"pass": sum(1 for r in gates if r[4] == "PASS"),

@@ -1,6 +1,4 @@
-"""A Windows takedown whose SSH login is closed must use the live C2 channel: the
-AD DS promotion can disable the built-in Administrator, and the DC's takedowns
-then all failed as TransportError while the channel was up (live: cde-2026)."""
+"""A Windows takedown whose SSH login is closed must use the live C2 channel: AD DS promotion can disable the built-in Administrator."""
 
 from tests.helpers import FakeSSH, make_ctx
 from tlaloc.c2 import FakeMythic

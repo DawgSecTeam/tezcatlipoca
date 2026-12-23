@@ -1,18 +1,15 @@
 #!/usr/bin/env bash
-# tezcatlipoca c3rberus bootstrap — runs ON red01 as root (via sudo bash).
-# Idempotent: every step adopts what a previous pass left. Upstream fetches retry
-# because the realm NAT flaps (docs/environment-facts.md); a LAN mirror of the two
-# big assets on the engine host, if exported as C3R_ASSET_URL, outranks upstream.
+# Runs ON red01 as root; idempotent (adopts what a previous pass left). Fetches retry because the realm NAT flaps; a LAN mirror (C3R_ASSET_URL) outranks upstream.
 # Never edit the c3rberus repo from here: config arrives rendered at /opt/c3rberus-staging.
 set -uo pipefail
 REPO_URL="__REPO_URL__"
 DEST=/opt/c3rberus
-CACHE="${C3R_ASSET_URL:-}"                     # optional LAN asset mirror URL
+CACHE="${C3R_ASSET_URL:-}"
 STAGE=/opt/c3rberus-staging
 LOG=/var/log/tez-c3rberus-bootstrap.log
 exec > >(tee -a "$LOG") 2>&1
 
-retry() { # retry <n> <cmd...> — small sleeps first; curl -f's 22 (4xx/404) never retries
+retry() { # retry <n> <cmd...> — small sleeps first; curl -f's 22 (4xx/404) returns immediately, never retries
   local n=$1 rc i=1; shift
   until "$@"; do
     rc=$?
@@ -22,7 +19,7 @@ retry() { # retry <n> <cmd...> — small sleeps first; curl -f's 22 (4xx/404) ne
   done
 }
 
-fetch() { # fetch <url> <dest> — LAN cache first, upstream retried after
+fetch() {
   [ -s "$2" ] && return 0
   if [ -n "$CACHE" ]; then curl -fsS --max-time 120 "$CACHE/$(basename "$2")" -o "$2" && return 0; fi
   retry 6 curl -fL --retry 4 --retry-all-errors --max-time 900 -o "$2" "$1"
@@ -34,12 +31,7 @@ for i in 1 2 3; do apt-get update -q && break; sleep 20; done
 for i in 1 2 3; do apt-get install -y -q git openssl python3 python3-pip python3-venv \
   python3-yaml python3-bcrypt jq curl ca-certificates nmap ncat netcat-openbsd \
   mingw-w64 clang lld psmisc gcc make g++ pkg-config libssl-dev libffi-dev && break; sleep 20; done
-# rust-openssl was in this line — it is no Ubuntu package, and one unknown name aborts
-# the WHOLE install, so every package above went uninstalled in silence (run-57d8ae2d
-# trace; red01's apt-cache confirms 24 OK, 1 MISSING).
-# loud, not cascading: a first-boot dpkg lock (cloud-init) once left python3-venv unpicked
-# up; every later step then "succeeded" into a pip-less venv and the backend died on
-# 203/EXEC (live run-c7f1dde4, 2026-11-13).
+# One unknown package name aborts the WHOLE apt install silently — hence the loud pip3/ensurepip checks below (a pip-less venv "succeeds" into a 203/EXEC backend death).
 command -v pip3 >/dev/null 2>&1 || { echo "ERROR: python3-pip did not install"; exit 1; }
 python3 -c "import ensurepip" >/dev/null 2>&1 || { echo "ERROR: python3-venv did not install"; exit 1; }
 
@@ -56,9 +48,7 @@ fi
 
 echo "== sliver server+client"
 if [ ! -x /usr/local/bin/sliver-server ]; then
-  # v1.7.8 = the sliver_ops.py version already proven on the estate; the release
-  # assets are RAW binaries (a .zip-suffixed URL 404s and curl 22 never retries —
-  # killed the first cde-2026 run here, 2026-11-13).
+  # v1.7.8 matches sliver_ops.py; release assets are RAW binaries (a .zip-suffixed URL 404s and curl 22 never retries).
   SLIVER_VER="${SLIVER_VER:-v1.7.8}"
   for b in sliver-server_linux-amd64 sliver-client_linux-amd64; do
     fetch "https://github.com/BishopFox/sliver/releases/download/${SLIVER_VER}/${b}" \
@@ -66,35 +56,30 @@ if [ ! -x /usr/local/bin/sliver-server ]; then
     install -m 0755 "/opt/c3rberus-staging/${b}" "/usr/local/bin/${b/_linux-amd64/}"
   done
 fi
-# the daemon + its state dir live under $DEST — set up after the checkout below.
 
 echo "== c3rberus checkout (LAN forgejo)"
 if [ ! -d "$DEST/.git" ]; then
   retry 3 git clone --depth 1 "$REPO_URL" "$DEST" || exit 1
 fi
 cd "$DEST"
-# the fork's not-reachable fallback runs `systemctl start sliver` — beside tlaloc that
-# unit is the CAMPAIGN's daemon, not ours; retarget it (line fails to match = sed no-ops).
+# The fork's not-reachable fallback runs `systemctl start sliver` — beside tlaloc that unit is the CAMPAIGN's daemon, not ours; retarget it (line fails to match = sed no-ops).
 sed -i 's/"systemctl", "start", "sliver",/"systemctl", "start", "c3rberus-sliver",/' \
   fastapi_backend/c2/sliver_manager.py
-# the committed SQORECARD keypair (and the committed operator cfg + secrets) must go;
-# setup.sh only mints certs when none exist, so delete first, then mint.
+# The committed keypair (and the committed operator cfg + secrets) must go; setup.sh only mints certs when none exist, so delete first, then mint.
 rm -f certs/cert.pem certs/key.pem sliver_operator.cfg .env
 mkdir -p certs db logs implants modules nxc_workspace
 openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
   -keyout certs/key.pem -out certs/cert.pem -subj "/CN=red01.tez.internal" >/dev/null 2>&1
 
 echo "== venv + requirements (pypi via the flaky uplink, retried)"
-# test the tool, not the directory: a half-built venv from a run where python3-venv
-# hadn't landed yet holds no bin/pip, and a `[ -d venv ]` guard treats it as done —
-# uvicorn then never installs and systemd dies on 203/EXEC (run-c7f1dde4).
+# Test the tool, not the directory: a half-built venv holds no bin/pip and a `[ -d venv ]` guard treats it as done — uvicorn then never installs and systemd dies on 203/EXEC.
 if [ ! -x venv/bin/pip ]; then rm -rf venv; python3 -m venv venv || exit 1; fi
 retry 5 venv/bin/pip install -q -r requirements.txt \
   || { echo "ERROR: requirements did not install (uvicorn absent = no backend)"; exit 1; }
 
 echo "== payload prerequisites (linux_self_inject IOCs cannot build without
 stage0_linux.bin — build_all only WARNINGs and marks its task failed, so the hole
-would sail through planting silently, run-702607be 2026-11-13)"
+would sail through planting silently)"
 if [ ! -f iocs/payloads/stage0_linux.bin ]; then
   scripts/build/build_stage0_linux.sh >/dev/null 2>&1
   [ -f iocs/payloads/stage0_linux.bin ] \
@@ -151,9 +136,6 @@ User=root
 WantedBy=multi-user.target
 U
 systemctl daemon-reload && systemctl reset-failed c3rberus-backend.service 2>/dev/null
-# enable --now is a NO-OP on a live unit — and the backend derives inventory, DB
-# seed creds, and scoring identity at boot ONLY. Freshly uploaded config lands here,
-# so restart is the only path that makes a stage re-run actually take effect
-# (run-666952e9: overrides on disk, stale creds in the deploy path, 2026-11-13).
+# enable --now is a NO-OP on a live unit, and the backend derives inventory, DB seed creds, and scoring identity at boot ONLY — restart is the only path that makes a stage re-run actually take effect.
 systemctl enable c3rberus-backend && systemctl restart c3rberus-backend
 echo "== bootstrap done"

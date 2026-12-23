@@ -1,5 +1,3 @@
-"""verify-competition.py's command line: argument parsing and the run/exit-code flow."""
-
 import argparse
 import sys
 from pathlib import Path
@@ -87,9 +85,6 @@ def main(argv=None):
 
     comp_dir = Path(args.comp_dir).resolve()
 
-    # The ambient estate identity follows the recorded platform; a workspace that cannot
-    # be read defaults to proxmox (the pre-split behavior), so a missing identity still
-    # refuses before anything else runs.
     import providers
     providers.require_identity(providers.platform_from_state(comp_dir))
 
@@ -97,8 +92,7 @@ def main(argv=None):
         print(f"ERROR: competition directory not found: {comp_dir}", file=sys.stderr)
         return 2
 
-    # Multi-node: activate the recorded placement (env -> engine host, node routes) before
-    # anything talks to Proxmox.
+    # Multi-node: activate the recorded placement (env -> engine host, node routes) before anything talks to Proxmox.
     from multinode.placement_record import activate_placement, read_placement
     placement = read_placement(comp_dir)
     if placement:
@@ -117,7 +111,6 @@ def main(argv=None):
     base_url = f"http://{engine_ip}"
     print(f"Verifying competition '{comp_dir.name}' against engine {base_url}")
 
-    # red01's address resolves from what this competition's deploy recorded.
     if args.red_ip is None:
         from red import red01_ops
         args.red_ip = red01_ops.recorded_identity(comp_dir).get("ip") or ""

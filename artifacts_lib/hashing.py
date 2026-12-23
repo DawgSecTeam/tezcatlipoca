@@ -1,5 +1,3 @@
-"""Hashing, sealing and atomic byte writes (0600 at creation)."""
-
 import hashlib
 import os
 from pathlib import Path
@@ -19,16 +17,11 @@ def file_facts(path):
 
 
 def seal_local_file(src, dest):
-    """Copy `src` to `dest` at 0600-at-creation and return its facts.
-
-    0600-at-creation rather than chmod-after: these files quote credentials and flags.
-    """
+    # 0600-at-creation rather than chmod-after: these files quote credentials and flags
     src, dest = Path(src), Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
     if src.resolve() == dest.resolve():
-        # A scrim run's evidence/engine IS the collector's target. The old order unlinked
-        # the destination first, which deleted `src` and then failed the copy — silently
-        # losing final-scoreboard.json on every default scrim run.
+        # a scrim run's evidence/engine IS the collector's target (src == dest): unlinking the destination first would delete src and fail the copy — silently losing final-scoreboard.json
         os.chmod(dest, 0o600)
         facts = file_facts(dest)
         facts["source"] = str(src)
@@ -40,7 +33,6 @@ def seal_local_file(src, dest):
 
 
 def write_bytes_atomic(path, data, mode=0o600):
-# Bytes variant of config_ops.write_text_atomic: mode applied at creation, never torn.
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")

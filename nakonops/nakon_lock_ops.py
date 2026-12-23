@@ -1,5 +1,3 @@
-"""Engine flock + in-flight deploy detection (serializes deploys sharing one scoring engine)."""
-
 import fcntl
 import contextlib
 import os
@@ -14,9 +12,7 @@ _ENGINE_LOCKS = {}  # lock path -> open fh (kept referenced so the flock survive
 
 
 def acquire_engine_lock(engine_vmid=SCORING_ENGINE_VMID, scope=None):
-    # Serialize deploys that share one scoring engine: whoever holds it is reconfiguring that
-    # engine's boxes. Keyed on (endpoint host, engine vmid) on Proxmox, or an explicit scope
-    # (e.g. per-run id on GCP where each run owns its own VPC/engine).
+    # Serialize deploys that share one scoring engine: whoever holds it is reconfiguring that engine's boxes; keyed on (endpoint host, engine vmid) on Proxmox, or an explicit scope (per-run id on GCP)
     if scope:
         slug = re.sub(r"[^A-Za-z0-9._-]", "_", str(scope))
     else:
@@ -27,8 +23,6 @@ def acquire_engine_lock(engine_vmid=SCORING_ENGINE_VMID, scope=None):
     if str(lock_path) in _ENGINE_LOCKS:
         return
     lock_path.parent.mkdir(parents=True, exist_ok=True)
-    # "a+" never truncates a holder's pid: opening with "w" before the flock erased it,
-    # so a refusal could not name the process to wait for.
     fh = open(lock_path, "a+")
     try:
         fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -52,8 +46,7 @@ def acquire_engine_lock(engine_vmid=SCORING_ENGINE_VMID, scope=None):
 
 
 def release_engine_lock():
-    # Drop every engine flock this process holds: a parent still holding it self-deadlocks the
-    # child it is about to spawn (redeploy --reset-event's reseed), which takes the lock itself.
+    # Drop every engine flock this process holds: a parent still holding it self-deadlocks the child it is about to spawn (redeploy --reset-event's reseed), which takes the lock itself
     for path, fh in list(_ENGINE_LOCKS.items()):
         with contextlib.suppress(OSError):
             fcntl.flock(fh, fcntl.LOCK_UN)

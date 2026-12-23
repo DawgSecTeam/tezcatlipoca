@@ -1,5 +1,3 @@
-"""Admin password lookup."""
-
 import os
 
 from verifier.loaders import read_credentials_lines
@@ -13,8 +11,7 @@ def load_admin_password(comp_dir, override):
     override = override or os.environ.get(ADMIN_PW_ENV)
     if override:
         return override
-    # The state document is the authority (credentials.txt is a generated handoff that a
-    # redeploy/resync may not have rewritten).
+    # The state document is the authority (credentials.txt is a generated handoff that a redeploy/resync may not have rewritten).
     from estate import state as estate_state
     recorded = estate_state.load_flat(comp_dir).get("admin_password")
     if recorded:

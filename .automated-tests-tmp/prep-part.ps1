@@ -1,7 +1,6 @@
 $ErrorActionPreference = 'Stop'
 Import-Module WebAdministration
 
-# 1. Remove the workshop's own FTP site and temp user: every box spec plants its own.
 Get-WebSite | Where-Object { $_.Name -like '*Workshop FTP*' } | ForEach-Object {
     Remove-WebSite -Name $_.Name
     Write-Output "removed site $($_.Name)"
@@ -15,7 +14,7 @@ if (Get-LocalUser -Name tzu -ErrorAction SilentlyContinue) {
     Write-Output 'removed user tzu'
 }
 
-# 2. Edge blocks sysprep generalize with 0x3cf2 (docs/usage-people.md § Windows step 3).
+# Edge blocks sysprep generalize with 0x3cf2 (docs/usage-people.md § Windows step 3)
 Get-AppxPackage -AllUsers -Name '*MicrosoftEdge*' | ForEach-Object {
     try { Remove-AppxPackage -Package $_.PackageFullName -AllUsers } catch { Write-Output "appx $($_.PackageFullName): $($_.Exception.Message)" }
 }
@@ -25,8 +24,7 @@ Get-AppxProvisionedPackage -Online | Where-Object { $_.DisplayName -like '*Edge*
 $left = @(Get-AppxPackage -AllUsers -Name '*MicrosoftEdge*').Count
 Write-Output "edge packages left: $left"
 
-# 3. A clean answer file. The workshop's cached one is marked wasPassProcessed, so Setup skips
-#    specialize/oobeSystem and the clone stops at an interactive OOBE screen (IMAGE_STATE_UNDEPLOYABLE).
+# a clean answer file: the workshop's cached one is marked wasPassProcessed, so Setup skips specialize/oobeSystem and the clone stops at an interactive OOBE screen (IMAGE_STATE_UNDEPLOYABLE)
 $unattend = @'
 <?xml version="1.0" encoding="utf-8"?>
 <unattend xmlns="urn:schemas-microsoft-com:unattend">

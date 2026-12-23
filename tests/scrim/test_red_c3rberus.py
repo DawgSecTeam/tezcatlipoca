@@ -1,7 +1,5 @@
 def test_the_operator_config_provider_id_matches_the_call_argv():
-    # opencode resolves "<provider>/<model>" against CONFIGURED providers first;
-    # a template whose provider name differs from endpoints.provider_key()
-    # silently falls through to a BUILT-IN provider (wrong key, wrong auth).
+    # opencode resolves <provider>/<model> against CONFIGURED providers first; a mismatch silently falls through to a built-in
     from scrim import red_c3rberus, endpoints
     base = "https://litellm.dawgsec.com/v1"
     cfg = (red_c3rberus.OPENCODE_CFG
@@ -14,10 +12,6 @@ def test_the_operator_config_provider_id_matches_the_call_argv():
 
 
 def test_the_operator_config_renders_as_valid_json():
-    # opencode's project-config loader PARSES or DROPS (silently): an unquoted
-    # key — legal jsonc to a human, invalid JSON to the loader — loses the
-    # whole provider block and every cycle dies 'Model unavailable'
-    # (run-c1cabbd9 red lane, 5 cycles). Blue's config was quoted from the start.
     import json as _json
     from scrim import red_c3rberus
     rendered = (red_c3rberus.OPENCODE_CFG

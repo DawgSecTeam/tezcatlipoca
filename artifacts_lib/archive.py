@@ -1,5 +1,3 @@
-"""Durable copies of test folders (outside the repo, hash-verified)."""
-
 import shutil
 from pathlib import Path
 
@@ -11,19 +9,11 @@ from estate import config
 
 
 def default_archive_root():
-# Durable home for test folders whose worktree is about to be deleted.
-#
-# Same convention as the deploy locks (~/.tezcatlipoca/): outside the repo, so discarding a
-# practice-run worktree cannot take a month of test history with it.
     return Path(config.active().knobs.artifacts_archive
                 or Path.home() / ".tezcatlipoca" / "automated-tests")
 
 
 def archive_test(comp_dir, key, *, dest_root=None):
-# Copy a finished test folder outside the repo and verify every byte landed.
-#
-# Only needed when the comp dir lives in a linked worktree — but there the alternative is
-# losing the artifact with the worktree, so the copy is verified by hash, not assumed.
     comp_dir = Path(comp_dir)
     if not valid_test_key(key):
         raise RuntimeError(f"invalid test-folder key {key!r} (one path component, no '..')")
@@ -32,8 +22,7 @@ def archive_test(comp_dir, key, *, dest_root=None):
         raise RuntimeError(f"no such test folder: {source}")
     dest = Path(dest_root or default_archive_root()) / comp_dir.name / key
     dest.parent.mkdir(parents=True, exist_ok=True)
-    # Copy beside the destination and swap at the end: an interrupted re-archive must not leave
-    # the previous verified copy already deleted.
+    # copy beside the destination and swap at the end: an interrupted re-archive must not leave the previous verified copy already deleted
     staging = dest.with_name(dest.name + ".staging")
     if staging.exists():
         shutil.rmtree(staging)

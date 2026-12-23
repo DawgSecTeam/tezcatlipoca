@@ -1,10 +1,4 @@
-"""Redeploy hardening is Linux-scoped: Windows boxes never reach the Linux-only executors.
-
-fix_services_on_boxes (and DNS/auth hardening) build bash for Ubuntu boxes; deploy.py
-and clone_ops.py pre-filter their lists, so redeploy's reconfigure/rollback/rebuild
-paths must too. Nakon, bootstrap, waits, snapshots, and the domain chain stay on the
-full mixed-platform target set."""
-
+# Hardening is Linux-scoped (bash-building executors need pre-filtered lists); nakon, bootstrap, waits, snapshots and the domain chain stay on the full mixed set.
 import json
 import os
 import sys
@@ -90,9 +84,6 @@ class RunNakonAndHardenTests(unittest.TestCase):
 
 
 class ModeRebuildTests(unittest.TestCase):
-    """The rebuild delegates its clone to the deploy's creator, then runs the shared
-    post-tz-base convergence (predomain -> harden -> domains -> final -> late)."""
-
     def _run(self, targets, late=None):
         ctx = {"ssh_key_path": "/tmp/id_ed25519", "scoring_engine_ip": "10.0.0.9",
                "box_username": "ubuntu"}
@@ -147,17 +138,13 @@ class ModeRebuildTests(unittest.TestCase):
         p_boot, p_snap, p_nakon, p_fix, created, _ = self._run([LINUX, WIN])
         self.assertEqual(p_fix.call_args[0][1], [LINUX])
         self.assertEqual(p_boot.call_args[0][1], WIN["vmid"])
-        # Each box clones from ITS golden, through the deploy's creator.
         self.assertEqual(created, {"web01": 1150, "win01": 1151})
         planted = p_nakon.call_args.kwargs["only"]
         self.assertIn("web01-team1", planted)
         self.assertIn("win01-team1", planted)
-        # SNAP_BASE + SNAP_READY per box.
         self.assertEqual(p_snap.call_count, 4)
 
     def test_rebuild_runs_the_late_mode_pass_after_the_final_stage(self):
-        # The rebuild's own fix_services useradd would clobber a mode planted by the
-        # pre-domain/final passes, so the late pass must be the last writer here too.
         _, _, p_nakon, _, _, order = self._run([LINUX, WIN], late=["web01-team1"])
         self.assertEqual(Path(p_nakon.call_args_list[-1][0][4]).name, ".nakon-late.json")
         self.assertEqual(p_nakon.call_args_list[-1].kwargs["only"], ["web01-team1"])

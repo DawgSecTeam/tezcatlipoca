@@ -1,5 +1,3 @@
-"""Stage the red team for a scrim: one deploy path, shared with phase 7."""
-
 import json
 from pathlib import Path
 
@@ -18,7 +16,6 @@ from red import red01_ops
 
 
 def _hard_gate_failures(stdout, allowed=()):
-    """Return every gating summary line that FAILED (excluding [informational] and allowed)."""
     bad = []
     for line in (stdout or "").splitlines():
         s = line.strip()
@@ -32,9 +29,8 @@ def _hard_gate_failures(stdout, allowed=()):
     return bad
 
 
+# Red lines judged by name; every other gating FAIL also aborts — the summary is the contract, not verify's rc.
 def verify_red_reaches_teams(args, comp, creds):
-    """Red lines judged by name; every OTHER gating FAIL also aborts — the summary is
-    the contract, not verify's rc (unrelated SKIPs ride it too)."""
     log("pre-T0: red01 -> every team reachability gate [authoritative verify]")
     from scrim import compworld
     allowed = {a.strip() for a in (getattr(args, "allow_gate_fail", "") or "").split(",")
@@ -57,7 +53,6 @@ def verify_red_reaches_teams(args, comp, creds):
             f"red reachability gate failed: {', '.join(failed)} did not PASS "
             f"(verify rc={r.returncode}); red01 cannot reach every team — not an "
             f"event to start. stderr: {(r.stderr or '')[-400:]}")
-    # Refuse to start if any scored pin is already DOWN before T0.
     down, team, services_row = [], "", ""
     for line in (r.stdout or "").splitlines():
         head = line.strip().split()
@@ -92,7 +87,6 @@ PACING_DEFAULTS = {"max_concurrent_down_start": 2, "max_concurrent_down_end": 4,
 
 
 def red_pacing_caps(comp_dir=None):
-    """Return phase down-caps, overridden by Compfile `red.pacing.<phase>` lines."""
     caps = dict(PACING_DEFAULTS)
     if comp_dir:
         from red.tlaloc_ops import compfile_lines
@@ -106,7 +100,6 @@ def red_pacing_caps(comp_dir=None):
 
 
 def red_llm_config(args, base_url=None):
-    """Clef decides; the free-form LLM is opt-in command authoring, never the arbiter."""
     base = base_url or args.llm_base_url
     local = core.is_local_endpoint(base)
     return {"enabled": bool(getattr(args, "enable_red_llm", False)),
@@ -116,7 +109,6 @@ def red_llm_config(args, base_url=None):
 
 
 def _resolve_red_vmid(args, comp):
-    """Fill a missing --red-vmid from the comp's own reservation."""
     if getattr(args, "red_vmid", None):
         return args.red_vmid
     placement = read_placement(comp)
@@ -136,12 +128,10 @@ def _resolve_red_vmid(args, comp):
 
 
 def _resolve_red_ip(args, comp, placement=None):
-    """Fill a missing --red-ip from the range's own record, else select one now."""
     if getattr(args, "red_ip", None):
         return args.red_ip
     placement = placement if placement is not None else read_placement(comp)
-    # The `red` section is where a SINGLE-NODE deploy records it (there is no placement);
-    # skipping it made a populated range look unconfigured and selected a second address.
+    # A single-node deploy records the IP in the `red` section; skipping it selected a second address.
     recorded = (red01_ops.recorded_identity(comp) or {}).get("ip")
     ip = recorded or red01_ops.red01_ip_for(comp, placement)
     if not ip:
@@ -155,8 +145,8 @@ def _resolve_red_ip(args, comp, placement=None):
     return ip
 
 
+# This run's ownership tags, so red01's own VM is not read as a foreign squatter.
 def _comp_tags(args, comp):
-    """This run's ownership tags, so red01's own running VM is not read as a foreign squatter."""
     from common.constants import ownership_tags
     from common.utils import competition_name
     from estate import state as estate_state
@@ -165,8 +155,6 @@ def _comp_tags(args, comp):
 
 
 class _PipelineCtx:
-    """Shim for the ctx phase 7's planter expects, built from scrim state."""
-
     def __init__(self, comp, args, ssh_key):
         from estate import config as estate_config
         self.comp_dir = Path(comp)
@@ -177,7 +165,6 @@ class _PipelineCtx:
         self.comp_name = competition_name(self.comp_dir)
         self.run_id = flat.get("run_id") or ""
         self.engine_vmid = flat.get("scoring_vm_id")
-        # Fall back to credentials.txt when state lacks engine_mgmt_ip.
         self.engine_ip = flat.get("engine_mgmt_ip") or ""
         if not self.engine_ip:
             try:
@@ -203,7 +190,6 @@ class _PipelineCtx:
 
 
 def ensure_range_awake(comp, creds):
-    """Start any powered-off guests before a --skip-deploy scrim; running guests are untouched."""
     from estate import state as estate_state
     from infra import lifecycle
     from common import ssh_ops
@@ -231,7 +217,6 @@ def ensure_range_awake(comp, creds):
 
 
 def _box_password(comp):
-    """Return the packet-published box password, falling back to state."""
     from config.config_ops import load_packet_passwords
     pk = load_packet_passwords(Path(comp)) or {}
     return (pk.get("box_password")
@@ -254,9 +239,7 @@ def stage_red(args, comp, creds, run_dir):
     ctx = _PipelineCtx(comp, args, ssh_key)
     log(f"staging tlaloc on red01 {args.red_ip} (vmid {args.red_vmid}) — "
         f"Mythic via Gaia, payload freeze, day-0 seed")
-    # Idempotent by design (red01 adopts, the seed re-runs), and the deploy has already done
-    # it: this pass exists so a --skip-deploy run stages red from nothing. The loop starts
-    # in start_red_director below, never before the fire test.
+    # Idempotent re-plant for --skip-deploy runs; the loop starts in start_red_director, never before the fire test.
     tlaloc_ops.plant_assume_breach(
         ctx, ssh_key=str(ssh_key), llm=red_llm_config(args, base_url),
         llm_key=endpoints.api_key(args.llm_base_url), start_loop=False)
@@ -268,20 +251,14 @@ def stage_red(args, comp, creds, run_dir):
             f"event red-LLM-less. Run a socat relay on this host and/or the reverse "
             f"tunnel (--red-tunnel), then re-run.")
     log(f"red01 reached the LLM at {base_url} — clear to start")
-    # The prepared range has no injects yet (a held deploy defers them to start), and the
-    # authoritative gate below fails on that. Publish them first; T0 re-anchors them.
+    # Publish injects before the gate: a held deploy defers them and the gate fails on their absence.
     from scrim import inject_sync
     inject_sync.ensure_injects_created(args, comp, creds)
     verify_red_reaches_teams(args, comp, creds)
-    # The c3rberus platform rides along when the Compfile selects it: install/adopt on
-    # the same red01, render its inventory from THIS range's state, plant its day-0
-    # catalog once. It comes up after tlaloc's own gates so a platform failure is
-    # never mistaken for a campaign failure — and it aborts the run all the same:
-    # an event with half its red tooling silently missing is the thing we're fixing.
+    # c3rberus comes up after tlaloc's gates so a platform failure is never mistaken for a campaign failure.
     from red import c3rberus_ops
     if c3rberus_ops.selected(comp):
         if getattr(args, "skip_deploy", False):
-            # Inherit the planted platform without rewriting inventory or re-planting IOCs.
             info = c3rberus_ops.ensure_live(comp, ssh_key=ssh_key,
                                             red_ip=args.red_ip)
         else:
@@ -298,7 +275,6 @@ def stage_red(args, comp, creds, run_dir):
 
 
 def verify_tlaloc_seeded(args, comp):
-    """Pre-T0 gate: only the seed manifest proves the range is already owned."""
     manifest = Path(comp) / "red" / "manifest.json"
     try:
         data = json.loads(manifest.read_text())

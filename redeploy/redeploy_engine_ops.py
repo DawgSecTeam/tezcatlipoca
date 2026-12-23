@@ -1,5 +1,3 @@
-"""Engine recovery from the engine template and phase-7 reseed."""
-
 import sys
 import pipeline_api
 
@@ -26,8 +24,7 @@ def _identifiers(comp_dir, teams, boxes):
 
 
 def _replace_engine(comp_dir, state, teams, boxes):
-# Scoped by construction — the destroy names one vmid and the create builds one VM, so no
-#     team box can be wiped.
+# Scoped by construction — the destroy names one vmid and the create builds one VM, so no team box can be wiped.
     from estate import apply as estate_apply, config as estate_config, engine_setup
     from infra.ownership import Ownership, destroy_vm_if_exists
     placement, identifiers, in_path = _identifiers(comp_dir, teams, boxes)
@@ -40,9 +37,7 @@ def _replace_engine(comp_dir, state, teams, boxes):
         estate_state.EstateState.load(comp_dir), ownership, node, vmid=vmid,
         template_vmid=int(state["engine_template_vmid"]),
         team_identifiers=identifiers, transit_identifiers=identifiers if in_path else [],
-        # The RECORDED address wins: an auto-selected band IP lives in the document, while the
-        # process config still holds the profile default (.250), which the new engine would
-        # then take while every later step dials the recorded one.
+        # The RECORDED address wins: the process config still holds the profile default (.250), which the new engine would take while every later step dials the recorded one.
         mgmt_ip=(state.get("engine_mgmt_ip") or config.active().engine.mgmt_ip),
         mgmt_gw=(state.get("engine_mgmt_gw") or config.active().engine.mgmt_gw
                  or DEFAULT_ENGINE_MGMT_GW),
@@ -79,7 +74,6 @@ def engine_recovery(name, comp_dir, teams, boxes, state, assume_yes=False):
     acquire_engine_lock(engine_vmid)
     node = config.active().proxmox.node
 
-    # Frozen semantics: a hash mismatch is a loud warning, never a mid-event blocker.
     expected = state.get("engine_template_hash")
     on_node = stored_template_hash(node, int(state["engine_template_vmid"]))
     if expected and on_node and on_node != expected:
@@ -95,10 +89,7 @@ def engine_recovery(name, comp_dir, teams, boxes, state, assume_yes=False):
             raise SystemExit(f"  ERROR: state has no {p} — cannot re-apply per-deploy "
                              f"engine state. Redeploy the range instead.")
 
-    # The engine template clone wipes the scoring DB. Clear phase 7/8's done-flags and record
-    # the reset BEFORE that destructive step: a failure in any later step must leave a
-    # document that makes the documented --from-phase 8 re-seed run, not one whose stale
-    # `seeded/engine_unpaused/injects_created` flags skip it over an empty DB (F-074).
+    # Clear phase 7/8 done-flags and record the reset BEFORE the destructive clone: stale flags would skip the re-seed over an empty DB.
     for flag in ("seeded", "engine_unpaused", "injects_created", "injects_fingerprint",
                  "portal_up"):
         state.pop(flag, None)
@@ -117,9 +108,7 @@ def engine_recovery(name, comp_dir, teams, boxes, state, assume_yes=False):
         with timed(comp_dir, "recovery", "engine_network"):
             _address_engine(comp_dir, state, teams, boxes, ctx)
         if state.get("firewalls_bootstrapped"):
-            # An in-path range's engine does not hold 192.168.<id>.1 any more: re-applying the
-            # pre-cutover netplan puts the engine back on the firewalls' gateway address and
-            # silently bypasses them.
+            # Re-applying the pre-cutover netplan would put an in-path range's engine back on the firewalls' gateway address and silently bypass them.
             from common.constants import RED_SEGMENT_GW, RED_SEGMENT_SUBNET
             from net.firewall_ops import cut_over_engine
             from estate import apply as estate_apply
@@ -129,9 +118,6 @@ def engine_recovery(name, comp_dir, teams, boxes, state, assume_yes=False):
                                          if stages_red(comp_dir) else None),
                             macs=estate_apply.engine_nic_macs(node, engine_vmid))
         if stages_red(comp_dir) and state.get("red"):
-            # The re-cloned engine has no red rules; without them red01 cannot reach a team — and
-            # the timer rewrites the whole rule set from the transport map, so a sliver range
-            # recovers with every C2 port, not just the mythic callback.
             from red import sliver_ops, tlaloc_ops
             ports = (sliver_ops.c2_plan(comp_dir, red_ip=state["red"].get("red_ip"))["ports"]
                      if sliver_ops.sliver_enabled(comp_dir) else None)
@@ -174,8 +160,6 @@ def engine_recovery(name, comp_dir, teams, boxes, state, assume_yes=False):
             remote_access_ops.push_remote_access_firewall(
                 ctx, ctx["scoring_engine_ip"], local_strs, sat_ids)
 
-    # Recovery finished with the flags already reset: drop the marker so a later resume is
-    # not mistaken for an interrupted recovery.
     state.pop("engine_recovery_in_progress", None)
     estate_state.write_flat(comp_dir, state)
 
@@ -186,9 +170,7 @@ def engine_recovery(name, comp_dir, teams, boxes, state, assume_yes=False):
 
 
 def reseed_event(comp_dir):
-# Offsets resolve at phase-8 time — a rollback-ready alone left every inject already closed.
-#     Phase 8 is the seed; phase 7 would re-run domains, the disruptive final pass and the
-#     red plant, and re-take every box's tz-ready snapshot mid-event.
+# Phase 8 is the seed; phase 7 would re-run domains, the disruptive final pass and the red plant, and re-take every box's tz-ready snapshot mid-event.
     import subprocess
     from pathlib import Path
     driver = Path(__file__).resolve().parents[1] / "create-competition.py"

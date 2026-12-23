@@ -1,5 +1,3 @@
-"""The SUMMARY block printed after every verify run (gate lines + deploy/freeze facts)."""
-
 import json
 
 from verifier.freeze import freeze_hashes

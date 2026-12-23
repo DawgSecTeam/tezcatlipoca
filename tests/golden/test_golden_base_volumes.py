@@ -1,15 +1,3 @@
-"""Both golden conversion paths must verify the vm- -> base- volume rename.
-
-A golden backs a linked clone only from a `base-<vmid>-disk-N` volume. The rename after
-`POST /template` is asynchronous, and a golden whose rename never landed stays `template=1`
-on a plain `vm-` volume, then fails later at the team-box clone with
-`HTTP 500 Linked clone feature is not supported for 'hdd:vm-<vmid>-disk-0'`.
-
-The booted path guards this. The unbooted (DC) path did not, and a
-campaign run died at `[4b/8]` on exactly that 500 with `golden-dc01` as the only golden in
-the estate still on a `vm-` volume (caught live). Both now share one guard.
-"""
-
 import sys
 import unittest
 from pathlib import Path
@@ -23,7 +11,6 @@ from golden import golden_ops  # noqa: E402
 
 class AwaitBaseVolumes(unittest.TestCase):
     def _api(self, configs):
-        """configs: list of config dicts, handed out one per GET (last one repeats)."""
         state = {"i": 0}
 
         def api(method, path, **kw):
@@ -62,7 +49,6 @@ class AwaitBaseVolumes(unittest.TestCase):
 
 
     def test_both_conversion_paths_call_the_guard(self):
-        # The regression is a MISSING call, so pin the call sites, not just the helper.
         src = (_REPO / "golden/golden_ops.py").read_text()
         calls = [l for l in src.splitlines() if l.strip().startswith("_await_base_volumes(node")]
         self.assertEqual(len(calls), 2,

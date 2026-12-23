@@ -1,10 +1,4 @@
-"""teardown/team_ops.py: the mid-event single-team removal.
-
-Offline: the Proxmox API, SSH and Quotient are all faked. What is pinned — the blast-radius
-rails (only this team's recorded instances are destroyed, a missing roster entry or a team the
-state doesn't own is a Refusal, a surviving clone fails the run BEFORE Quotient is touched) and
-the state bookkeeping (teams.json and the state document's roster lose the team).
-"""
+# Blast radius: only this team's recorded instances are destroyed; an unowned team is a Refusal; a surviving clone fails BEFORE Quotient is touched.
 
 import json
 import os
@@ -29,9 +23,6 @@ TAGS = sorted(OURS.tags)
 
 
 class FakePVE:
-# The node's VMs and bridges, mutable so a destroy is observable; a vmid in
-#     `survivors` ignores its DELETE (a clone that would not die), and `config_tags`
-#     overrides every VM's config tags (a foreign-tagged clone).
     def __init__(self, vms, bridges=(), survivors=(), config_tags=None):
         self.vms = {int(v["vmid"]): dict(v) for v in vms}
         self.bridges = set(bridges)
@@ -100,7 +91,6 @@ def _run(comp, team_key, *, survivors=(), config_tags=None, env=None):
          for r in doc.resources("team_box")],
         bridges=[r["bridge"] for r in doc.resources("bridge")],
         survivors=survivors, config_tags=config_tags)
-    # The default node comes from the config, not the env dict handed to the teardown.
     with mock.patch.dict(os.environ, env), \
             mock.patch.object(team_ops, "load_ownership",
                               return_value=(estate_state.load_flat(comp), OURS)), \
@@ -127,7 +117,6 @@ class RunTeamTeardown(unittest.TestCase):
             comp = _comp_dir(d)
             with self.assertRaises(Refusal):
                 _run(comp, "team9")
-            # nothing was written
             self.assertIn("team2", json.loads((comp / "teams.json").read_text()))
 
     def test_a_team_the_state_does_not_own_is_refused(self):
@@ -160,7 +149,6 @@ class RunTeamTeardown(unittest.TestCase):
             self.assertTrue(any("still on pve" in p for p in report["problems"]))
             calls["deact"].assert_not_called()
             calls["conf"].assert_not_called()
-            # the roster still carries the team
             self.assertIn("team2", json.loads((comp / "teams.json").read_text()))
 
     def test_failed_destroy_reports_unclean(self):

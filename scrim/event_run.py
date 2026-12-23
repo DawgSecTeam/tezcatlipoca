@@ -22,12 +22,6 @@ def _resolved_blue_concurrency(args):
 
 
 def _endpoint_gates(args, teams=None):
-    """One gate per (base_url, model), sized by --blue-concurrency.
-
-    A llama.cpp slot serialises, so one lock per endpoint was right there; a vLLM backend
-    serving N sessions concurrently does not, and serialising its teams throws that away.
-    Default 1 keeps the old single-lock behaviour.
-    """
     teams = args.teams if teams is None else teams
     capacity = _resolved_blue_concurrency(args)
     gates, shared = {}, {}
@@ -58,17 +52,13 @@ def stage_run(args, creds, t0):
                                               300.0 * (n - 1))))
     threads.append(threading.Thread(target=scoreboard_monitor.monitor_loop, name="monitor",
                                     args=(args, creds, t0, stop)))
-    # The c3rberus operator: supervised like a blue team — its death IS a broken event
-    # when the platform is in play (tlaloc alone would hide that half went silent).
     if getattr(args, "red_c3rberus", None):
         threads.append(threading.Thread(target=red_c3rberus.red_feed_loop,
                                         name="red-operator", args=(args, stop, t0)))
     if getattr(args, "blue_watchdog", False):
         threads.append(threading.Thread(target=blue_watchdog.blue_watchdog_loop, name="blue-watchdog",
                                         args=(args, creds, t0, stop)))
-    # red-loop watchdog (A5): best-effort guardian, deliberately NOT in the supervised
-    # list — a dead watchdog must degrade the event's protection, never WorkerDiedError
-    # it. stop is shared, so it ends with the event; daemon as a second guarantee.
+    # Deliberately NOT supervised: a dead watchdog must degrade protection, never raise WorkerDiedError.
     threading.Thread(target=red_watchdog.watch_loop, name="red-watchdog",
                      args=(args, stop), daemon=True).start()
     for t in threads:
@@ -81,29 +71,22 @@ def stage_run(args, creds, t0):
             + " — that team's feed/monitoring was not running; treat the evidence as partial")
 
 
-# teardown MUST still run even when a worker died (the range is expensive and a live cycle
-# can otherwise be destroyed under it), but the failure is returned so main() exits
-# non-zero after the evidence is safely on disk
+# Teardown MUST run even when a worker died; the failure is returned so main() exits non-zero after evidence is on disk.
 def run_event_and_finish(args, creds, t0):
     failure = None
     try:
         stage_run(args, creds, t0)
     except supervisor.WorkerDiedError as e:
         failure = str(e)
-    # Before the capture, so a blue team that finished without writing REPORT.md still gets a
-    # narrative into the artifact set (the harness holds the cycle record; blue was present).
     try:
         blue_agent.finalize_blue_narratives(args)
     except Exception as e:
         log(f"WARNING: blue narrative finalize failed: {e}")
-    # Signal red to end cleanly and flush report.md BEFORE capture/tar so collection neither
-    # races a live writer nor waits an entire cycle past the window.
     try:
         red_link.end_red_event(args)
     except Exception as e:                                   # noqa: BLE001
         log(f"WARNING: red event-end stop failed: {e}")
     run_manifest.record_phase(args.run_dir, args, "capture")
-    # Never crash on an unreachable engine during capture; mark incomplete and proceed to teardown.
     try:
         evidence.stage_capture(args, creds)
     except Exception as exc:                                 # noqa: BLE001
@@ -111,10 +94,6 @@ def run_event_and_finish(args, creds, t0):
             f"verdict will be marked INCOMPLETE; teardown continues")
     run_manifest.record_phase(args.run_dir, args, "teardown")
     teardown_stage.stage_teardown(args, creds)
-    # Last, and after teardown, so it also runs when --keep-range skipped the range
-    # destroy: stubs + REPORT.md + index.json make the folder a standard test artifact
-    # either way. Wrapped, because reporting must never turn a finished run into a crash
-    # (the destroy has already happened by now).
     test_dir = getattr(args, "test_dir", None)
     if not test_dir:
         log("WARNING: no test folder on this run — test artifacts not finalized")

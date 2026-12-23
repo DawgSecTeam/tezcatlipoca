@@ -1,5 +1,3 @@
-"""Redeploy modes that keep the VM: resync, snapshot rollback (ready/base), reconfigure."""
-
 import json
 import shlex
 import pipeline_api
@@ -18,17 +16,13 @@ from redeploy.redeploy_plant_ops import post_base_converge, run_nakon_and_harden
 
 
 def mode_resync(targets, rctx):
-# Align the state document with the secrets the engine holds, then re-set the selected boxes'
-#     passwords via the guest agent. box_password is baked into the boxes and exists nowhere
-#     on the engine, so it is reported, not repaired.
+# box_password is baked into the boxes and exists nowhere on the engine, so it is reported, not repaired.
     ctx, node, comp_dir, state = (
         rctx.ctx, rctx.node, rctx.comp_dir, rctx.state)
     print("  Reading engine-authoritative secrets (event.conf, credlist, /opt/quotient/.env)...")
     secrets = read_event_conf(ctx)
 
     changed = []
-    # `scoring_password` is not engine-readable (event.conf carries the admin and inject
-    # accounts only), so it is reported, never silently re-derived.
     for key in ("admin_password", "postgres_password", "redis_password", "inject_password"):
         new = secrets.get(key)
         if new and state.get(key) != new:
@@ -54,8 +48,7 @@ def mode_resync(targets, rctx):
         print("    the state document already matches the engine.")
     if changed:
         estate_state.write_flat(comp_dir, state)
-        # teams.json and credentials.txt are generated handoffs of the same secrets; leaving
-        # them stale is what makes verify/destroy read a password the engine no longer has.
+        # teams.json and credentials.txt are handoffs of the same secrets; stale ones make verify/destroy read a password the engine no longer has.
         config_ops.write_text_atomic(
             comp_dir / "teams.json",
             json.dumps({k: {"identifier": v["identifier"], "password": v["password"]}
@@ -89,8 +82,6 @@ def mode_resync(targets, rctx):
         tnode = t.get("node") or node
         try:
             if gcp:
-                # No guest agent on gcp: the deploy key's ssh through the engine is the channel
-                # (a Windows box's startup script installs the same key).
                 from common.ssh_ops import ssh_via_gateway
                 from common.windows_ops import ssh_windows
                 if box_platform(t["box"]) == "windows":
@@ -105,7 +96,6 @@ def mode_resync(targets, rctx):
                     r = ssh_via_gateway(ctx, t["ip"], script, timeout=120, user=box_username)
                 rc, out, err = r.returncode, r.stdout, r.stderr
             elif box_platform(t["box"]) == "windows":
-                # PowerShell single-quote escaping: `'` closes the literal, so double it.
                 pw = str(box_password).replace("'", "''")
                 rc, out, err = guest_agent_exec_windows(
                     tnode, t["vmid"],
@@ -132,8 +122,6 @@ def mode_resync(targets, rctx):
 
 def mode_rollback(targets, rctx, snapshot, nakon_config_path, nakon_bundle, reconfigure):
     ctx, node = rctx.ctx, rctx.node
-    # The restore-point API is the provider's: PVE rolls a disk back in place, a gcp machine
-    # image restores by RECREATING the instance (redeploy_reset_ops owns both forms).
     from redeploy.redeploy_reset_ops import _is_gcp, _rollback
     restored = []
     for t in targets:
@@ -141,8 +129,7 @@ def mode_rollback(targets, rctx, snapshot, nakon_config_path, nakon_bundle, reco
         try:
             tnode = t.get("node") or node
             if snapshot == SNAP_BASE and not _is_gcp(rctx):
-                # PVE rolls a disk back only to its most recent snapshot, so reaching the
-                # pre-plant disk means dropping tz-ready first; the replant below re-takes it.
+                # PVE rolls back only to the most recent snapshot, so reaching the pre-plant disk means dropping tz-ready first; the replant re-takes it.
                 snaps = list_snapshots(tnode, t["vmid"])
                 if SNAP_READY in snaps:
                     print(f"    dropping newer '{SNAP_READY}' (PVE rolls back only to the "
@@ -164,17 +151,13 @@ def mode_rollback(targets, rctx, snapshot, nakon_config_path, nakon_bundle, reco
 
     if reconfigure:
         pipeline_api.wait_for_cloud_init(ctx, restored, timeout=240)
-        # Same sequence the deploy runs after tz-base: predomain -> fix_services -> domains ->
-        # final -> late -> trail wipe -> tz-ready. Planting the final stage before the joins is
-        # the brick hazard the stage split removed; this path predated the split.
+        # Same sequence the deploy runs after tz-base; planting the final stage before the joins is the brick hazard the stage split exists to prevent.
         post_base_converge(restored, rctx)
     return restored
 
 
 def mode_reconfigure(targets, rctx, nakon_config_path, nakon_bundle):
     ctx, comp_dir = rctx.ctx, rctx.comp_dir
-    # 900s: the operator->engine->box jump path has banner-timeout flakiness, and a shorter
-    # shared budget aborts scoping runs on boxes the engine reaches fine.
     pipeline_api.wait_for_boxes_ssh(ctx, targets, timeout=900)
     run_nakon_and_harden(targets, rctx, nakon_config_path, nakon_bundle)
     roles_path = comp_dir / "domain_roles.json"

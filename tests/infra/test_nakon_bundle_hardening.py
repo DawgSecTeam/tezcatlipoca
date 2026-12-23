@@ -1,11 +1,3 @@
-"""F-054/F-057: nakon bundles are verified before the plant and staged root-only.
-
-Bundle manifests carry box/admin passwords (F-054), and F-057 found `tarball_sha256` recorded
-but never consumed, `bundle_id` never recomputed, and the build lock only an in-process
-threading.Lock — so a poisoned cached bundle or a cross-process build race deployed unchanged.
-`_preserve_failed_run` also chmod'd the whole failed-run tree world-readable.
-"""
-
 import json
 import sys
 import tempfile
@@ -95,7 +87,6 @@ class VerifyBeforeDeploy(unittest.TestCase):
         verify.assert_called_once_with(bundle)
 
     def test_a_missing_path_is_not_a_bundle_to_verify(self):
-        # tests/scaffolding pass a path that does not exist; a real deploy always has the dir.
         with mock.patch.object(nro, "_verify_bundle") as verify:
             _run("/tmp/does-not-exist-bundle")
         verify.assert_not_called()
@@ -115,7 +106,6 @@ class PreserveFailedRun(unittest.TestCase):
         joined = " ".join(commands)
         self.assertNotIn("a+rX", joined)
         self.assertIn("sudo chmod -R go-rwx", joined)
-        # The logs are root-only now, so the tail runs through sudo instead of relaxing modes.
         self.assertIn("sudo bash -c", commands[-1])
         self.assertIn("tail -n 50", commands[-1])
 

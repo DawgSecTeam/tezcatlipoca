@@ -34,13 +34,6 @@ class _StubProtoModule:
 
 
 class _LazyProto:
-    """A generated protobuf module, imported on first use.
-
-    The Sliver stubs need google.protobuf's upb extension, which does not import on every
-    interpreter this package runs under ("Metaclasses with custom tp_new are not supported" on
-    Python 3.14) or on hosts without protobuf installed. Falling back to in-memory message
-    stubs keeps non-wire callers and tests working while failing closed on real gRPC calls.
-    """
 
     def __init__(self, module, name):
         self._module_name, self._attr = module, name
@@ -67,13 +60,9 @@ clientpb = _LazyProto(".sliver_proto.clientpb", "client_pb2")
 sliverpb = _LazyProto(".sliver_proto.sliverpb", "sliver_pb2")
 services_pb2 = _LazyProto(".sliver_proto.rpcpb", "services_pb2")  # noqa: F401
 
-# Every C2 transport v1.7.8 can generate. named-pipe is Windows-only; named-pipe
-# and tcp-pivot are pivot transports and need a parent implant to dial through.
 TRANSPORTS = ("mtls", "http", "https", "dns", "wg", "named-pipe", "tcp-pivot")
 NETWORK_TRANSPORTS = ("mtls", "http", "https", "dns", "wg")
 PIVOT_TRANSPORTS = ("named-pipe", "tcp-pivot")
-# gateway port -> server port; DNS differs because the implant resolver is fixed
-# at port 53 while the server keeps 53 free for the range's own resolver.
 DEFAULT_PORTS = {
     "mtls": {"gateway": 8888, "server": 8888, "proto": "tcp"},
     "http": {"gateway": 8080, "server": 8080, "proto": "tcp"},
@@ -85,7 +74,6 @@ DEFAULT_PORTS = {
 DEFAULT_DNS_DOMAIN = "c2.sliver.range"
 DEFAULT_OPERATOR_CONFIG = "/etc/tlaloc/sliver.cfg"
 DEFAULT_BASE_URL = "https://127.0.0.1:31337"
-# Sliver reports exit status; a task that ran but returned nonzero still ran.
 TERMINAL_BAD = ("canceled", "cancelled")
 
 
@@ -96,7 +84,6 @@ class SliverClient:
         self.base_url = (c2.get("base_url") or "").rstrip("/")
         self.operator_config = str(c2.get("operator_config")
                                    or DEFAULT_OPERATOR_CONFIG)
-        # Sliver's DNS matcher compares FQDNs; the parent must carry the root dot.
         self.dns_domain = str(c2.get("dns_domain") or DEFAULT_DNS_DOMAIN).strip(".") + "."
         self.ports = _ports(c2.get("transports"))
         self.callback_max_age = float(c2.get("callback_max_age_sec", 120))
@@ -109,8 +96,6 @@ class SliverClient:
         self._now = now or time.time
         self._started = set()
         self.log = log
-
-    # -- connection ---------------------------------------------------------
 
     def _connect(self):
         if self._channel is not None:
@@ -131,8 +116,6 @@ class SliverClient:
         self._channel = grpc.secure_channel(
             f"{cfg['lhost']}:{int(cfg['lport'])}", creds,
             options=[("grpc.max_receive_message_length", (2 * 1024 ** 3) - 1),
-                     # Sliver's server certificate is CN=multiplayer with no IP SAN;
-                     # the Go client skips hostname checks, Python must be told the name.
                      ("grpc.ssl_target_name_override", "multiplayer")])
         self._metadata = [("authorization", f"Bearer {cfg['token']}")]
         return self._channel
@@ -148,24 +131,13 @@ class SliverClient:
         return fn(request, metadata=self._metadata or (),
                   timeout=timeout or self.timeout)
 
-    # -- listeners ----------------------------------------------------------
-
     def release_build_server_listeners(self):
-        """Take the transport ports back from the build-only servers.
-
-        They share this server's database, so after a reboot whichever process reaches
-        `daemon` start first restores the persisted listeners — and an implant dialling a
-        build server checks in where nothing reads it. Round 2 of a kept range lost four
-        boxes' channels exactly this way: mTLS was live, on the wrong process.
-        """
         released, silent = [], []
         for spec in self._c2.get("build_servers") or []:
             try:
                 released += build_server_client({"c2": self._c2},
                                                  spec).release_listeners()
             except Exception as exc:                       # noqa: BLE001 - a build
-                # A build server that is down owns no port; say so in the result rather than
-                # in a log call this class does not have (that TypeError failed a reset).
                 silent.append(f"{spec.get('base_url')}: {type(exc).__name__}")
         self._silent_build_servers = silent
         return released
@@ -223,15 +195,12 @@ class SliverClient:
                 "build_servers_silent": getattr(self, "_silent_build_servers", [])}
 
     def release_listeners(self):
-        """Kill this endpoint's transport listeners and return their names."""
         killed = []
         for job in self._call("GetJobs", common_pb2.Empty(), clientpb.Jobs).Active:
             if str(job.Name) in NETWORK_TRANSPORTS:
                 self._call("KillJob", clientpb.KillJobReq(ID=job.ID), clientpb.KillJob)
                 killed.append(str(job.Name))
         return killed
-
-    # -- callbacks and tasking ---------------------------------------------
 
     def _rows(self):
         rows = []
@@ -263,7 +232,6 @@ class SliverClient:
         return out
 
     def callbacks(self):
-        """Keyed by box id: the freshest channel per box, all channels under by_name."""
         out = {}
         for record in self._records():
             current = out.get(record["box_id"])
@@ -277,12 +245,8 @@ class SliverClient:
     def record_fresh(self, record, max_age=None):
         if not record or not record.get("seen_at"):
             return False
-        # Sliver marks DNS sessions dead once UDP LastCheckin ages out, but they still accept tasks.
         if record.get("dead") and record.get("transport") != "dns":
             return False
-        # A session is a live connection in GetSessions; LastCheckin only moves
-        # on traffic, so an idle session is not a dead one. A beacon is dead
-        # only after its own interval + jitter has passed without a check-in.
         if not record.get("async"):
             return True
         age = self._now() - float(record["seen_at"])
@@ -352,8 +316,6 @@ class SliverClient:
                           f"after {timeout or self.task_timeout}s",
                 "output": "", "task_id": task_id}
 
-    # -- payload build ------------------------------------------------------
-
     def build_payload(self, box_id, os_name="linux", transport="mtls",
                       gateway=None, domain=None, pivot_host=None, beacon=False,
                       debug=False):
@@ -376,14 +338,9 @@ class SliverClient:
             BeaconInterval=int(60 * 1e9) if beacon else 0,
             BeaconJitter=int(30 * 1e9) if beacon else 0,
             TemplateName="sliver", Evasion=True,
-            # garble -tiny produced WG clients that died with status 2 on some
-            # seeds; the unobfuscated build connects. WG is the one transport
-            # where symbol obfuscation is not worth a dead implant.
             ObfuscateSymbols=not debug and transport != "wg",
             Debug=bool(debug),
             ReconnectInterval=int(30 * 1e9), MaxConnectionErrors=0,
-            # Windows' native resolver ignores the dns:// resolvers option; the pure
-            # Go resolver honors it, so DNS survives an unreachable system resolver.
             NetGoEnabled=transport == "dns",
             HTTPC2ConfigName="default",
             C2=[clientpb.ImplantC2(URL=url, Priority=0)])
@@ -416,9 +373,6 @@ class SliverClient:
         if transport == "https":
             return f"https://{gateway}:{ports['https']['server']}"
         if transport == "dns":
-            # The resolver is fixed at port 53 on the team gateway; the engine
-            # DNATs that to the server's 5353. The implant side may carry the
-            # bare name; the server-side match needs the root dot.
             name = (domain or self.dns_domain).strip(".")
             return (f"dns://{name}?resolvers={gateway}")
         if transport == "wg":
@@ -443,7 +397,6 @@ class SliverClient:
 
 
 def build_server_client(cfg, spec, log=None):
-    """A client for one build-only Sliver server: its own port, the same server database."""
     sub = dict(cfg)
     sub["c2"] = dict(cfg.get("c2") or {})
     sub["c2"]["operator_config"] = (spec.get("operator_config")
@@ -453,8 +406,6 @@ def build_server_client(cfg, spec, log=None):
 
 
 class FakeSliver:
-    """In-memory stand-in; in the package, not tests/, because the seed and CLIs need a no-op C2."""
-
     def __init__(self, callbacks=None, task_output="[dry-run c2] ok"):
         self._callbacks = dict(callbacks or {})
         self.task_output = task_output

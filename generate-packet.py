@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Generate the competition-wide competitor packet (pure local-file -> Markdown render)."""
 
 import argparse
 import json
@@ -15,7 +14,6 @@ REPO_ROOT = Path(__file__).resolve().parent
 
 
 def _service_display(pin):
-    """The scoreboard display name Quotient will use — one resolution, shared with setup.py."""
     from quotient.setup import _resolve_pin
     _name, check_key, cfg = _resolve_pin(pin)
     if check_key is None:
@@ -24,7 +22,6 @@ def _service_display(pin):
 
 
 def _scored_services(pins):
-    """Only pins that produce a scored check: a `plant_only` (scored: false) pin is not one."""
     out = set()
     for pin in pins or []:
         if isinstance(pin, dict) and pin.get("plant_only"):
@@ -36,7 +33,6 @@ def _scored_services(pins):
 
 
 def load_inject_schedule(comp_dir):
-# Inject titles + timing offsets only (never prompt.md content).
     injects_dir = comp_dir / "injects"
     if not injects_dir.is_dir():
         return []
@@ -171,7 +167,6 @@ def build_packet(comp_dir):
     )
     lines.append("")
     if compfile_flag(comp_dir / "Compfile", "portal", 0):
-        # Student portal (docs/portal.md): Quotient team login -> Proxmox web console.
         where = compfile_value(comp_dir / "Compfile", "portal_hostname", "")
         lines.append("### Web console")
         lines.append("")

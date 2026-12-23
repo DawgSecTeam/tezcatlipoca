@@ -1,5 +1,3 @@
-"""Verify a folder against its collection record; seal a finished write-up."""
-
 import os
 from pathlib import Path
 
@@ -15,10 +13,6 @@ from .manifest import load_manifest, save_manifest
 
 
 def verify_test(test_path):
-# Re-hash everything the collection claims, and report drift.
-#
-#     Reports are evidence, so they get the same treatment as any other artifact: a hash that is
-#     checked, not a filename that is trusted.
     test_path = Path(test_path)
     manifest = load_manifest(test_path)
     collection = load_collection(test_path)
@@ -54,11 +48,7 @@ def verify_test(test_path):
 
 
 def seal_test(test_path, *, author=None, force=False):
-# Flip the write-up to done: refuse while judgement markers remain, then re-hash.
-#
-#     The seal is what makes `writeup.status` mean something. Without it, "done" is a claim nobody
-#     checked — and the recommendations section is the part of this feature most likely to be
-#     skipped.
+# the seal is what makes writeup.status mean something: without it, "done" is a claim nobody checked (the recommendations section is the part most likely to be skipped)
     test_path = Path(test_path)
     manifest = load_manifest(test_path)
     report = test_path / REPORT_NAME
@@ -79,8 +69,6 @@ def seal_test(test_path, *, author=None, force=False):
         write_state(test_path / COLLECTION_NAME, collection)
     comp_dir = Path(manifest.get("comp_dir") or test_path.parent.parent)
     update_index(comp_dir)
-    # A finished write-up in a throwaway worktree is exactly what the teardown-time archive
-    # holds only as a skeleton — refresh it now, or the archive keeps a blank REPORT.md.
     archived = None
     if in_worktree():
         try:

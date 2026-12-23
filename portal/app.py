@@ -1,27 +1,3 @@
-"""Student range portal: Quotient team login -> Proxmox web console on the team's own boxes.
-
-Runs per competition on the scoring engine (portal_ops.deploy_portal), published on 127.0.0.1
-only and reached by the dashboard's student proxy or by operator SSH forwarding. docs/portal.md has
-the full design; the load-bearing rules are:
-
-  - Isolation is enforced HERE. The console token can open any team VM of the competition, so
-    every mint resolves the box from the SESSION's team (a team session can never name another
-    team), and relay ids are single-use and bound to the minting session.
-  - The gate: team consoles stay closed (423) until an admin opens access; admins bypass it.
-  - Never log into Quotient — portal/auth.py reads the portal's minimal account file, so no
-    session is touched and Quotient's event.conf (scoring/inject passwords, box checks) is
-    never mounted into the portal container.
-
-Environment (set by portal_ops in /opt/tez-portal/.env and compose.yaml):
-  PORTAL_CONFIG      portal.json (boxes, nodes, console tokens)       default /config/portal.json
-  PORTAL_EVENT_CONF  the portal's team/admin account file             default /config/portal-auth.conf
-  PORTAL_STATE_DIR   access.json (gate) + access.log                  default /state
-  PORTAL_SECRET_KEY  session-cookie signing key (required)
-  PORTAL_OPEN        1 = gate starts open when no access.json exists yet
-  PORTAL_COOKIE_SECURE  0 to allow the cookie over plain http (default 1)
-  PORTAL_DIST        the built frontend (portal/frontend, Vite)       default ./frontend/dist
-"""
-
 import asyncio
 import hmac
 import re
@@ -38,7 +14,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
-try:  # package import (tests) or flat import (the container runs `uvicorn app:app`)
+try:
     from portal.auth import EventConfAuth
     from portal.console import ConsoleBroker, ConsoleError
     from portal import ops_sync
@@ -49,15 +25,13 @@ except ImportError:  # pragma: no cover - container layout
 
 DIST_DIR = Path(__file__).resolve().parent / "frontend" / "dist"
 SESSION_MAX_AGE = 12 * 3600
-LOGIN_WINDOW = 300       # seconds
-LOGIN_MAX_FAILS = 10     # per client IP per window
-CONSOLE_WINDOW = 60      # seconds
-CONSOLE_MAX_MINTS = 30   # per authenticated session per window
-GATE_POLL_S = 2.0        # out-of-band portal-access.py close detection interval
+LOGIN_WINDOW = 300
+LOGIN_MAX_FAILS = 10
+CONSOLE_WINDOW = 60
+CONSOLE_MAX_MINTS = 30
+GATE_POLL_S = 2.0
 
 
-# state/access.json: {open, opened_at, opened_by} — re-read per request, because the CLI
-# toggle in portal_ops writes it out-of-band
 class AccessGate:
     def __init__(self, state_dir, default_open=False):
         self.path = Path(state_dir) / "access.json"
@@ -84,7 +58,6 @@ class AccessGate:
 
 
 class AccessLog:
-    # JSON-lines audit trail, collected into .automated-tests/<run-id>/ at teardown
     def __init__(self, state_dir):
         self.path = Path(state_dir) / "access.log"
         self._lock = threading.Lock()
@@ -126,10 +99,7 @@ class LoginLimiter:
             self._fails[key].append(self.clock())
 
 
-# state/requests.json: the team -> operator reset-request queue. The dashboard's ops sync is the
-# resolution authority — a status it returns for an id always wins locally, so an operator's
-# Approve/Deny and the reset run's outcome surface here with no dashboard -> portal path.
-# A team may hold ONE open request per box (pending or approved).
+# state/requests.json: team -> operator reset-request queue; the dashboard's ops sync is the resolution authority (a status it returns for an id always wins locally); a team may hold ONE open request per box (pending or approved)
 class ResetRequests:
     OPEN = ("pending", "approved")
 
@@ -145,7 +115,6 @@ class ResetRequests:
             return []
 
     def _write(self, rows):
-        # callers hold the lock: one writer at a time is already guaranteed
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_name(self.path.name + ".tmp")
         tmp.write_text(json.dumps(rows))
@@ -182,9 +151,7 @@ class ResetRequests:
             return False
 
 
-# The console token can open any team VM, so isolation is enforced HERE: every mint resolves
-# the box from the SESSION's team, and relay ids are single-use and bound to the minting session.
-# Never log into Quotient (one session per account) — auth.py reads event.conf.
+# isolation is enforced HERE: the console token can open any team VM, so every mint resolves the box from the SESSION's team and relay ids are single-use, bound to the minting session; never log into Quotient (auth.py reads event.conf)
 def _public_box(box):
     return {"name": box["name"], "os": box.get("os", "linux"), "ip": box.get("ip"),
             "firewall": bool(box.get("firewall"))}
@@ -208,7 +175,7 @@ def create_app(config_path, event_conf_path, state_dir, secret_key, *, broker=No
         ops_sync.start(requests_store, ops_url, ops_token)
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
-    app.requests_store = requests_store   # tests + future admin tooling reach the queue here
+    app.requests_store = requests_store
     app.add_middleware(SessionMiddleware, secret_key=secret_key, session_cookie="tez_portal",
                        max_age=SESSION_MAX_AGE, same_site="lax", https_only=cookie_secure)
 
@@ -270,8 +237,7 @@ def create_app(config_path, event_conf_path, state_dir, secret_key, *, broker=No
                 return None, err(404, "unknown team")
         box = next((b for b in teams[team_key]["boxes"] if b["name"] == box_name), None)
         if box is None:
-            # Same answer whether the box exists on another team or nowhere: a team session learns
-        # nothing about other teams' lineups.
+            # same answer whether the box exists on another team or nowhere: a team session must learn nothing about other teams' lineups
             return None, err(403 if s["role"] == "team" else 404, "no such box on this team")
         return (team_key, box), None
 
@@ -502,7 +468,6 @@ def create_app(config_path, event_conf_path, state_dir, secret_key, *, broker=No
             try:
                 entries.append(json.loads(line))
             except ValueError:
-                # One truncated line (a crash mid-write) must not 500 the whole audit view.
                 entries.append({"malformed": True, "raw": line[:200]})
         return {"entries": entries}
 
@@ -537,8 +502,6 @@ def create_app(config_path, event_conf_path, state_dir, secret_key, *, broker=No
         rows = requests_store.all() if s["role"] == "admin" else requests_store.for_team(s["team"])
         return {"requests": list(reversed(rows))}
 
-    # /assets from dist, every other GET falls through to index.html (react-router owns / and
-    # /console/<team>/<box>). Registered last so it can never shadow a route above.
     dist = Path(dist_dir) if dist_dir else None
     if dist and dist.is_dir():
         if (dist / "assets").is_dir():
@@ -559,7 +522,7 @@ def create_app(config_path, event_conf_path, state_dir, secret_key, *, broker=No
     return app
 
 
-if os.environ.get("PORTAL_SECRET_KEY"):  # container entrypoint: `uvicorn app:app`
+if os.environ.get("PORTAL_SECRET_KEY"):
     secret = os.environ.get("PORTAL_SECRET_KEY")
     if not secret:
         raise SystemExit("PORTAL_SECRET_KEY is required")
@@ -571,8 +534,6 @@ if os.environ.get("PORTAL_SECRET_KEY"):  # container entrypoint: `uvicorn app:ap
         default_open=os.environ.get("PORTAL_OPEN") == "1",
         cookie_secure=os.environ.get("PORTAL_COOKIE_SECURE", "1") != "0",
         dist_dir=os.environ.get("PORTAL_DIST") or DIST_DIR,
-        # Must NOT import the driver's config module: the portal runs in its own container and
-        # portal_ops._SHIP ships only portal/.
         ops_url=os.environ.get("TEZ_OPS_URL", ""),
         ops_token=os.environ.get("TEZ_OPS_TOKEN", ""),
         student_secret=os.environ.get("PORTAL_STUDENT_SECRET", ""),

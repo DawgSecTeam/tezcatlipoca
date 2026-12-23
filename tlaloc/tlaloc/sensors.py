@@ -1,5 +1,3 @@
-"""Sensors: read-only Quotient scoreboard mirror and blue-restore detector; reports, never decides."""
-
 import time
 
 from .errors import TlalocError
@@ -18,8 +16,6 @@ def _check_passed(check):
 
 
 class QuotientSensor:
-    """GET-only client for the scoring engine's API (session cookie + re-login)."""
-
     def __init__(self, base_url, admin_password, timeout=10):
         self.base_url = (base_url or "").rstrip("/")
         self.admin_password = admin_password
@@ -43,7 +39,7 @@ class QuotientSensor:
             self._login()
         response = self.session.get(f"{self.base_url}{path}", timeout=self.timeout)
         if response.status_code == 401:
-            self._login()                                   # cookie expired: once
+            self._login()
             response = self.session.get(f"{self.base_url}{path}", timeout=self.timeout)
         response.raise_for_status()
         self.calls += 1
@@ -54,7 +50,6 @@ class QuotientSensor:
                 for t in self._get("/api/teams")]
 
     def team_service_rounds(self):
-        """Per-service scored-round history (newest first) as [(epoch, up)]."""
         out = {}
         for team in self.teams():
             services = self._get(f"/api/services/{team['id']}") or []
@@ -75,7 +70,6 @@ class QuotientSensor:
         return out
 
     def team_service_map(self):
-        """Quotient's Last10Rounds are newest-first: rounds[0] is the latest scored round."""
         return {team: {name: rows[0][1] for name, rows in services.items()}
                 for team, services in self.team_service_rounds().items()}
 
@@ -128,7 +122,7 @@ class Sensors:
                 self.last_rounds = {}
         except TlalocError:
             raise
-        except Exception as exc:                 # network/JSON/HTTP
+        except Exception as exc:
             self.last_error = f"{type(exc).__name__}: {exc}"
             if self.log is not None:
                 self.log.emit("sensor_error", source="quotient", error=self.last_error)
@@ -138,7 +132,6 @@ class Sensors:
         return mapping
 
     def observe(self):
-        """DOWN -> UP flips land in world state as blue events: read by the mercy rule and digest resp."""
         mapping = self.poll()
         if mapping is None:
             return self.last_map, self.counts(), []
@@ -147,9 +140,6 @@ class Sensors:
             event["target"] = self._ip_for(event["team"], event["service"])
             if self.world is not None:
                 self.world.add_blue_event(event["team"], event["service"], event["target"])
-        # A restore can complete entirely between two polls: no DOWN was ever observed, so
-        # the edge above cannot see it. The live scoreboard plus red's own kill record is
-        # enough (and is the truth the rotation logic needs).
         missed = self._missed_restores(mapping)
         for event in missed:
             if self.world is not None:
@@ -162,9 +152,6 @@ class Sensors:
         return mapping, self.counts(), restores
 
     def _missed_restores(self, mapping):
-        """A service red took down that the scoreboard now scores UP was restored, whether
-        or not red watched the DOWN state. Match on the name red aimed at, never the unit
-        the effect resolved (splunk is stopped as lighttpd)."""
         out = []
         impacts = self.world.impacts() if self.world is not None else []
         for team, services in (mapping or {}).items():
@@ -188,7 +175,6 @@ class Sensors:
         return out
 
     def _ip_for(self, team, service):
-        """Resolve `<box>-<label>` scoreboard service name to the box's IP."""
         box_name = str(service or "").split("-", 1)[0]
         for box in self.intel.boxes():
             if box.get("team") == team and box.get("box") == box_name:
@@ -202,8 +188,7 @@ class Sensors:
         return dict(self.last_rounds)
 
     def counts(self):
-        """(up, down) per team, or {} when the mirror is stale: a stale count can never
-        prove an ROE cap, so it is refused rather than silently used (F-043)."""
+        """(up, down) per team; {} when stale — a stale count can never prove an ROE cap, so it is refused."""
         if not self.fresh():
             if self.last_map and self.log is not None:
                 self.log.emit("sensor_stale",
@@ -228,7 +213,6 @@ class Sensors:
 
 
 def diff_restores(previous, current):
-    """Absent from either side is a scoring change, not a restore."""
     out = []
     for team, status in (current or {}).items():
         before = (previous or {}).get(team) or {}

@@ -1,5 +1,4 @@
-"""The in-path firewall seed is installed verbatim on every team gateway: only the factory export
-is trusted by default, and an operator-approved custom seed cannot carry boot-time execution."""
+"""A custom firewall seed needs the operator knob and can never carry boot-time execution."""
 
 import hashlib
 import sys

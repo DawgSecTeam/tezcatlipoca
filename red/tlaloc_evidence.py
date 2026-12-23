@@ -1,5 +1,3 @@
-"""tlaloc evidence collection, manifest reading, and verdict rendering."""
-
 import io
 import json
 import subprocess
@@ -78,7 +76,6 @@ def collect_evidence(red_state_dir, evidence_dir, *, copy=None):
 
 
 def red_verdict(evidence_dir, *, engine="tlaloc"):
-    """The red verdict the dashboard consumes; coverage is the engine's job, not this."""
     evidence_dir = Path(evidence_dir)
     table_path = evidence_dir / "restore-table.json"
     verdict = {"engine": engine, "generated_at": _now(), "entries": 0,

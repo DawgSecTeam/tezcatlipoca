@@ -1,5 +1,3 @@
-"""Drives Quotient: build_event_conf(), seed_teams(), unpause_engine(), create_injects()."""
-
 import time
 from pathlib import Path
 
@@ -8,7 +6,6 @@ import requests
 from common.constants import PIN_CHECK_OVERRIDES
 from common.utils import record_degradation
 
-# Box slices Quotient understands; also the valid `check` values for score-only pins.
 _CHECK_SLICES = frozenset({"Web", "Dns", "Ssh", "Ftp", "Smtp", "Imap", "Sql", "Tcp"})
 
 _SERVICE_TO_CHECK = {
@@ -40,27 +37,18 @@ _SERVICE_TO_CHECK = {
     "New SMB Share":  ("Tcp", {"Display": "smb",   "Port": 445}),
     "RDP misconfigs": ("Tcp", {"Display": "rdp",   "Port": 3389}),
     "IIS HTTP":       ("Web", {"Display": "iis",   "Port": 80, "Scheme": "http", "Url": [{"Path": "/", "Status": 200}]}),
-    # CredLists is a placeholder: build_event_conf rewrites it to <box>.credlist so
-    # each box's PCR list carries that box's own accounts.
+    # CredLists is a placeholder: build_event_conf rewrites it to <box>.credlist so each box's PCR list carries that box's own accounts.
     "IIS FTP":        ("Ftp", {"Display": "ftp",   "Port": 21,  "CredLists": ["linux.credlist"]}),
 
-    # Scored but not nakon-planted: domain_ops injects ADDS/Domain Join, and
-    # generate_nakon_config strips them from the machine lists.
+    # Scored but not nakon-planted: domain_ops injects ADDS/Domain Join, and generate_nakon_config strips them from the machine lists.
     "ADDS":           ("Tcp", {"Display": "ldap",  "Port": 389}),
 
-    # AD DNS on the DC, scored with the same localhost A-record query the bind/named
-    # plants satisfy; the config plants it post-promotion (FINAL_STAGE_CONFIGS).
     "ad-dns-localhost": ("Dns", {"Display": "dns", "Port": 53,
                                  "Record": [{"Kind": "A", "Domain": "localhost",
                                              "Answer": ["127.0.0.1"]}]}),
-
-    # Score-only pins score a NATIVE service the catalog can't plant (AD's own DNS on
-    # 53, the AD SYSVOL share on 445): no nakon plant, no catalog-check entry.
 }
 
-# Per-slice defaults a `score/<slice>` pin starts from. Without these, every slice except Tcp
-# emitted an INVALID Quotient stanza (a Web check with no Url, a Dns check with no Record, an
-# Ssh/Ftp/Smtp/Imap/Sql check with no CredLists, a Sql check with no Kind).
+# Per-slice defaults a `score/<slice>` pin starts from; without them a slice emits an INVALID Quotient stanza (a Web check with no Url, a Dns check with no Record, an Ssh/Ftp/Smtp/Imap/Sql check with no CredLists, a Sql check with no Kind).
 _SLICE_DEFAULTS = {
     "Web": {"Display": "score", "Port": 80, "Scheme": "http",
             "Url": [{"Path": "/", "Status": 200}]},
@@ -81,12 +69,6 @@ def box_credlist_name(box_name):
 
 
 def _pin_overrides(pin, cfg, svc_name, *, score_only=False):
-    """Apply a pin's check overrides onto its slice's base config.
-
-    One implementation for planted and score-only pins: a `score/web` pin must accept the
-    same path/status/scheme overrides a planted web check does, or it emits a check Quotient
-    cannot validate.
-    """
     if not isinstance(pin, dict):
         return {}
     out = {}
@@ -126,12 +108,10 @@ def _warn_unknown_pin_keys(pin):
 def _resolve_pin(pin):
     svc_name = pin if isinstance(pin, str) else pin.get("name")
     if isinstance(pin, dict) and pin.get("plant_only"):
-        # plant_only mirrors score_only: the pin rides the machine list (a real plant) but
-        # emits no scored check — a separate score-only pin scores the service.
+        # plant_only mirrors score_only: the pin rides the machine list (a real plant) but emits no scored check — a separate score-only pin scores the service.
         return svc_name, None, None
     if isinstance(pin, dict) and pin.get("score_only"):
-        # `score/<slice>` names the slice; an explicit `check` overrides it. Defaulting a
-        # `score/dns` pin to Tcp scored a port-open check and silently dropped the record.
+        # `score/<slice>` names the slice; an explicit `check` overrides it (defaulting a `score/dns` pin to Tcp would score a port-open check and silently drop the record).
         named = (str(svc_name or "")[len("score/"):].capitalize()
                  if str(svc_name or "").startswith("score/") else "")
         check_key = pin.get("check") or (named if named in _CHECK_SLICES else "Tcp")
@@ -165,8 +145,7 @@ def expected_service_names(box_services: dict, boxes: list) -> set:
     return names
 
 
-# Quotient allows ONE session per account: a scheduled login on `admin` would kill the
-# operator's/harness's cookie, so automation gets the separate `scoring` account.
+# Quotient allows ONE session per account: a scheduled login on `admin` would kill the operator's/harness's cookie, so automation gets the separate `scoring` account.
 def _admin_accounts(ctx):
     accounts = [{"name": "admin", "pw": ctx["quotient_admin_password"]}]
     scoring_pw = ctx.get("quotient_scoring_password")
@@ -230,8 +209,7 @@ def build_event_conf(ctx: dict, box_services: dict) -> dict:
                     f'{{"name": "{svc_name}", "display": "<alt>"}} in box_services.json.')
             seen_displays.add(display)
             if check_cfg.get("CredLists"):
-                # The default pack is one per box so a PCR for one box cannot change
-                # another's expected credentials. Explicit pin overrides (domain) stay shared.
+                # The default pack is one per box so a PCR for one box cannot change another's expected credentials; explicit pin overrides (domain) stay shared.
                 check_cfg["CredLists"] = [
                     per_box_credlists[box["name"]] if name == "linux.credlist" else name
                     for name in check_cfg["CredLists"]]
@@ -241,8 +219,7 @@ def build_event_conf(ctx: dict, box_services: dict) -> dict:
         conf["box"].append(box_entry)
 
     if per_box_credlists or referenced_credlists:
-        # Every box gets a PCR-able list, including boxes whose scored checks are
-        # port-only: their Windows accounts are what a future auth check authenticates with.
+        # Every box gets a PCR-able list, including port-only boxes: their Windows accounts are what a future auth check authenticates with.
         declared = set(per_box_credlists.values()) | referenced_credlists
         conf["CredlistSettings"] = {
             "Credlist": [{"CredlistName": name, "CredlistPath": name}
@@ -252,7 +229,6 @@ def build_event_conf(ctx: dict, box_services: dict) -> dict:
     return conf
 
 
-# The recorded engine IP is a bare address; requests needs a scheme
 def _normalize_host(host: str) -> str:
     if host.startswith("http://") or host.startswith("https://"):
         return host.rstrip("/")
@@ -329,8 +305,6 @@ def unpause_engine(host: str, ctx: dict, start_clock: bool = True) -> None:
     print(f"[quotient] engine unpaused → {r.status_code}")
 
 
-# The engine's actual pause state, or None when the endpoint won't say — a resume asks
-# instead of blindly re-POSTing after a crash between the unpause POST and the state-flag save
 def engine_paused(host: str, ctx: dict):
     host = _normalize_host(host)
     try:
@@ -347,8 +321,6 @@ def engine_paused(host: str, ctx: dict):
         return None
 
 
-# Re-runs safely (dedup on titles), so the deploy records injects_created only when
-# nothing failed. Automation that must not evict `admin` passes the `scoring` account.
 def create_injects(host: str, admin_password: str, injects: list, username: str = "admin") -> tuple:
     if not injects:
         return 0, []

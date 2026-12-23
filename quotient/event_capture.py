@@ -1,5 +1,3 @@
-"""Quotient event capture + pause: capture the final scoreboard BEFORE pausing (a paused engine still answers these APIs), and never let a capture failure skip the pause."""
-
 import json
 import sys
 import time
@@ -11,7 +9,6 @@ import requests
 from config.config_ops import write_text_atomic
 
 
-# Uses the `scoring` automation account for least privilege and a clean audit trail.
 def login_scoring(base_url, password):
     session = requests.Session()
     r = session.post(f"{base_url}/api/login",
@@ -28,8 +25,6 @@ def dump_scoreboard(base_url, session, comp_dir, *, out_dir=None):
     errors = []
 
     def _get(path, label):
-        # A 200 whose body is literally `null` is a failed read too: callers do errors[-1],
-        # so every failure must append an error.
         try:
             r = session.get(f"{base_url}{path}", timeout=10)
             r.raise_for_status()
@@ -89,8 +84,7 @@ def pause_engine(base_url, session):
 
 
 def end_event(base_url, session, comp_dir):
-    # Non-zero exit unless capture AND pause both succeeded: an engine still scoring
-    # is not "over" however green the printed schedule looks.
+    # Capture BEFORE pausing (a paused engine still answers these APIs); non-zero exit unless capture AND pause both succeeded — an engine still scoring is not "over".
     errors = []
     try:
         errors = dump_scoreboard(base_url, session, comp_dir)

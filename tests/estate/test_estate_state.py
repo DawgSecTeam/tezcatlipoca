@@ -1,5 +1,3 @@
-"""estate/state.py: the one per-competition state document."""
-
 import json
 import os
 import stat
@@ -73,7 +71,6 @@ class EstateStateTest(unittest.TestCase):
 
 
 class FlatBridgeTest(unittest.TestCase):
-    """The phases still speak the flat state dict; the file speaks sections."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -88,12 +85,9 @@ class FlatBridgeTest(unittest.TestCase):
         self.assertEqual(self.state.data["secrets"]["teams"]["team1"]["identifier"], 101)
         self.assertEqual(self.state.data["templates"]["engine_template_vmid"], 1220)
         self.assertEqual(self.state.data["run"]["last_phase"], 8)
-        # An undeclared key is deploy bookkeeping and lands in run, never dropped.
         self.assertEqual(self.state.data["run"]["nakon_failed_steps"], ["x"])
 
     def test_flat_view_finds_the_engine_address_a_multinode_deploy_recorded(self):
-        # A multi-node deploy keeps the engine's address in `placement` (it is a per-node choice
-        # there), not in `identity` — and `verify`/every resume reads it from this flat view.
         self.state.absorb({"run_id": "run-abc12345", "scoring_vm_id": 1500})
         self.state.data["placement"] = {"engine_mgmt_ip": "10.0.0.252",
                                         "engine_mgmt_gw": "10.0.0.1"}
@@ -108,7 +102,6 @@ class FlatBridgeTest(unittest.TestCase):
         self.state.absorb(flat)
         self.state.save()
         reloaded = state.EstateState.load(Path(self.tmp.name)).flatten()
-        # Every written key survives; the skeleton's own comp_name is extra.
         self.assertEqual({key: reloaded[key] for key in flat}, flat)
         self.assertEqual(reloaded["comp_name"], Path(self.tmp.name).name)
 
@@ -146,8 +139,7 @@ class TheDocumentIsTheOnlyWriter(unittest.TestCase):
 
 
     def test_a_red_identity_write_survives_the_deploy_state_save(self):
-        # red01_ops writes `red` straight to the file; the context's save used to clobber
-        # its own copy, and teardown then skipped red01.
+        # red01_ops writes `red` straight to the file; a context save must not clobber it.
         from deploy_lib.context import DeployContext
         from red import red01_ops
 
@@ -162,8 +154,6 @@ class TheDocumentIsTheOnlyWriter(unittest.TestCase):
                          {"vmid": 1671, "ip": "10.0.0.195", "node": "proxmox"})
 
     def test_a_placement_write_survives_the_deploy_state_save(self):
-        # The planner writes `placement` straight to the file; the context's save used to
-        # clobber it. That record keeps red01's selected address durable, never re-derived.
         from deploy_lib.context import DeployContext
         from multinode.placement_record import write_placement
 
@@ -196,7 +186,6 @@ doc.save()
 
 
 class LockedStateWrites(unittest.TestCase):
-    """F-008/F-023: every write is serialized, and a lost lock is a refusal, not a fallback."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -212,9 +201,7 @@ class LockedStateWrites(unittest.TestCase):
             time.sleep(0.01)
 
     def test_a_snapshot_save_cannot_lose_a_locked_writers_commit(self):
-        # The assessment's two-process race: A holds an unlocked load -> mutate snapshot while
-        # B commits through update(). A's save must merge B's teardown journal instead of
-        # publishing its stale snapshot over it.
+        # A snapshot save must merge a concurrent writer's commit, not publish its stale snapshot over it.
         ready, go = self.comp / "ready", self.comp / "go"
         env = {k: v for k, v in os.environ.items() if not k.startswith("TEZ_")}
         env["TEZ_TEST_OFFLINE"] = "1"

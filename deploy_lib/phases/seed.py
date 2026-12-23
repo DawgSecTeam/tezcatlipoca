@@ -1,5 +1,3 @@
-"""Phase 8: seed teams, unpause the engine, create injects (each once), then the opt-in portal."""
-
 from config.injects_config import injects_fingerprint
 from engine.engine_event_ops import ensure_event_conf_current
 from portal.portal_ops import deploy_portal
@@ -22,7 +20,6 @@ def phase8_seed(ctx):
         if wait_for_http(f"http://{ctx.scoring_ip}/api/login", timeout=120) is False:
             raise RuntimeError(f"Quotient did not answer HTTP at {ctx.scoring_ip} within 120s")
 
-    # Re-push event.conf if comp files changed before a resume (no-op when unchanged).
     if ctx.boxes and ctx.box_creds:
         with timed(ctx.comp_dir, 8, "event_conf_drift"):
             fresh = ensure_event_conf_current(
@@ -33,8 +30,7 @@ def phase8_seed(ctx):
                 extra_credlists=({"domain": ctx.domain_creds} if ctx.domain_creds else None))
         if fresh is False:
             ctx.state["event_conf_repushed"] = True
-            # A rewritten event.conf invalidates the seeded flag: the next step must actually
-            # seed, or the range keeps scoring the DB's old team set (F-081).
+            # A rewritten event.conf invalidates the seeded flag: the next step must actually seed, or the range keeps scoring the DB's old team set.
             ctx.state.pop("seeded", None)
             ctx.save_state()
             with timed(ctx.comp_dir, 8, "wait_quotient_after_repush"):
@@ -48,9 +44,6 @@ def phase8_seed(ctx):
     }
 
     if not ctx.state.get("seeded"):
-        # Always seed with start=False BEFORE snap_prepared so tz-ready captures a stopped
-        # competition clock and zero elapsed time; unpause_engine starts the clock afterwards
-        # when --hold-start is not set.
         print("  Seeding teams (clock held until prepared restore point is captured)...")
         with timed(ctx.comp_dir, 8, "seed_teams"):
             seed_teams(ctx.scoring_ip, quotient_ctx, start=False)
@@ -64,8 +57,6 @@ def phase8_seed(ctx):
     if not ctx.state.get("red_deployed"):
         snap_prepared(ctx)
 
-    # Arm red BEFORE starting the scoring clock (or mark held on --hold-start) so implant
-    # deployment time is never billed against teams and T0 opens on an armed range.
     from deploy_lib.phases.final import begin_red_after_delivery
     begin_red_after_delivery(ctx, ctx.state.get("red"))
 
@@ -76,8 +67,7 @@ def phase8_seed(ctx):
     else:
         if not ctx.state.get("engine_unpaused"):
             if not ctx.state.get("t0"):
-                # T0 is the inject anchor; save it before the clock POST so a crash between
-                # the clock and the unpause cannot lose it and drift every inject window.
+                # T0 is the inject anchor; save it before the clock POST so a crash between the clock and the unpause cannot lose it and drift every inject window.
                 ctx.state["t0"] = utc_now_rfc3339()
                 ctx.save_state()
             paused = engine_paused(ctx.scoring_ip, quotient_ctx)
@@ -91,8 +81,6 @@ def phase8_seed(ctx):
             ctx.save_state()
         else:
             if not ctx.state.get("t0"):
-                # A resume of a range whose clock is already running and whose T0 predates
-                # the field: the first anchor recorded is the best a re-run can reuse.
                 ctx.state["t0"] = utc_now_rfc3339()
                 ctx.save_state()
             print("  Engine already unpaused (resume) — skipping.")

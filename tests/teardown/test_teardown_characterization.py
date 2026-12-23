@@ -1,9 +1,4 @@
-"""Characterization tests for the teardown redesign's seven invariants (docs/internals.md#teardown)."""
-# I1 ownership total and verified; I2 force by default, only against owned targets;
-# I3 evidence before destruction, a dead box never blocks; I4 resumable without a flag;
-# I5 same-comp different-run is foreign everywhere; I6 refusals name saw/expected/remedy;
-# I7 exit 0 means the estate is clean for this ownership set. The API is faked at EVERY
-# owning module (infra.client/infra.ownership, teardown.machinery) or the test dials the node.
+# Fake the API at EVERY owning module (infra.client/infra.ownership, teardown.machinery) or the test dials the node.
 
 import contextlib
 import importlib.util
@@ -58,7 +53,7 @@ class FakePVE:
         self.listing_fails = set(listing_fails)
         self.deleted = []
         self.puts = []
-        self.calls = []          # (method, path, params) — proves WHICH endpoint was used
+        self.calls = []
 
     def __call__(self, method, path, **kw):
         self.calls.append((method, path, kw.get("params")))
@@ -122,7 +117,7 @@ class OwnershipTotality(unittest.TestCase):
             self.assertIn("no run id", msg)
             self.assertIn("estate-state.json", msg)
             self.assertIn("remove it by hand", msg)
-            self.assertTrue(ctx.exception.remedy)      # the vocabulary is complete
+            self.assertTrue(ctx.exception.remedy)
 
     def test_endpoint_mismatch_is_refused_with_both_endpoints(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -136,16 +131,13 @@ class OwnershipTotality(unittest.TestCase):
             msg = str(ctx.exception)
             self.assertIn("https://old:8006", msg)
             self.assertIn("https://new:8006", msg)
-            self.assertTrue(ctx.exception.remedy)      # every refusal carries a remedy
+            self.assertTrue(ctx.exception.remedy)
 
     def test_a_gcp_range_is_judged_against_the_gcp_label_not_a_pve_url(self):
         with tempfile.TemporaryDirectory() as tmp:
             comp = Path(tmp)
             document = estate_state.EstateState.load(comp)
             import providers
-            # the fake SA spans the WHOLE test: load_ownership re-derives the label at
-            # teardown/machinery.py:52, and the host's real service account file is none of
-            # this test's business (live CLIs gate on require_identity before ever loading)
             with patch("providers.gcp.client.load_credentials",
                        return_value={"project_id": "test-proj"}), \
                     patch.dict(os.environ, {"TEZ_PROXMOX_ENDPOINT": "https://new:8006"}):
@@ -156,8 +148,6 @@ class OwnershipTotality(unittest.TestCase):
             self.assertEqual(ownership.run_id, RUN)
 
     def test_sweep_ignores_a_clone_marker_only_vm(self):
-    # The leftover sweep matches TAGS only; a clone-marker-only VM is reclaimable solely
-        # through the guarded delete primitive.
         fake = FakePVE(nodes={"n": [vm(12, "half-clone", "")]},
                        cfgs={12: {"description": ownership.clone_marker(COMP)}})
         with patch.object(machinery, "proxmox_api", fake), \
@@ -198,8 +188,6 @@ BOXES = [{"name": "dc01", "last_octet": 2, "template": "base-windows-server"}]
 
 
 class MainSequence(unittest.TestCase):
-# drives destroy-competition.main() offline, every destructive call a log entry.
-
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -240,12 +228,8 @@ class MainSequence(unittest.TestCase):
             patch.object(ownership, "proxmox_api", FakePVE()),
             patch.object(ownership, "wait_for_proxmox_task", lambda *a, **k: None),
             patch.object(infra_client, "live_vmids", lambda: []),
-            # red01.py binds proxmox_api itself: an unpatched binding dials the node, and the
-            # "unknown" verdict it returns now (correctly) fails the teardown.
             patch("infra.red01.proxmox_api", FakePVE()),
             patch.object(red01_ops, "recorded_identity", lambda *a, **k: {"vmid": 999, "ip": "", "node": ""}),
-            # The entry point refuses without the ambient estate identity (verify_clean
-            # needs it); this harness exercises the sequence, not the refusal.
             patch.dict(os.environ, {"TEZ_PROXMOX_ENDPOINT": "https://pve.invalid:8006"}),
             patch.object(sys, "argv", argv),
         ]
@@ -276,8 +260,6 @@ class MainSequence(unittest.TestCase):
                            subprocess.CompletedProcess(["x"], 1, "", "identity refused"))
         self.assertIn("estate_destroy", calls)
 
-
-
     def test_i7_estate_refusal_reports_survivors_and_exits_nonzero(self):
         refused = [{"entry": {"kind": "team_box", "node": "n", "name": "team1-web01",
                               "vmid": 101, "bridge": None},
@@ -285,7 +267,6 @@ class MainSequence(unittest.TestCase):
         with self.assertRaises(SystemExit) as ctx:
             self._main(["--yes"], estate=lambda *a, **k: self.log.append("estate_destroy") or
                        {"destroyed": [], "skipped": [], "refused": refused})
-        # sys.exit(str) means a failed (nonzero) teardown
         self.assertTrue(ctx.exception.code)
         self.assertIn("did not complete", self.out)
 
@@ -308,7 +289,7 @@ class RefusalVocabulary(unittest.TestCase):
         self.assertIn("40", str(ctx.exception))
         self.assertIn("UNTAGGED", ctx.exception.saw)
         self.assertTrue(ctx.exception.expected)
-        self.assertIn("clone marker", ctx.exception.detail)  # what would change its mind
+        self.assertIn("clone marker", ctx.exception.detail)
         self.assertTrue(ctx.exception.as_line().startswith("TEARDOWN-REFUSAL "))
 
 

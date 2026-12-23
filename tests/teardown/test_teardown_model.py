@@ -1,11 +1,3 @@
-"""Unit tests for the teardown object model (docs/internals.md#teardown).
-
-The characterization suite pins the OLD entry points; these pin the NEW
-types: Ownership, Refusal's vocabulary and machine line, Inventory
-classification and fail-closed reads, plan construction (evidence ordering as
-a type check), and the engine's policy application + journal + verify_clean
-exit contract."""
-
 import json
 import sys
 import tempfile
@@ -71,7 +63,6 @@ class InventoryClassified(unittest.TestCase):
         self.assertEqual(inv.listing_failed()[0][0], "n2")
 
 
-
 class NoopStep(Step):
     name = "noop"
     kind = EVIDENCE
@@ -88,7 +79,6 @@ class PlanConstruction(unittest.TestCase):
         with self.assertRaises(PlanError) as ctx:
             self._terminal([EstateStep(), ArtifactStep()])
         self.assertIn("evidence-before-destruction", str(ctx.exception))
-
 
 
 class EnginePoliciesAndJournal(unittest.TestCase):
@@ -162,7 +152,7 @@ class EnginePoliciesAndJournal(unittest.TestCase):
         eng = self._engine()
         eng.execute(self._plan([Collect()]))
         eng.execute(self._plan([Collect()]))
-        self.assertEqual(len(calls), 1)   # second pass skipped via the journal
+        self.assertEqual(len(calls), 1)
 
     def test_gates_run_before_any_step(self):
         order = []
@@ -217,12 +207,10 @@ class VerifyClean(unittest.TestCase):
                                        f"tezcatlipoca;comp-{COMP};{OTHER_RUN}",
                                        status="running"))
         report = self._engine().verify_clean(self._plan())
-        self.assertTrue(report.clean, report.problems)   # concurrent coexistence
+        self.assertTrue(report.clean, report.problems)
         self.assertTrue(any("DIFFERENT run" in n for n in report.notes))
 
     def test_a_recycled_red01_vmid_is_attributed_and_not_this_ranges_leak(self):
-        # The occupant's bad-auto marker names another competition, so OUR red01 is gone and
-        # the vmid was recycled — a note, not a refusal.
         self.ctx.deployed_state = {"run_id": RUN, "red": {"vmid": 3570}}
 
         def api(method, path, **kw):
@@ -258,8 +246,6 @@ class VerifyClean(unittest.TestCase):
 
 
     def test_teams_only_never_reaches_the_template_destroy(self):
-        # The scrim harness's --keep-templates sets exactly this (ctx.full=False), which is
-        # what makes the templates survive with their hash record for the next run.
         from engine.template_freeze import save_template_hashes
         save_template_hashes(self.comp, golden={"web01": {"hash": "h"}})
         ctx = TeardownContext(comp_dir=self.comp, env={}, teams={}, boxes=[], deployed_state={},
@@ -271,11 +257,9 @@ class VerifyClean(unittest.TestCase):
         destroy.assert_not_called()
         self.assertEqual(result.status, "ok")
         from engine.template_freeze import load_template_hashes
-        # reuse record kept with them
         self.assertTrue(load_template_hashes(self.comp).get("golden"))
 
     def test_full_teardown_does_reach_the_template_destroy(self):
-        # The other half of the pair: a default teardown still removes the templates.
         ctx = TeardownContext(comp_dir=self.comp, env={}, teams={}, boxes=[], deployed_state={},
                               ownership=OURS, placement=None, nodes=["n"], default_node="n",
                               inventory=None, full=True)
@@ -286,9 +270,6 @@ class VerifyClean(unittest.TestCase):
         self.assertEqual(result.status, "ok")
 
     def test_another_runs_kept_template_warns_instead_of_failing_the_estate(self):
-        # This fallback only runs when the document records no template of its own, so the
-        # kept template belongs to another range: failing on it stranded a range whose
-        # deploy died before adopting the cache (live: cde-2026 run-438f7c08).
         ctx = TeardownContext(comp_dir=self.comp, env={}, teams={}, boxes=[], deployed_state={},
                               ownership=OURS, placement=None, nodes=["n"], default_node="n",
                               inventory=None, full=True)
@@ -300,9 +281,6 @@ class VerifyClean(unittest.TestCase):
         self.assertIn("another run", result.detail)
 
     def test_a_recorded_template_another_run_owns_warns_instead_of_failing(self):
-        # The same situation through the recorded path: the document names the template, a
-        # later deploy adopted it, and the run-scoped guard refuses it. It is a kept template,
-        # not an incomplete teardown (live: cov-full-b/c engine templates).
         document = estate_state.EstateState.load(self.comp)
         document.data["identity"] = {"comp_name": COMP, "run_id": RUN}
         document.record("golden", "n", "golden-web01", vmid=1151)
@@ -322,8 +300,6 @@ class VerifyClean(unittest.TestCase):
         self.assertIn("another run", result.detail)
 
     def test_lost_evidence_is_a_note_never_a_problem(self):
-        # A teardown that lost evidence still exits clean — a wedged box never holds a destroy
-        # hostage — but it must not read like a clean one at the point the operator reads it.
         from teardown.engine import save_teardown_journal
         test_dir = self.comp / ".automated-tests" / RUN
         test_dir.mkdir(parents=True)
@@ -338,9 +314,7 @@ class VerifyClean(unittest.TestCase):
 
 
 class EngineCapture(unittest.TestCase):
-# The engine's final scoreboard lives only in its database, and EstateStep deletes that
-#     database: the step must capture it for the run whose harness never did — and never
-#     overwrite a harness capture that already exists.
+    # The scoreboard lives only in the engine DB that EstateStep deletes: capture it, never overwrite a harness capture.
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -362,9 +336,6 @@ class EngineCapture(unittest.TestCase):
 
 
     def test_an_empty_harness_folder_is_replaced_not_captured_into(self):
-        # A recorded-but-empty engine dir means the harness capture never landed. Capturing
-        # into it would be a self-copy: the collector's local seal unlinks the destination
-        # before copying, so the file it just wrote would be gone and recorded absent.
         from artifacts_lib.manifest import load_manifest, record_paths
         stale = self._folder() / "evidence" / "engine"
         stale.mkdir(parents=True)

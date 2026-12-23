@@ -1,5 +1,3 @@
-"""Range-level flocks: one scrim per resolved competition workspace, and per range identity."""
-
 import fcntl
 import json
 import os
@@ -16,28 +14,22 @@ def _locks_dir():
 
 
 def scrim_lock_path(comp):
-    """The lock file for a resolved competition workspace."""
     slug = re.sub(r"[^A-Za-z0-9._-]", "_", str(Path(comp).resolve()))
     return _locks_dir() / f"scrim-{slug}.lock"
 
 
+# Shared by every workspace holding the same deployed range; the path lock alone let two copies scrim concurrently.
 def range_lock_path(comp):
-    """The lock shared by every workspace holding the same deployed range, or None.
-
-    The path lock alone let two copies of one range (same run id, same engine) scrim
-    concurrently: each copy resolves to a different file, so both "held" one range.
-    """
     from estate import state as estate_state
     flat = estate_state.load_flat(comp) or {}
     comp_name, run_id = flat.get("comp_name"), flat.get("run_id")
     if not comp_name or not run_id:
-        return None                # not deployed yet: nothing but the path to serialize on
+        return None
     slug = re.sub(r"[^A-Za-z0-9._-]", "_", f"{comp_name}-{run_id}")
     return _locks_dir() / f"scrim-range-{slug}.lock"
 
 
 def lock_holder(comp):
-    """Return the holder metadata for this workspace's scrim lock, or None when free."""
     lock_path = scrim_lock_path(comp)
     if not lock_path.exists():
         return None
@@ -73,7 +65,7 @@ def _take(lock_path, comp, range_wide):
         try:
             info = json.loads(holder) if holder else {}
         except ValueError:
-            info = {"pid": holder}          # a pre-JSON lock file still names its holder
+            info = {"pid": holder}
         where = ("another scrim of this RANGE (holding a copy of the same deployed range)"
                  if range_wide else "another scrim of this range")
         raise SystemExit(
@@ -94,7 +86,6 @@ def _take(lock_path, comp, range_wide):
 
 
 def acquire_scrim_lock(comp):
-    """Take this range's workspace flock and the range-identity flock, or refuse naming the holder."""
     lock_path = scrim_lock_path(comp)
     if str(lock_path) in _LOCKS:
         return
@@ -105,7 +96,6 @@ def acquire_scrim_lock(comp):
 
 
 def _same_event(stamp, run_t0):
-    """True when the state's recorded T0 is this run dir's T0 — the same event resuming."""
     if not stamp or run_t0 is None:
         return False
     from datetime import datetime, timezone
@@ -116,14 +106,8 @@ def _same_event(stamp, run_t0):
     return abs(recorded.replace(tzinfo=timezone.utc).timestamp() - float(run_t0)) <= 300
 
 
+# Refuse a scrim against a live/ended event: a scrim stops red, moves inject windows and destroys the range at its deadline.
 def refuse_live_event(comp, allow=False, run_t0=None):
-    """Refuse a scrim against a range whose state records a live (or ended) event.
-
-    A scrim stops red, re-anchors the inject windows at its own T0 and destroys the range at
-    its deadline, so pointing it at a running event destroys that event. An armed-but-paused
-    range (a --hold-start deploy) is the scrim's own starting point; a --resume-event whose
-    run-dir T0 is the state's T0 is the same event continuing. --allow-live-range overrides.
-    """
     from estate import state as estate_state
     flat = estate_state.load_flat(comp) or {}
     if allow or not flat:
@@ -143,12 +127,8 @@ def refuse_live_event(comp, allow=False, run_t0=None):
     )
 
 
+# Never on the full-deploy path: the create-competition child takes the same lock and would be refused.
 def acquire_range_engine_lock(comp):
-    """Take the range's engine flock so a no-deploy scrim serializes with deploys/redeploys.
-
-    Never called on the full-deploy path: its create-competition child takes the same lock,
-    and a parent holding it would refuse the child it is about to spawn.
-    """
     from nakonops.nakon_lock_ops import acquire_engine_lock
     from common.constants import SCORING_ENGINE_VMID
     from estate import state as estate_state

@@ -1,6 +1,3 @@
-"""The phase-6 credlist SQL re-ensure: mysql final-stage plants rebuild the auth
-tables, so the users fix_services created pre-plant must be re-added after it."""
-
 import json
 import os
 import sys

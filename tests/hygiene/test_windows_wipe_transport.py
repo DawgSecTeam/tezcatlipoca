@@ -1,12 +1,3 @@
-"""The Windows wipe transport must survive real script sizes.
-
-Three transports were live-proven and two broke (in iteration 2's
-pre-T0 wipe): -EncodedCommand with the 103-path skip header crossed the Windows
-shell's command-line limit ("The command line is too long.", instant fail), and
-`powershell -Command -` parses stdin LINE BY LINE so the multi-line $skip array
-broke with "Missing expression after ','". The transport is scp + -File; these
-tests pin the shape.
-"""
 import sys
 import unittest
 from pathlib import Path
@@ -23,8 +14,7 @@ CREDS = {"KEY_PATH": "/k", "VM_USER": "jump", "ENGINE_IP": "10.0.0.248",
 
 class WindowsWipeTransport(unittest.TestCase):
     def test_script_travels_as_a_file_not_the_command_line(self):
-    # A 100+ path skip header must not ride argv (cmd.exe 8191-char cliff)
-    #         nor stdin line-parsing (-Command - REPL semantics).
+    # A 100+ path skip header must not ride argv (cmd.exe 8191-char cliff) nor stdin (-Command - REPL semantics).
         seen = {}
 
         def fake_run(argv, **kwargs):
@@ -39,7 +29,7 @@ class WindowsWipeTransport(unittest.TestCase):
             r = clean_trails._run_windows_script(CREDS, "192.168.120.2",
                                                  "Write-Output 'x'" * 200)
         self.assertEqual(r.returncode, 0)
-        self.assertEqual(len(seen["legs"]), 2)            # scp up, then -File
+        self.assertEqual(len(seen["legs"]), 2)
         self.assertIn("scp", seen["legs"][0])
         self.assertIn("-File", seen["legs"][1])
         self.assertNotIn("EncodedCommand", seen["legs"][1])
@@ -53,8 +43,7 @@ class WindowsWipeTransport(unittest.TestCase):
         self.assertEqual(r.returncode, 255)
 
     def test_cleanup_does_not_mask_the_powershell_exit_code(self):
-    # The -File leg's rc must be PowerShell's: the staged file is deleted
-    #         BEFORE it runs (`del ... &`), never chained after (`; del`).
+    # The -File leg's rc must be PowerShell's: the staged file is deleted BEFORE it runs (`del ... &`).
         joined = []
 
         def fake_run(argv, **kwargs):

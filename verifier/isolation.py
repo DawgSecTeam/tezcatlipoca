@@ -1,5 +1,3 @@
-"""Team-isolation gate: FORWARD DROP rule present AND exercised by a cross-team probe."""
-
 import ipaddress
 import re
 import subprocess
@@ -10,7 +8,6 @@ from verifier.model import CheckError, gate_fail, gate_pass, gate_skip
 
 
 def _team_identifiers(teams):
-# Sorted string identifiers (the third IP octet); an entry without one is tolerated, not fatal.
     out = set()
     for t in (teams or {}).values():
         ident = t.get("identifier") if isinstance(t, dict) else None
@@ -49,13 +46,7 @@ def _rule_sides(line):
 
 
 def _has_isolation_rule(stdout, subnet_ips):
-# A FORWARD DROP whose -s AND -d each cover every team subnet, reachable before any ACCEPT
-#     that covers the same pair.
-#
-#     The subnets are DERIVED from the team identifiers, not the hardcoded 192.168.0.0/16 the old
-#     match required: a range renumbered off that supernet must not read PASS off the stale literal.
-#     iptables is first-match, so a DROP below a broad ACCEPT is decorative — the old presence
-#     check passed a range whose teams could still route to each other.
+# Subnets are DERIVED from the team identifiers, not a hardcoded supernet; iptables is first-match, so a DROP below a broad ACCEPT that covers the same pair is decorative.
     lines = stdout.splitlines()
     for index, line in enumerate(lines):
         if not _DROP_RE.search(line):
@@ -85,8 +76,7 @@ def _has_isolation_rule(stdout, subnet_ips):
 
 
 def _tcp_probe_cmd(host, port):
-    # The host is interpolated into a remote bash -c string; only a validated IPv4 literal may
-    # reach it, because verify reads box addresses from nakon-config.json without re-validating.
+    # The host is interpolated into a remote bash -c string; only a validated IPv4 literal may reach it, because verify reads box addresses from nakon-config.json without re-validating.
     try:
         host = str(ipaddress.IPv4Address(str(host)))
     except ValueError:
@@ -101,7 +91,6 @@ def _mgmt_probe_host():
 
 
 def _team_to_mgmt(ctx, from_ip, mgmt_host):
-    """The estate API must be unreachable from a team box. True blocked / False reachable / None unknown."""
     try:
         proc = context.ssh_via_gateway(ctx, from_ip, _tcp_probe_cmd(mgmt_host, 8006))
     except (CheckError, subprocess.TimeoutExpired):
@@ -112,8 +101,7 @@ def _team_to_mgmt(ctx, from_ip, mgmt_host):
 
 
 def _target_live_from_engine(ctx, to_ip):
-# True/False/None: can the engine itself open to_ip:22? The engine's traffic to a directly-attached
-#     team subnet is OUTPUT, not FORWARD, so the DROP rule cannot apply — a liveness signal.
+# True/False/None: can the engine itself open to_ip:22? The engine's traffic to a directly-attached team subnet is OUTPUT, not FORWARD, so the DROP rule cannot apply — a liveness signal.
     try:
         proc = context.ssh_to_engine(
             ctx, _tcp_probe_cmd(to_ip, 22))
@@ -125,9 +113,7 @@ def _target_live_from_engine(ctx, to_ip):
 
 
 def check_isolation(ctx, teams, boxes):
-# Confirm isolation DROP rule present and actually blocks cross-team traffic. A rule that exists but
-#     couldn't be exercised is SKIP, never a pass: a dead/stopped target also yields RC!=0, so "blocked"
-#     additionally requires the engine to reach the target and the internet control to pass.
+# A rule that exists but couldn't be exercised is SKIP, never a pass: a dead/stopped target also yields RC!=0, so "blocked" additionally requires the engine to reach the target and the internet control to pass.
     print("\n[3/5] ISOLATION")
     identifiers = _team_identifiers(teams)
     subnets = [f"192.168.{i}.1" for i in identifiers]
@@ -157,7 +143,6 @@ def check_isolation(ctx, teams, boxes):
         parts = box.get("ip", "").split(".")
         if len(parts) != 4 or parts[2] not in identifiers:
             continue
-        # Prefer a Linux box per team: the probe authenticates as the linux box_username.
         cur = team_ips.get(parts[2])
         if cur is None or (is_linux_box(box) and not is_linux_box(box_by_ip.get(cur, {}))):
             team_ips[parts[2]] = box["ip"]

@@ -6,9 +6,7 @@ import { portalPath, api, kindOf } from '../api'
 import { Button, Modal, PlatformBadge, ThemeToggle } from '../ui-kit/ui'
 import { Icon, Logo } from '../ui-kit/kit'
 
-// One Proxmox console per tab: ask the portal for a one-shot relay, then noVNC over it.
-// The portal never hands the browser a Proxmox credential — only the relay id and the VNC
-// ticket (noVNC's RFB password), which is useless without the relay (portal/console.py).
+// the portal never hands the browser a Proxmox credential — only the relay id + VNC ticket (noVNC RFB password), useless without the relay (portal/console.py)
 
 const STATUS = {
   connecting: ['connecting…', 'text-muted'],
@@ -95,9 +93,7 @@ export default function Console() {
       shared: true,
       wsProtocols: ['binary'],
     })
-    // PVE's vncwebsocket only completes the RFB 3.3 handshake (live-found 2026-10-04,
-    // docs/reports/firewall-live-2026-10-04-report.md); noVNC has no public knob for the
-    // version cap, so lower the internal one before the server greeting arrives.
+    // PVE's vncwebsocket only completes the RFB 3.3 handshake; noVNC has no public knob for the version cap, so lower the internal one before the server greeting arrives
     r._rfbMaxVersion = 3.3
     r.scaleViewport = true
     r.background = 'transparent'

@@ -1,5 +1,3 @@
-"""The decision layer: thresholds, fallbacks, the arbiter, and offline replay."""
-
 import json
 from pathlib import Path
 
@@ -26,8 +24,6 @@ def candidates_from(record):
 
 
 class StubLLM:
-    """A fixed reply, a chooser callable, or a failure."""
-
     def __init__(self, reply=None, chooser=None, boom=False):
         self.enabled = True
         self.reply = reply
@@ -64,12 +60,9 @@ def stub_for(record):
                              "escalate_now": {"type": "noul", "noul": 0.1}})
 
 
-# --- the chain over recorded bundles -----------------------------------------
-
 @pytest.mark.parametrize("record", records(), ids=lambda r: f"cycle{r['cycle']}")
 def test_replay_of_recorded_bundles(tmp_path, record):
-    # Replay reproduces the ENVIRONMENT that produced the record: only a chain that recorded
-    # an arbiter decision had an arbiter available.
+    # Replay reproduces the environment that produced the record: only a chain that recorded an arbiter decision had an arbiter available.
     arbiter = (StubLLM(chooser=lambda options: {"id": options[0]["id"],
                                                 "why": "replay: first bounded option"})
                if record["source"] == "llm_arbiter" else None)
@@ -91,13 +84,10 @@ def test_replay_of_recorded_bundles(tmp_path, record):
         assert decision.source == "deterministic"
         assert decision.chosen is not None
         assert decision.chosen["id"] == candidates[0]["id"]
-    # the decision is logged with its whole chain
     logged = [e for e in ctx.log.read() if e["kind"] == "decision"]
     assert logged and logged[-1]["theta"] == threshold
     assert logged[-1]["source"] == decision.source
 
-
-# --- the gate -----------------------------------------------------------------
 
 def test_high_confidence_acts(tmp_path):
     ctx, policy, decider = decider_for(tmp_path, StubClef(answers={
@@ -169,7 +159,7 @@ def test_clef_down_degrades_to_the_deterministic_pick(tmp_path):
                                  45, "plant it")]
     decision = decider.next_effect(1, {}, candidates)
     assert decision.source == "deterministic"
-    assert decision.chosen is not None                 # it still ACTS
+    assert decision.chosen is not None
     assert decision.chosen["id"] == candidates[0]["id"]
     assert candidates[0]["id"] in (decision.note or "")
 
@@ -200,8 +190,6 @@ def test_no_candidates_is_a_clean_hold(tmp_path):
     assert decision.source == "deterministic" and decision.chosen is None
     assert decision.answer == "hold"
 
-
-# --- the smaller questions ----------------------------------------------------
 
 def test_pressure_count_uses_the_expected_value_indices():
     answer = {"type": "score", "score": 1.24,
@@ -241,10 +229,8 @@ def test_per_question_thresholds_override(tmp_path):
     candidates = [make_candidate("recon", {"ip": "192.168.1.10"}, 15, "scan it")]
     decision = decider.next_effect(1, {}, candidates)
     assert decision.theta == 0.9
-    assert decision.source == "deterministic"      # 0.75 < 0.9
+    assert decision.source == "deterministic"
 
-
-# --- command intent -----------------------------------------------------------
 
 def test_command_intent_keeps_the_deterministic_floor(tmp_path):
     ctx, policy, decider = decider_for(tmp_path, StubClef(answers={
@@ -272,12 +258,9 @@ def test_step_verified_defaults_to_the_exit_status(tmp_path):
     assert decider.step_verified({}, "id", 0, "uid=0").answer is True
     ctx2, _, decider2 = decider_for(tmp_path / "b", StubClef(answers={
         "step_verified": {"type": "noul", "noul": 0.9}}))
-    assert decider2.step_verified({}, "id", 1, "").answer is True   # model said yes
-    # and the deterministic floor is the exit code
+    assert decider2.step_verified({}, "id", 1, "").answer is True
     assert decide_mod.noul_of({"noul": 0.9})[0] is True
 
-
-# --- the client ---------------------------------------------------------------
 
 def test_clef_client_enforces_the_batch_budget():
     from tlaloc.decide import ClefClient
@@ -303,14 +286,14 @@ def test_clef_client_cools_down_after_repeated_failures():
     for _ in range(2):
         with pytest.raises(ClefError):
             client.ask({"a": 1}, {"q": {"type": "noul", "instructions": "?"}})
-    assert client.available() is False           # cooling down, no more calls
+    assert client.available() is False
     with pytest.raises(ClefError):
         client.ask({"a": 1}, {"q": {"type": "noul", "instructions": "?"}})
     assert calls["n"] == 2
 
 
+# The club gateway routes on `model`; llama.cpp ignores the field.
 def test_the_clef_body_names_the_model_for_a_routing_gateway():
-    """The club gateway routes on `model`; llama.cpp ignores the field."""
     from tlaloc.decide import ClefClient
     seen = {}
 
@@ -327,7 +310,6 @@ def test_the_clef_body_names_the_model_for_a_routing_gateway():
 
 
 def _wide_board(ctx, n=6, reason_pad=0):
-    # 12 boxes with footholds + one eviction candidate per box
     for team_octet in (1, 2):
         for host in range(1, n + 1):
             ctx.world.add_foothold(f"192.168.{team_octet}.{host}0", "ubuntu",
@@ -338,44 +320,39 @@ def _wide_board(ctx, n=6, reason_pad=0):
             for t in (1, 2) for h in range(1, n + 1)]
 
 
+# At the 16k batch a wide board goes WHOLE — no compaction, nothing off the digest.
 def test_compose_sends_the_whole_state_to_the_16k_endpoint(tmp_path):
-    """At the 16k batch a wide board goes WHOLE — no compaction, nothing off the digest."""
     from tlaloc.decide import tokens_needed
     ctx, policy, decider = decider_for(tmp_path, StubClef())
     candidates = _wide_board(ctx)
     recent = [f"cycle {i} stop_mask web01 nginx ok" for i in range(40)]
-    assert ctx.cfg["clef"]["max_request_tokens"] == 16384        # the live default
+    assert ctx.cfg["clef"]["max_request_tokens"] == 16384
     digest, questions, meta = decider.compose(ctx, candidates,
                                               recent=list(recent[-24:]), cycle=1)
     assert tokens_needed(digest, questions, ratio=decider.ratio()) <= 16384
-    # 8 actions (A..H) + HOLD: the full option list, un-compacted
     assert len(questions) == 9 and "HOLD" in questions
     assert "_dropped" not in digest, f"the digest was trimmed: {digest.get('_dropped')}"
     assert len(digest["teams"]) >= 2
     assert digest["rules_of_engagement"]["allowed_mechanisms"]
-    assert len(digest["recent_events"]) == 6                            # a handful of events
+    assert len(digest["recent_events"]) == 6
     kinds = [e["kind"] for e in ctx.log.read()]
     assert "clef_bundle_compact" not in kinds
     assert "clef_bundle_over_budget" not in kinds
 
 
 def test_compose_still_compacts_against_a_small_batch(tmp_path):
-    """A 1k endpoint (a smaller clef, or another model) compacts the bundle and shrinks the
-    digest rather than composing a request it would reject."""
     from tlaloc.decide import tokens_needed
     ctx, policy, decider = decider_for(tmp_path, StubClef())
-    candidates = _wide_board(ctx, reason_pad=140)                # fat reasons
+    candidates = _wide_board(ctx, reason_pad=140)
     ctx.cfg["clef"]["max_request_tokens"] = 2000
     digest, questions, meta = decider.compose(ctx, candidates, recent=["x"] * 6, cycle=1)
     assert tokens_needed(digest, questions, ratio=decider.ratio()) <= 2000
-    assert len(questions) <= 5                                  # 4 compacted actions + HOLD
+    assert len(questions) <= 5
     assert "clef_bundle_compact" in [e["kind"] for e in ctx.log.read()]
 
 
+# Below the floor the request is flagged and refused — a digest that lost the ROE is banned.
 def test_a_batch_too_small_for_any_bundle_is_flagged_not_truncated(tmp_path):
-    """Below the floor the request is FLAGGED and the client refuses it, so the chain degrades
-    deterministically — a shortened question, or a digest that lost the ROE, is banned.
-    Measured floor on this board: ~577 tokens."""
     from tlaloc.decide import tokens_needed
     ctx, policy, decider = decider_for(tmp_path, StubClef())
     candidates = _wide_board(ctx, reason_pad=140)
@@ -383,7 +360,6 @@ def test_a_batch_too_small_for_any_bundle_is_flagged_not_truncated(tmp_path):
     digest, questions, meta = decider.compose(ctx, candidates, recent=["x"] * 6, cycle=1)
     assert "clef_bundle_over_budget" in [e["kind"] for e in ctx.log.read()]
     assert digest.get("_over_budget") is True
-    # the digest gave ground (it may be minimal) but never lost the ROE
     assert set(digest.get("rules_of_engagement") or {}) >= {"window", "allowed_mechanisms"}
     assert tokens_needed(digest, questions, ratio=decider.ratio()) > 512
 
@@ -471,7 +447,7 @@ def test_next_effect_noul_uses_p_yes_not_max(tmp_path):
         answers=_noul_answers(0.3, 0.2, 0.1)))
     decision = decider.next_effect(1, None, _noul_actions(), ctx=ctx)
     assert decision.source == "deterministic"
-    assert decision.top_prob == 0.3          # not max(0.3, 1-0.3) == 0.7
+    assert decision.top_prob == 0.3
     assert decision.meta["p_yes"]["A"] == 0.3
 
 

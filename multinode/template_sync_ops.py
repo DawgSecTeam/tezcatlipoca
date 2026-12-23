@@ -1,5 +1,3 @@
-"""Cross-node template sync: copy a VM template between nodes.json nodes over root SSH (vzdump | qmrestore)."""
-
 import os
 import subprocess
 import threading
@@ -66,8 +64,7 @@ def plan_sync(src_rec, dst_rec, template_name):
 
 def run_sync(plan):
     def drain(pipe, sink):
-        # A pipe nobody drains blocks the child at ~64 KB: vzdump's progress on stderr would
-        # deadlock the whole pipeline until the operator killed it.
+        # A pipe nobody drains blocks the child at ~64 KB: vzdump's progress on stderr would deadlock the whole pipeline
         for line in iter(pipe.readline, b""):
             sink.append(line)
         pipe.close()

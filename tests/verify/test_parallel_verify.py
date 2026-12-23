@@ -1,5 +1,3 @@
-"""verify's parallel loops must return the same verdicts, messages, and exit codes as the serial loops."""
-
 import contextlib
 import io
 import json
@@ -41,7 +39,6 @@ def _run(fn, *args, **kwargs):
     return result, out.getvalue()
 
 
-# Serial control mirroring utils.run_concurrent's contract, exceptions captured per slot.
 def _serial_run_concurrent(items, fn, max_workers=8):
     out = []
     for item in items:
@@ -128,13 +125,12 @@ class DomainsParallelism(unittest.TestCase):
                 self.assertIs(result.status, expect)
 
 
-    # Serial semantics: one FAIL line per box plus a FAIL verdict.
     def test_all_probes_failed_is_a_fail_not_a_pass(self):
         every = {vm_id_for(t, i) for t in (104, 105) for i in range(4)}
         probe = _windows_probe({}, fail=every)
         result, out = _domains_run(WIN_BOXES, ROLES, probe)
         self.assertIs(result.status, v_model.Status.FAIL)
-        self.assertEqual(out.count("guest-agent probe failed"), 8)  # 2 teams x 4 boxes
+        self.assertEqual(out.count("guest-agent probe failed"), 8)
         self.assertNotIn("PASS", out)
         _, passed = v_verdict.gate_verdict([result])
         self.assertFalse(passed)
@@ -174,7 +170,6 @@ class DomainsParallelism(unittest.TestCase):
         self.assertEqual(vmid, vm_id_for(104, 0))
 
 
-
 SURVIVAL_BOXES = [
     {"name": "web01-team104", "ip": "192.168.104.5", "configurations": ["suid-find"]},
     {"name": "web01-team105", "ip": "192.168.105.5", "configurations": ["suid-find"]},
@@ -202,7 +197,6 @@ def _survival_run(outputs_by_ip, serial=False):
         for p in patches:
             stack.enter_context(p)
         return _misconfig_run(CTX, SURVIVAL_BOXES)
-
 
 
 class MisconfigSurvivalParallelism(unittest.TestCase):
@@ -251,8 +245,6 @@ BEACON_BOXES = [
     {"name": "web01-team105", "ip": "192.168.105.5", "os": "ubuntu"},
     {"name": "dc01-team104", "ip": "192.168.104.6", "os": "windows"},
 ]
-
-
 
 
 if __name__ == "__main__":

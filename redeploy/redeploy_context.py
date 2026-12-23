@@ -1,5 +1,3 @@
-"""State threaded through every redeploy mode; the redeploy analogue of deploy_lib's DeployContext."""
-
 from dataclasses import dataclass
 from typing import Any
 
@@ -15,4 +13,4 @@ class RedeployContext:
     difficulty: Any
     state: dict
     state_path: Any
-    ctx: dict  # engine context (scoring_engine_ip, ssh_key_path, ...)
+    ctx: dict

@@ -13,8 +13,8 @@ from estate import config
 BOXES_JSON = "boxes.json"
 
 
+# Snapshotted into test.json: a later deploy may rewrite the comp dir.
 def _box_names(comp):
-    """[] when unreadable; snapshotted into test.json because a later deploy may rewrite the comp dir."""
     try:
         boxes = json.loads((Path(comp) / BOXES_JSON).read_text())
     except (OSError, ValueError):
@@ -22,11 +22,10 @@ def _box_names(comp):
     return [b.get("name") for b in boxes if isinstance(b, dict) and b.get("name")]
 
 
+# On resume the recorded paths.run_dir is authoritative — never mint a second key.
 def resolve_run_dir(comp, args):
-    """The default run dir IS the test folder; on resume the recorded `paths.run_dir` is authoritative — never mints a second key."""
     test_path, manifest = artifacts_ops.ensure_test(
         comp, kind="scrim", script="run-agent-scrim.py",
-        # fresh keys only: a resume lands in the folder its first attempt created (`recorded` below)
         key=(None if (getattr(args, "run_dir", None)
                       or getattr(args, "resume_event", False))
              else artifacts_ops.next_run_key(comp)),
@@ -43,7 +42,6 @@ def resolve_run_dir(comp, args):
 
 
 def adopt_run_key(args, comp):
-    """Rename an `untagged-*` test folder to the deploy's run_id once state has one."""
     run_id = artifacts_ops.run_id_from_state(Path(comp))
     current = Path(getattr(args, "test_dir", "") or "")
     if not run_id or not current.is_dir() or not current.name.startswith("untagged"):
@@ -60,15 +58,14 @@ def adopt_run_key(args, comp):
         manifest["paths"]["run_dir"] = str(target)
     artifacts_ops.save_manifest(target, manifest)
     args.test_dir = str(target)
-    # Update args.run_dir too when it aliases the renamed test folder.
     if str(getattr(args, "run_dir", "") or "") in before:
         args.run_dir = str(target)
     log(f"test folder follows the run: {target.name}")
     return target
 
 
+# Merged, never replaced: a resume must not erase the other side.
 def record_agent(args, side, **fields):
-    """Merged, never replaced: two stages record into one map and a resume must not erase the other side."""
     test_dir = getattr(args, "test_dir", None)
     if not test_dir:
         return {}
@@ -80,7 +77,6 @@ def record_agent(args, side, **fields):
 
 
 def record_red_agent(args):
-    """`ssh` is the same spec the collector dials with, so the two cannot diverge."""
     spec, _common = red_link._red_ssh_spec(args)
     node = config.active().proxmox.node
     return record_agent(args, "red", present=True, ip=spec["host"],
@@ -89,7 +85,6 @@ def record_red_agent(args):
 
 
 def record_blue_agents(args, run_dir):
-    """Blue runs operator-side, so the collector needs its workdir paths, not just "present"."""
     record_agent(args, "blue", present=True, teams=getattr(args, "teams", None))
     test_dir = getattr(args, "test_dir", None)
     if not test_dir:
@@ -101,8 +96,8 @@ def record_blue_agents(args, run_dir):
         engine_evidence=str(Path(run_dir) / "evidence" / "engine"))
 
 
+# Never raises (a dead guest cannot hold the destroy hostage); runs before the red01 destroy.
 def collect_run_artifacts(args):
-    """Never raises (a dead guest cannot hold the destroy hostage); must run before the red01 destroy."""
     test_dir = getattr(args, "test_dir", None)
     if not test_dir:
         log("WARNING: no test folder on this run — artifact collection skipped")
@@ -120,9 +115,8 @@ def collect_run_artifacts(args):
     return collection
 
 
+# Reporting must never block the destroy.
 def write_interaction_report(args):
-    """Both halves warn and continue: reporting must never block the destroy."""
-    # the test_dir fallback covers callers that never set run_dir (default: run dir == test folder)
     run_dir = Path(getattr(args, "run_dir", None) or getattr(args, "test_dir", None) or ".")
     try:
         r = procs.run([core.local_python(), "scrim-report.py", str(run_dir)], cwd=core.REPO, timeout=300,
@@ -135,7 +129,6 @@ def write_interaction_report(args):
     test_dir = getattr(args, "test_dir", None)
     if not test_dir:
         return {}
-    # collection ran before the report existed — seal INTERACTION.md where the collector would have put it
     interaction = run_dir / "INTERACTION.md"
     if interaction.exists():
         try:

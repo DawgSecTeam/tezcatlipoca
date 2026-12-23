@@ -1,5 +1,3 @@
-"""The competition's secrets: carried on a resume, minted on a fresh deploy."""
-
 import json
 import sys
 from pathlib import Path
@@ -55,7 +53,6 @@ def _fresh_identifier_defaults(comp_dir, previous_state):
 
 
 def carry_box_password(previous_state, comp_name=None):
-    """box_password is a golden-hash input: re-minting it rebuilds every golden."""
     carried = (previous_state or {}).get("box_password")
     if carried:
         return carried
@@ -67,8 +64,7 @@ def carry_box_password(previous_state, comp_name=None):
     return password
 
 
-# the run id reuses prior state so resume, crash-loop re-run and redeploy reclaim the SAME
-# lineage — a fresh mint orphans kept templates' ownership. Split from the mint so preflight can abort before secrets exist.
+# the run id reuses prior state so resume, crash-loop re-run and redeploy reclaim the SAME lineage — a fresh mint orphans kept templates' ownership. Split from the mint so preflight can abort before secrets exist.
 def resolve_competition_teams(ctx, num_teams, from_phase, team_identifiers=None):
     ctx.run_id = ctx.previous_state.get("run_id") or mint_run_id()
     if ctx.resuming:
@@ -84,7 +80,6 @@ def resolve_competition_teams(ctx, num_teams, from_phase, team_identifiers=None)
         ctx.scoring_password = ctx.state.get("scoring_password") or random_password()
         ctx.postgres_password = ctx.state.get("postgres_password") or random_password()
         ctx.redis_password = ctx.state.get("redis_password") or random_password()
-        # passwords.json outranks carried state on resume, matching the mint path.
         ctx.box_password = ((ctx.packet_pw or {}).get("box_password")
                             or ctx.state.get("box_password") or random_password())
         ctx.box_creds = (dict(ctx.packet_credlists.get("linux") or {})
@@ -118,8 +113,6 @@ def resolve_competition_teams(ctx, num_teams, from_phase, team_identifiers=None)
             ctx.number_of_teams = num_teams
         else:
             if not sys.stdin.isatty():
-                # Driven by a runner with no stdin (the dashboard): prompt-and-read died with
-                # EOFError, hiding the one thing the operator can fix.
                 raise SystemExit(
                     "  ERROR: no team count recorded for this workspace and no --teams given — "
                     "a resume or deploy replay needs it (nothing can be asked here: stdin is "
@@ -140,11 +133,7 @@ def resolve_competition_teams(ctx, num_teams, from_phase, team_identifiers=None)
             identifier_defaults=_fresh_identifier_defaults(
                 ctx.state_path.parent, ctx.previous_state),
             team_identifiers=team_identifiers)
-        # skeleton only: an abort at preflight leaves the lineage (run id) with no credentials.
-        # platform must ride along: prepare() set it on ctx.state before this dict replaced
-        # it, and absorb(replace=True) deletes any flat key absent here — without it every
-        # state doc lost identity.platform at its first save, and the stale-estate gate then
-        # read a gcp range's state as proxmox and refused the relaunch (live, gcp-acc13).
+        # platform must ride along: absorb(replace=True) deletes any flat key absent from this dict, and prepare() set it on ctx.state before this dict replaced it — without it the stale-estate gate reads a gcp range's state as proxmox and refuses the relaunch.
         ctx.state = {
             "last_phase": 0,
             "platform": ctx.platform,
@@ -160,8 +149,6 @@ def mint_competition_secrets(ctx):
     ctx.scoring_password = random_password()
     ctx.postgres_password = random_password()
     ctx.redis_password = random_password()
-    # passwords.json outranks carried state: the packet's credentials ARE the competition, and
-    # an operator edit to it is a deliberate re-key (goldens rebuild — correct)
     ctx.box_password = ((ctx.packet_pw or {}).get("box_password")
                             or carry_box_password(ctx.previous_state, ctx.comp_name))
     if ctx.packet_pw:

@@ -8,9 +8,9 @@ from tlaloc.effects import artifactnames as names
 from tlaloc.effects import execute, rotate_credlist as rc
 from tlaloc.policy import Policy
 
-IP = "192.168.1.10"        # web01, Blue1, linux — credlist: ubuntu, svc-backup, analyst
-WIN_IP = "192.168.1.20"    # dc01, Blue1, windows
-USER = "svc-backup"        # the account intel knows ground truth for
+IP = "192.168.1.10"
+WIN_IP = "192.168.1.20"
+USER = "svc-backup"
 ORIGINAL = "Backup1!"
 PARAMS = {"ip": IP}
 
@@ -73,7 +73,7 @@ def test_refuses_to_rotate_the_footholds_own_account(tmp_path):
 
 def test_rotation_breaks_the_old_credential_and_records_the_restore(tmp_path):
     ssh = FakeSSH()
-    old_credential_rejected(ssh)          # everything else authenticates
+    old_credential_rejected(ssh)
     ctx = rooted_ctx(tmp_path, ssh)
     result = execute("rotate_credlist", dict(PARAMS), ctx)
 
@@ -90,24 +90,21 @@ def test_rotation_breaks_the_old_credential_and_records_the_restore(tmp_path):
 
     rotate = [c for c in ssh.calls if "chpasswd" in (c["cmd"] or "")]
     assert len(rotate) == 1
-    assert rotate[0]["user"] == "ubuntu"          # root path, not the target
+    assert rotate[0]["user"] == "ubuntu"
     assert rotate[0]["cmd"] == "sudo -n sh -c " + shlex.quote(
         f"echo '{USER}:{new}' | chpasswd")
 
     assert any(c["user"] == USER and c["password"] == ORIGINAL for c in ssh.calls)
     assert any(c["user"] == USER and c["password"] == new for c in ssh.calls)
 
-    # red keeps working the account
     creds = [c for c in ctx.world.valid_creds(IP) if c["user"] == USER]
     assert any(c["password"] == new and c["source"] == "rotate_credlist"
                for c in creds)
 
-    # the impact names the account whose auth check now fails
     impacts = ctx.world.impacts()
     assert len(impacts) == 1
     assert impacts[0]["service"] == USER and impacts[0]["mode"] == "rotate_credlist"
 
-    # the restore record carries both values, organizer-side only
     assert result.restore["secrets"] and ORIGINAL in result.restore["secrets"]
     assert new in result.restore["secrets"]
     assert ctx.world.restore_table()[0]["secrets"] == result.restore["secrets"]
@@ -124,9 +121,9 @@ def test_rotation_breaks_the_old_credential_and_records_the_restore(tmp_path):
     assert USER in artifact["detail"]
 
 
+# The change did not hold: ok=False with no impact, but the real mutation's record still lands.
 def test_an_original_that_still_authenticates_is_not_an_impact(tmp_path):
-    """The change did not hold: ok=False with no impact, but the real mutation's record still lands."""
-    ssh = FakeSSH()                        # unmatched calls return rc=0
+    ssh = FakeSSH()
     ctx = rooted_ctx(tmp_path, ssh)
     result = execute("rotate_credlist", dict(PARAMS), ctx)
 
@@ -177,7 +174,6 @@ def test_a_chpasswd_that_fails_records_nothing(tmp_path):
 def test_no_eligible_account_is_a_precondition_rejection(tmp_path):
     ssh = FakeSSH()
     ctx = rooted_ctx(tmp_path, ssh)
-    # only red's own accounts are left on this box
     ctx.intel._files["users.json"] = {"box_username": "ubuntu",
                                       "credlist_usernames": ["ubuntu", "root"]}
     result = execute("rotate_credlist", dict(PARAMS), ctx)
@@ -235,8 +231,6 @@ def test_windows_rotation_uses_net_user(tmp_path):
 
 
 def test_a_box_with_no_credlist_accounts_is_marked_and_never_retried(tmp_path):
-    """The issued credlist is a Debian account list; a Windows box has none of them.
-    Re-picking one spent 33-35 cycles per event (live, twice) — the box must say never."""
     ssh = FakeSSH().on("net user", rc=1, out="",
                        err="The user name could not be found")
     ctx = rooted_ctx(tmp_path, ssh, windows=True)
@@ -248,7 +242,6 @@ def test_a_box_with_no_credlist_accounts_is_marked_and_never_retried(tmp_path):
 
 
 def test_the_picked_account_is_skipped_when_the_box_lacks_it(tmp_path):
-    """Preferring a known-original name must not beat an account the box actually has."""
     ssh = FakeSSH().on("id svc-backup", rc=1, out="", err="no such user")
     ctx = rooted_ctx(tmp_path, ssh)
     result = execute("rotate_credlist", dict(PARAMS), ctx)

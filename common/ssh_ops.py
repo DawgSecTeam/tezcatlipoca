@@ -1,5 +1,3 @@
-"""SSH helpers via the scoring-engine gateway and the state document's engine context."""
-
 import os
 import subprocess
 import time
@@ -23,17 +21,13 @@ def _control_template(kh):
 
 
 def _engine_opts(known_hosts=None, host=None):
-# accept-new pins the engine key on first connect and rejects a changed key afterwards (TOFU).
     kh = known_hosts or DEFAULT_KNOWN_HOSTS
     Path(kh).parent.mkdir(parents=True, exist_ok=True)
-    # -F /dev/null avoids failing on host /etc/ssh/ssh_config.d permission errors; all opts are explicit.
     opts = ["-F", "/dev/null", "-o", f"UserKnownHostsFile={kh}", "-o",
             "StrictHostKeyChecking=accept-new",
             "-o", "ConnectTimeout=10",
-            # A silently dropped node link otherwise hangs until the caller's full timeout.
             "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"]
     if host:
-        # Use _control_template so ControlPath stays under UNIX_PATH_MAX even on deep $HOME paths.
         control = _control_template(kh)
         opts += ["-o", "ControlMaster=auto",
                  "-o", f"ControlPath={control}",
@@ -47,19 +41,14 @@ def engine_ssh_opts(ctx):
 
 def gateway_proxy(ctx):
     import shlex
-    # The outer ssh percent-expands a ProxyCommand before the shell sees it, and OpenSSH 10
-    # makes an escape its ProxyCommand table lacks fatal — %C belongs to ControlPath only. Left
-    # single, every box hop died in ~10ms with rc 255 and empty stdout, which the settle gate
-    # read as "cloud-init still running". Doubling it hands the inner ssh a literal %C, so its
-    # socket hash (and the multiplexing) is unchanged.
+    # The outer ssh percent-expands ProxyCommand before the shell sees it and OpenSSH 10 makes an unknown escape fatal, so %C is doubled to hand the inner ssh a literal %C.
     opts = " ".join(shlex.quote(part) for part in engine_ssh_opts(ctx)).replace("%", "%%")
     return (f"ssh -i {shlex.quote(str(ctx['ssh_key_path']))} {opts} -W %h:%p "
             f"{ctx['vm_username']}@{ctx['scoring_engine_ip']}")
 
 
 def box_ssh_opts(proxy, *, extra_opts=()):
-# The box key rotates on clone/rebuild/rollback, so the box hop is unverified; it is tunnelled
-# inside the host-key-pinned engine channel.
+# The box key rotates on clone/rebuild/rollback, so the box hop is unverified; it is tunnelled inside the host-key-pinned engine channel.
     return ["-o", "StrictHostKeyChecking=no",
             "-o", "UserKnownHostsFile=/dev/null",
             "-o", "ConnectTimeout=10",
@@ -95,8 +84,7 @@ def box_ssh_retry(ctx, ip, user, remote_cmd, *, timeout, attempts, what):
 
 
 def forget_engine_host_key(ip, known_hosts=None):
-# Retire the engine's pinned key and ControlMaster socket — a surviving master keeps speaking
-# with the old host key.
+# Retire the engine's pinned key and ControlMaster socket — a surviving master keeps speaking with the old host key.
     kh = known_hosts or DEFAULT_KNOWN_HOSTS
     if Path(kh).exists():
         subprocess.run(["ssh-keygen", "-R", ip, "-f", kh], capture_output=True, text=True)
@@ -113,12 +101,6 @@ def forget_engine_host_key(ip, known_hosts=None):
 
 
 def pin_host_key(host, public_key, known_hosts=None):
-    """Trust a host key read over a trusted channel (the guest agent), before the first SSH.
-
-    Used where the host is a fresh clone whose key legitimately differs from any prior pin:
-    authenticating the first contact through the provider's channel keeps accept-new from
-    being a blind first-trust gamble on the shared management LAN.
-    """
     parts = (public_key or "").split()
     if len(parts) < 2 or not parts[0].startswith(("ssh-", "ecdsa-")):
         raise ValueError(f"not an OpenSSH public key: {public_key!r}")
@@ -137,8 +119,6 @@ def pin_host_key(host, public_key, known_hosts=None):
 
 
 def _master_sockets(kh, ip):
-    # The socket is named by ssh's own %C hash, so the old `cm-<ip>-*` glob could never match it;
-    # `ssh -G` prints the expanded ControlPath, letting ssh keep ownership of the hash algorithm.
     candidates = {Path(kh).parent / "cm-%C", Path("/tmp") / f"tz-cm-{os.getuid()}-%C"}
     found = []
     for tpl in sorted(candidates, key=str):
@@ -154,9 +134,7 @@ def _master_sockets(kh, ip):
 
 
 def ssh_via_gateway(ctx, target_ip, cmd, timeout=60, user="ubuntu"):
-    # A changed engine host key is a hard failure: re-pinning it in place would let an on-path
-    # peer become the new trust anchor. Re-creation points call forget_engine_host_key()
-    # explicitly, where the new key is expected and the channel is a fresh clone.
+    # A changed engine host key is a hard failure: re-pinning in place would let an on-path peer become the new trust anchor.
     return subprocess.run(box_ssh_argv(ctx, target_ip, user, cmd),
                           capture_output=True, text=True, timeout=timeout)
 
@@ -165,8 +143,7 @@ PAM_PREAUTH_SIGNATURE = "by PAM account configuration"
 
 
 def classify_ssh_failure(ctx, target_ip, user=None, timeout=25):
-# 'pam-trap' is the planted-box restart wound: the TCP handshake completes and sshd kills the
-# session preauth with the PAM account-stage fatal (distinct from a box still booting).
+# "pam-trap" is the planted-box restart wound: sshd kills the session preauth with the PAM account-stage fatal (distinct from a box still booting).
     args = box_ssh_argv(ctx, target_ip, user or "ubuntu", "true",
                         extra_opts=["-o", "BatchMode=yes"])
     try:
@@ -221,16 +198,13 @@ def wait_for_boxes_ssh(ctx, targets, timeout=300):
 
     def _probe(t):
         ip = t["ip"]
-        # Unmanaged boxes (in-path firewalls) have no box account to SSH-probe.
         if (t.get("box") or {}).get("unmanaged"):
             with PRINT_LOCK:
                 print(f"    {ip} unmanaged (in-path firewall) — no box account to probe")
             return True
-        # Proxmox Windows boxes are probed via guest agent (sshd does not accept the deploy key).
         node = t.get("node") or default_node
         win_box = is_windows_template(t["box"]["template"])
         windows = win_box and (ctx or {}).get("platform") != "gcp"
-        # GCP Windows boxes run cmd.exe over SSH, which does not have POSIX `true`.
         probe = "cmd /c echo ok" if win_box else "true"
         last_failure = ""
         while time.time() < deadline:
@@ -253,8 +227,6 @@ def wait_for_boxes_ssh(ctx, targets, timeout=300):
             except Exception as exc:
                 last_failure = type(exc).__name__
             time.sleep(10)
-        # Diagnose OUTSIDE the print lock: it is a 10 s API/guest poll, and holding the lock
-        # across it stalls every other worker's progress line.
         if (ctx or {}).get("platform") == "gcp":
             diagnosis = ("      gcp: no guest-agent channel — the serial console carries "
                          "the box's own boot/DHCP story (compute API serialPort)")
@@ -322,7 +294,6 @@ def wait_for_http(url, timeout=120):
         attempt += 1
         try:
             r = requests.get(url, timeout=5)
-            # A 5xx means "up but not serving yet" — the classic Quotient/portal boot race.
             if r.status_code < 500:
                 print(f"    {url} responded (after {attempt} attempt(s))")
                 return True
@@ -335,6 +306,5 @@ def wait_for_http(url, timeout=120):
 
 
 def quote_sshkeys(public_key):
-# Proxmox's `sshkeys` config param wants the key URL-encoded.
     from urllib.parse import quote
     return quote(public_key.strip(), safe="")

@@ -1,5 +1,3 @@
-"""Estate teardown in the one order linked clones survive."""
-
 from concurrent.futures import ThreadPoolExecutor
 
 from common.constants import GOLDEN_TAG, comp_tag
@@ -13,14 +11,11 @@ TIERS = (("team_box", "jump"), ("red",), ("golden",), ("engine",), ("engine_temp
 # Only a TEMPLATE carries a role tag; narrowing the deployed engine to "engine-template" would make teardown refuse its own engine.
 _ROLE = {"golden": (GOLDEN_TAG,), "engine_template": ("engine-template",)}
 
-# Clone kinds whose survivors keep the base volume in use; a refused clone stays recorded.
-# red01 is a clone of a golden too: leaving it out let a stranded red01 turn the golden tier's
-# destroy into a base-volume refusal that aborted the whole teardown.
+# Clone kinds whose survivors keep the base volume in use (red01 clones a golden too); a refused clone stays recorded.
 _CLONE_KINDS = {"golden": ("team_box", "jump", "red"), "engine_template": ("engine",)}
 
 _KEPT_WHEN_TEAMS_ONLY = ("golden", "engine_template")
 
-# --keep-red leaves the agent's VM standing; its recorded row must survive the pass too.
 _KEEP_RED_KINDS = ("red",)
 
 
@@ -34,26 +29,22 @@ def _entry(row):
             "vmid": row["vmid"], "bridge": row["bridge"]}
 
 
-# A template is the competition's cache, not the recording run's property: every later deploy
-# of the same competition re-stamps it, so the record's owner is not a destruction proof.
+# A template is the competition's cache, not the recording run's property: later deploys re-stamp it, so the record's owner is not a destruction proof.
 def _template_disposition(node, row, expect, comp_name, role):
-    """(tags this VM may be destroyed under, reason to leave it) for a recorded template."""
     verdict, tags, vm = vm_occupancy(node, row["vmid"], expect)
     if verdict in (OWNED, MARKER) or verdict == "absent":
         return None, None
     if comp_tag(comp_name) not in tags or role not in tags:
-        return None, None                 # foreign: let the strict guard refuse it
+        return None, None
     owners = sorted(t for t in tags if t.startswith("run-"))
     if owners:
         return None, (f"{vm.get('name')} (vmid {row['vmid']}) carries {', '.join(owners)} — "
                       f"another run of this competition owns it")
-    # A kept template with no run tag belongs to the competition alone; a full teardown is
-    # the documented path that reclaims it, and its own run's identity is unprovable anyway.
+    # A kept template with no run tag belongs to the competition alone: a full teardown is the documented reclaim path (its own run's identity is unprovable).
     return Ownership(comp_name).with_role(role).tags, None
 
 
 def destroy_tier(state, kind, *, nodes=None, only=None, log=print):
-    """Destroy every recorded resource of one kind; `only` narrows to a set of vmids or bridge names."""
     identity = state.data.get("identity") or {}
     comp_name = ownership_identity(state.comp_dir, identity.get("comp_name"))
     run_id = identity.get("run_id") or ""
@@ -152,10 +143,7 @@ def destroy_estate(state, *, full=True, nodes=None, keep_red=False, log=print):
     comp_name = ownership_identity(state.comp_dir, identity.get("comp_name"))
     run_id = identity.get("run_id") or ""
     refused, skipped, killed, kept = [], [], [], []
-    # Snapshot BEFORE the tiers forget their entries: the unrecorded-bridge sweep below reads
-    # `state.resources()`, which is empty by then (and the node list is needed either way).
-    # The deploy's recorded node and every placement node are part of that scope: a bridge
-    # created just before a crash on a satellite has no row to name its node (F-082).
+    # Snapshot BEFORE the tiers forget their entries: the unrecorded-bridge sweep below reads state.resources(), which is empty by then; a bridge created just before a crash has no row naming its node.
     recorded_nodes = {r["node"] for r in state.resources() if r.get("node")}
     if identity.get("node"):
         recorded_nodes.add(identity["node"])
@@ -173,7 +161,6 @@ def destroy_estate(state, *, full=True, nodes=None, keep_red=False, log=print):
                             if nodes is None or row["node"] in nodes]
                 continue
             if kind in _CLONE_KINDS and _clones_remain(state, kind, nodes):
-                # A previous tier refused a clone; its base volume is still in use.
                 held = [_entry(row) for row in state.resources(kind)
                         if nodes is None or row["node"] in nodes]
                 skipped += held
@@ -186,8 +173,7 @@ def destroy_estate(state, *, full=True, nodes=None, keep_red=False, log=print):
             refused += tier_refused
             skipped += tier_skipped
             kept += tier_kept
-    # A bridge created but never recorded (the state write failed) is still ours if its comment
-    # proves it — on EVERY node the deploy recorded, not only the ambient one.
+    # A bridge created but never recorded (the state write failed) is still ours if its comment proves it — on EVERY node the deploy recorded, not only the ambient one.
     sweep_nodes = sorted(recorded_nodes | set(nodes or ()))
     for node in (sweep_nodes if run_id else []):
         for iface, comment in node_bridges(node).items():

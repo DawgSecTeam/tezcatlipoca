@@ -1,5 +1,3 @@
-"""Guest-agent channels: exec as root/SYSTEM, detached exec, file transfer, agent waits."""
-
 import shlex
 import time
 from typing import NamedTuple
@@ -43,9 +41,7 @@ def diagnose_unreachable_box(node, vmid):
 
 
 def _exec_status(node, vmid, pid):
-    # A guest-agent restart (it self-upgrades during first boot) 500s status with "does not
-    # exist"; a reboot 500s it with "guest agent is not running". Both mean the exec pid is
-    # gone, and the callers' re-attach retry keys on that, not on an HTTPError.
+    # Agent restart/reboot 500s exec-status ("does not exist" / "guest agent is not running") — both mean the exec pid is gone; callers' re-attach retry keys on that, not on an HTTPError
     try:
         return proxmox_api("GET", f"/nodes/{node}/qemu/{vmid}/agent/exec-status",
                            params={"pid": pid})["data"]
@@ -56,7 +52,6 @@ def _exec_status(node, vmid, pid):
                 f"guest agent on vmid {vmid} lost exec pid {pid} (the agent restarted "
                 f"mid-command) — the command's outcome is unknown") from e
         if "got timeout" in text:
-            # PVE QGA poll timed out on a busy guest; report not-exited so caller's deadline bounds the wait.
             return {}
         raise
 
@@ -91,8 +86,7 @@ def guest_agent_write_file(node, vmid, path, content):
         _guest_agent_write_chunk(
             node, vmid, part, data[start:start + _FILE_WRITE_CHUNK])
         parts.append(part)
-    # file-write is one-shot (no append/offset), so parts concatenate guest-side. An empty
-    # file has no parts: `cat` with no operand would read stdin until the timeout.
+    # file-write is one-shot (no append/offset), so parts concatenate guest-side; an empty file has no parts: `cat` with no operand would read stdin until the timeout
     sources = " ".join(shlex.quote(p) for p in parts)
     command = (f"cat {sources} > {quoted} && rm -f {sources}" if parts
                else f": > {quoted}")
@@ -103,7 +97,6 @@ def guest_agent_write_file(node, vmid, path, content):
 
 
 def guest_agent_read_file(node, vmid, path, local_path=None):
-    # content is a str, so surrogateescape carries non-UTF-8 bytes back out losslessly.
     data = proxmox_api(
         "GET", f"/nodes/{node}/qemu/{vmid}/agent/file-read", params={"file": path},
     )["data"]["content"].encode("utf-8", "surrogateescape")
@@ -114,7 +107,6 @@ def guest_agent_read_file(node, vmid, path, local_path=None):
         return data
 
 
-# file-write caps content at 61440 chars and we hand it base64: the raw chunk budget is 3/4 of it.
 _FILE_WRITE_CHUNK = 61440 // 4 * 3
 
 
@@ -126,7 +118,6 @@ def _guest_agent_write_chunk(node, vmid, path, chunk):
     )
 
 
-# The only agent channel before Windows bootstrap brings up the SSH path.
 def guest_agent_exec_windows(node, vmid, ps_script, timeout=120):
     import base64
     encoded = base64.b64encode(ps_script.encode("utf-16-le")).decode("ascii")
@@ -168,7 +159,6 @@ class DetachedExecResult(NamedTuple):
     log_path: str
 
 
-# Written by the same shell that ran the payload, so it can never appear in the log first.
 DETACHED_RC_MARKER = "__TZ_DETACHED_RC="
 
 
@@ -211,7 +201,6 @@ def guest_agent_exec_detached(node, vmid, script, log_path, timeout=1800,
 
 
 def wait_for_guest_agent(node, vmid, timeout=300):
-    """Wait for guest agent ping (virtio-serial, no network needed). Never raises."""
 
     deadline = time.time() + timeout
     while time.time() < deadline:

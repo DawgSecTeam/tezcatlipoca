@@ -23,8 +23,7 @@ def main():
     else:
         out = run_dir / "INTERACTION.md"
         out.write_text(report)
-        # The machine verdict beside it: the dashboard records this on the run record, and
-        # nothing downstream should parse markdown to learn whether a rehearsal passed.
+        # Machine verdict beside the markdown: nothing downstream should parse markdown for the verdict.
         verdict = {
             "schema": 1,
             "status": summary.get("verdict"),

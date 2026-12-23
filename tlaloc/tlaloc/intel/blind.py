@@ -1,6 +1,3 @@
-"""Blind intel: ROE scope + generic priors. The safe default (and the
-fallback mode when no competition artifacts are staged on red01)."""
-
 from .base import Intel
 
 COMMON_USERS = ["root", "ubuntu", "admin", "Administrator", "analyst",

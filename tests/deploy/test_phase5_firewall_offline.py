@@ -1,11 +1,3 @@
-"""Phase 5 (in-path firewall bootstrap) driven end to end offline.
-
-Regression: deploy_lib/phases/firewall.py called write_team_configs(comp_dir, teams,
-red_dnat_spec=...) while the function demanded an unused positional `fw_box`, so the first
-in-path-firewall deploy would have died with a TypeError at phase 5 (the live runs so far
-had no in_path box, and every test stubbed the call). The consoles/engine are faked; the
-config writer is real."""
-
 import hashlib
 import sys
 import tempfile
@@ -30,7 +22,6 @@ BOXES = [{"name": "fw01", "template": "pfsense", "last_octet": 1, "unmanaged": T
 
 class Phase5Firewall(unittest.TestCase):
     def setUp(self):
-        # The fixture seed is this test's stand-in for the factory pfSense export.
         patcher = patch.object(firewall_ops, "FACTORY_PFSENSE_SEED_SHA256",
                                hashlib.sha256(SEED.encode()).hexdigest())
         patcher.start()
@@ -81,8 +72,7 @@ class Phase5Firewall(unittest.TestCase):
                 firewall.phase5_firewall_bootstrap(ctx)
             self.assertIn("pfsense-config-orig.xml", str(cm.exception))
 
-    # The firewall owns the gateway address, so a red payload's callback to it dies at the
-    # firewall's input policy: refuse instead of building a range whose channel is dead.
+    # The firewall owns the gateway address, so a red callback would die at its input policy — refuse rather than build a range with a dead channel.
     def test_lineup_without_firewall_dnat_is_refused(self):
         with tempfile.TemporaryDirectory() as root:
             comp = self._comp(root)
@@ -92,8 +82,6 @@ class Phase5Firewall(unittest.TestCase):
                 firewall.phase5_firewall_bootstrap(ctx)
             self.assertIn("firewall_dnat", str(cm.exception))
 
-    # The VyOS config is fully generated — the pfSense seed-missing error must not
-    # fire for a vyos template, and the pass-A/pass-B artifacts both land.
     def test_vyos_lineup_needs_no_seed_and_writes_both_passes(self):
         with tempfile.TemporaryDirectory() as root:
             comp = self._comp(root, with_seed=False)
@@ -126,10 +114,6 @@ if __name__ == "__main__":
 
 
 class RouteProbeConvergence(unittest.TestCase):
-    """The cutover's `netplan apply` bounces the engine's networking: the route probe must have a
-    bounded retry window, exactly like the box-reachability probe beside it. It aborted a range
-    that was routing correctly seconds later (phase 5 logged an empty diff, "(got: )")."""
-
     def _ctx(self):
         return {"ssh_key_path": "k", "vm_username": "sysadmin", "scoring_engine_ip": "10.0.0.248"}
 

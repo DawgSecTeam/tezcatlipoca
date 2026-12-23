@@ -1,5 +1,3 @@
-"""Redeploy a subset of a live competition's boxes (rollback-ready/base, reconfigure, rebuild)."""
-
 import argparse
 import os
 from pathlib import Path
@@ -31,7 +29,6 @@ if not os.environ.get("TEZ_TEST_OFFLINE"):
     load_dotenv(ENV_PATH)
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
-# Only reset returns per-box levels; the rest report just the boxes they touched.
 MODES = {
     "rollback-ready": lambda t, r, cfg, bundle: (
         mode_rollback(t, r, SNAP_READY, cfg, bundle, reconfigure=False), None),
@@ -122,11 +119,8 @@ def main():
             raise SystemExit("Quitting.")
 
     comp_dir = resolve_comp_dir(comp_name, args.comp_dir)
-    # Display only (ownership: the state document); without this a --comp-dir run prints "comp".
     comp_name = comp_name or competition_name(comp_dir)
 
-    # The ambient estate identity follows the recorded platform; an unreadable workspace
-    # defaults to proxmox, so a missing identity refuses before anything else runs.
     import providers
     providers.require_identity(providers.platform_from_state(comp_dir))
 
@@ -165,8 +159,6 @@ def main():
     print(f"{'='*64}")
     print(f"  Mode: {args.mode}")
     print(f"  {len(targets)} of {len(teams) * len(boxes)} box(es) selected:\n")
-    # The restore points are the provider's: PVE lists snapshots by node/vmid, gcp lists
-    # machine images by label, and a PVE call with the zone as a node 500s every gcp run here.
     from redeploy.redeploy_reset_ops import _is_gcp, _points
     snaps_by_box = {}
     for t in targets:
@@ -229,7 +221,6 @@ def main():
 
     nakon_config_path = nakon_bundle = None
     if args.mode in ("rollback-base", "reconfigure", "rebuild"):
-        # mode_reset prepares these lazily; a reset settling at tz-ready must not demand unused stage files.
         nakon_config_path, nakon_bundle = prepare_nakon_assets(comp_dir, boxes)
 
     done, levels = MODES[args.mode](targets, rctx, nakon_config_path, nakon_bundle)

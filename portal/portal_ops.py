@@ -1,20 +1,3 @@
-"""Student portal, deploy side: build portal.json, ship portal/ to the engine, start it, check it.
-
-The portal itself (portal/) is a FastAPI app the engine runs as a second docker compose project
-at /opt/tez-portal, next to Quotient. Students log in with their Quotient team credentials (read
-from a minimal portal-auth.conf the deploy derives from the accounts, never by logging into
-Quotient) and get a Proxmox web console on their team's boxes. docs/portal.md is the design doc.
-
-Opt-in: Compfile `portal 1`. Everything here is NON-FATAL to the deploy — a portal that cannot
-start records a degradation and the range is still a range.
-
-  build_portal_config  pure: comp-dir facts -> portal.json payload
-  deploy_portal        phase 8: mint console tokens, push, compose up, wait healthy
-  check_portal         engine-side end-to-end probe (verify-competition's portal gate)
-  set_access / access_state   the operator gate, without the UI
-  teardown_portal      destroy path: pull access.log, revoke this run's console user
-"""
-
 import base64
 import io
 import json
@@ -39,7 +22,6 @@ from common.windows_ops import is_windows_template
 PORTAL_SRC = Path(__file__).resolve().parents[1] / "portal"
 REMOTE_DIR = "/opt/tez-portal"
 LOCAL_PORT = 8443
-# The image builds the frontend with `npm ci`; node_modules/ and dist/ never ship.
 _SHIP = ("Dockerfile", "compose.yaml", "requirements.txt", "auth.py", "console.py", "app.py", "ops_sync.py")
 _FRONTEND_SKIP = {"node_modules", "dist"}
 
@@ -96,8 +78,7 @@ def _env_file(session_secret, open_gate, student_secret, ops_url="", ops_token="
 
 
 def _auth_conf(teams, admin_password):
-# The portal answers team + admin logins itself; scoring/inject accounts and the box checks in
-# Quotient's event.conf are not portal inputs, so they must not be mounted into it (F-036).
+# the portal answers team + admin logins itself; scoring/inject accounts and the box checks in Quotient's event.conf are not portal inputs, so they must not be mounted into it
     return toml.dumps({
         "admin": [{"name": "admin", "pw": admin_password}],
         "team": [{"name": key, "pw": data["password"]} for key, data in teams.items()],
@@ -140,7 +121,6 @@ def deploy_portal(ctx, env=os.environ):
 
 
 def _setting(env, knob, key):
-    """A portal/headscale knob: the explicit `env` override wins, then the process config."""
     value = env.get(key)
     if value not in (None, ""):
         return str(value)
@@ -166,8 +146,6 @@ def _deploy_portal(ctx, env):
     previous = ctx.state.get("portal_console_tokens") or {}
     minted, problems = mint_console_tokens(ctx.comp_name, ctx.run_id, nodes,
                                            previous=previous, env=env)
-    # A node that failed this attempt keeps an earlier token of the same run: most
-    # failures here are transient and that token still works.
     tokens = {k: v for k, v in {**previous, **minted}.items() if k in nodes}
     ctx.state["portal_console_tokens"] = tokens
     ctx.state.setdefault("portal_session_secret", secrets.token_hex(32))
@@ -214,8 +192,6 @@ def _deploy_portal(ctx, env):
                     f"sudo chmod 600 {REMOTE_DIR}/portal.json {REMOTE_DIR}/portal-auth.conf "
                     f"{REMOTE_DIR}/.env",
                     input=tar, timeout=60, step="portal push")
-    # `restart portal` after `up`: portal.json is read once at startup and compose never
-    # recreates an unchanged container, so a re-push would keep serving the old config.
     _run_engine_cmd(ctx.tf_ctx, f"cd {REMOTE_DIR} && sudo docker compose up -d --build --remove-orphans "
                     f"&& sudo docker compose restart portal",
                     timeout=900, step="portal compose up")
@@ -253,7 +229,6 @@ def _gate_cmd(is_open, who):
 
 
 def set_access(tf_ctx, is_open, who="operator-cli"):
-# The portal re-reads the gate file per request — no restart needed.
     _run_engine_cmd(tf_ctx, _gate_cmd(is_open, who), timeout=30, step="portal gate")
 
 
@@ -267,8 +242,6 @@ def access_state(tf_ctx):
 
 
 
-# Runs ON the engine, stdlib only (its python3 has no websockets/requests), against the
-# portal's 127.0.0.1 listener; prints one JSON list of {check, ok, detail}.
 _CHECK_SCRIPT = r'''
 import base64, json, os, socket, sys, threading, urllib.error, urllib.request
 A = json.loads(base64.b64decode(sys.argv[1]))
@@ -396,10 +369,6 @@ print(json.dumps(out))
 
 
 def check_args(comp_name, teams, admin_password, portal_config, concurrency=1):
-# The probe's input: per-team box names (from portal.json, the portal's own view), the
-#     team/admin credentials and one sample box per
-#     console node. Every node gets a sample (a node with none is a named FAIL); concurrency
-#     adds boxes beyond the per-node samples so N relays can open at once.
     nodes = portal_config.get("nodes") or {}
     t_list, first_box, extras = [], {}, []
     for team_key, data in (portal_config.get("teams") or {}).items():
@@ -429,8 +398,6 @@ def check_args(comp_name, teams, admin_password, portal_config, concurrency=1):
 
 
 def check_portal(run_engine, comp_name, teams, admin_password, portal_config, concurrency=1):
-# Run the probe on the engine. `run_engine(cmd) -> (rc, stdout)`. Returns the probe's
-#     result list, or raises RuntimeError when the probe could not run at all.
     args = base64.b64encode(json.dumps(
         check_args(comp_name, teams, admin_password, portal_config,
                    concurrency)).encode()).decode()
@@ -449,10 +416,8 @@ def check_portal(run_engine, comp_name, teams, admin_password, portal_config, co
 
 def teardown_portal(comp_dir, comp_name, run_id, state, teams, boxes, placement, default_node,
                     tf_ctx=None, env=os.environ):
-# A dead engine never blocks a teardown; a missed console-user deletion is retried by the
-# next destroy run.
-    # A crash between minting a user and saving state leaves a user the state does not
-    # record — the Compfile flag still routes here and the deterministic name finds it.
+# a dead engine never blocks a teardown; a missed console-user deletion is retried by the next destroy run
+    # a crash between minting a user and saving state leaves a user the state does not record — the Compfile flag still routes here and the deterministic name finds it
     if not (state.get("portal_console_tokens") or state.get("portal_up")
             or portal_enabled(comp_dir)):
         return []

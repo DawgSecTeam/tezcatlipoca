@@ -13,8 +13,6 @@ from scrim.core import log
 
 
 def _red_restore(args, web_ip, unit, sudo_web01):
-    """A reused range's down unit is red's damage, and a plain start cannot undo a
-    rename/break mode: apply red's own recipe for it before falling back to start."""
     from scrim import red_link
     run_dir = Path(getattr(args, "run_dir", "") or "")
     if not run_dir.is_dir():
@@ -22,11 +20,8 @@ def _red_restore(args, web_ip, unit, sudo_web01):
     world = run_dir / "evidence" / "red" / "world.json"
     if not world.is_file():
         try:
-            # A hint, not evidence: bounded, because this runs inside the pre-T0 fire test and
-            # the full report grace stalled a fresh deploy for half an hour on a unit red never
-            # touched (run-b92d83e5).
             red_link.pull_red_state(args, grace=60)
-        except Exception:                       # evidence only; the plain start still runs
+        except Exception:
             return False
     try:
         data = json.loads(world.read_text())
@@ -66,7 +61,6 @@ def _box_ip(comp, creds, box):
 
 
 def write_verify_log(args, label, r):
-    """Keep the whole verify output — the per-config detail behind a FAIL is what the console tail drops."""
     run_dir = getattr(args, "run_dir", None)
     if not run_dir:
         return None
@@ -84,8 +78,6 @@ def write_verify_log(args, label, r):
     return path
 
 
-# this verify runs BEFORE red/blue staging, so gates registered during it (pins_registered)
-# read interim; the pre-T0 verify after staging is the authoritative one
 def stage_verify(args, comp, creds, label="interim (pre-staging)"):
     log(f"verify-competition + fire test [{label}]")
     r = procs.run(compworld.verify_cmd(comp, creds, "--interim"),
@@ -113,7 +105,6 @@ def stage_verify(args, comp, creds, label="interim (pre-staging)"):
     run_fire_test(args, comp, creds, ssh_box, sudo_box)
 
 
-# teardown leaves the scoring loop paused and it never self-resumes; a paused loop cannot register the down
 def _ensure_round_loop(comp, creds):
     base = f"http://{creds['ENGINE_IP']}"
     try:
@@ -155,9 +146,6 @@ def run_fire_test(args, comp, creds, ssh_box, sudo_box):
             "box_services pin is a service with no systemd unit (a Windows-only scored set), so "
             "the scoring path cannot be proven. Fire one by hand (stop the service on team1, "
             "watch its row go DOWN, start it, watch it come UP) before running the event.")
-    # A pin's name proves nothing about the box: a candidate is only fired when its unit is
-    # actually installed there (splunk01 carries no Splunkd unit, and stopping a unit that does
-    # not exist can never be restored).
     def probe_for(units):
         return ('u=""; for c in %s; do systemctl list-unit-files "$c.service" --no-legend '
                 '2>/dev/null | grep -q . && u=$c && break; done; echo "$u"' % " ".join(units))
@@ -190,13 +178,11 @@ def run_fire_test(args, comp, creds, ssh_box, sudo_box):
     log(f"fire test unit: {unit} on {web_ip} (box {box}, port {svc_port})")
     port = config.active().knobs.scrim_web01_port or svc_port
 
-    # an aborted fire test can leave the unit stopped; a stop-then-restore from an already-down service proves nothing
     st = ssh_web01(f"systemctl is-active {shlex.quote(unit)}")
     state = (st.stdout or "").strip().splitlines()[-1] if (st.stdout or "").strip() else "unknown"
     if state != "active":
         log(f"fire test: WARNING {unit} on {web_ip} is '{state}' — a previous aborted run "
             f"left it down; restoring before testing")
-        # red's own undo first: a rename/break mode cannot be healed by starting the unit
         _red_restore(args, web_ip, unit, sudo_web01)
         sudo_web01(f"systemctl unmask {shlex.quote(unit)}; "
                    f"systemctl start {shlex.quote(unit)}")
@@ -223,7 +209,6 @@ def run_fire_test(args, comp, creds, ssh_box, sudo_box):
                            timeout=45, check=False)
         return (r.stdout or "").strip()
 
-    # watch only the fired service's row: other scored services may legitimately start down
     def scoreboard_down():
         try:
             rows = quotient_api.parsed_status(creds, "team1")
@@ -238,7 +223,6 @@ def run_fire_test(args, comp, creds, ssh_box, sudo_box):
             return None, f"{type(e).__name__}: {e}"
 
     sudo_web01(f"systemctl stop {shlex.quote(unit)}")
-    # the scoreboard lags a round or two: poll until the fast engine-path probe and it agree
     down = down_err = None
     http_down = ""
     deadline = time.time() + 360

@@ -1,6 +1,4 @@
-"""A blue restore is only useful to red if it says WHICH box came back: scoreboard names are
-`<box>-<label>`, and the box's ip is what the rotation logic keys on (live: scrim-one, five
-restores seen and zero restore-reactions because every event carried ip=None)."""
+"""A blue restore must carry the box's ip: scoreboard names are <box>-<label> and the rotation logic keys on the ip."""
 
 import sys
 from pathlib import Path

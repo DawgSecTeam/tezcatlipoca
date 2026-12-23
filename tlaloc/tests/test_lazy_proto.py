@@ -1,11 +1,4 @@
-"""Importing this package must not require a protobuf that cannot load on the interpreter.
-
-The Sliver stubs pull google.protobuf's upb extension, which refuses to import on Python 3.14
-("Metaclasses with custom tp_new are not supported"). A Mythic range freezes its payload matrix
-on the operator's LOCAL interpreter and never touches the Sliver client, so an eager import
-turned a working Mythic deploy into an import crash before any C2 work began (live: scrim-one,
-run-49ff5a54). The stubs are imported on first USE instead.
-"""
+"""Sliver stubs import lazily: google.protobuf's upb extension refuses to import on Python 3.14, and an eager import crashed Mythic deploys before any C2 work."""
 
 from tlaloc.c2 import sliver
 
@@ -28,13 +21,11 @@ def test_a_proxy_resolves_its_module_only_when_used():
 
 
 def test_a_proxy_resolves_a_generated_SUBMODULE_too():
-    # commonpb/common_pb2.py is a submodule whose package __init__ is empty: reading the
-    # attribute off the package raised, so every Sliver stub was unusable (live 2026-11-29,
-    # scrim-one-gcp: c2-prep died with "module ... has no attribute 'common_pb2'").
+    # commonpb's package __init__ is empty, so reading the attribute off the package raised
     proxy = sliver._LazyProto(".sliver_proto.commonpb", "common_pb2")
     try:
         resolved = proxy._load()
-    except ModuleNotFoundError as e:  # google.protobuf absent on a bare host
+    except ModuleNotFoundError as e:
         assert "google" in str(e)
         return
     assert resolved.__name__.endswith("commonpb.common_pb2")

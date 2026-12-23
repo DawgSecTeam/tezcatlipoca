@@ -1,5 +1,3 @@
-"""The restore points (tz-base before the sweep, tz-ready on a prepared range)."""
-
 from functools import partial
 from pathlib import Path
 
@@ -12,21 +10,16 @@ from prepared.fingerprint import REFERENCE, record as record_fingerprint
 
 
 def snap_base(ctx, t, phase=4):
-# Take the pre-sweep SNAP_BASE restore point on one target (the run_concurrent unit).
-#     Phase 4 takes the managed boxes'; phase 5 takes the firewalls' after the cutover.
     with timed(ctx.comp_dir, phase, "snapshot", t["vm_name"]):
         providers.of_ctx(ctx).restore_point_create(
             ctx, t, SNAP_BASE,
             description="tezcatlipoca: booted, networked, pre-sweep")
     if providers.platform_of_ctx(ctx) == providers.GCP and t.get("ip") and getattr(ctx, "tf_ctx", None):
-        # Taking a machine image on GCP stops and restarts the instance; Windows boxes need
-        # ~45-60s after restart before sshd answers again in phase 6.
         from common.ssh_ops import wait_for_boxes_ssh
         wait_for_boxes_ssh(ctx.tf_ctx, [t], timeout=300)
 
 
 def snap_ready(ctx, t):
-# Take the prepared SNAP_READY restore point on one target: built, not yet compromised.
     with timed(ctx.comp_dir, 8, "snapshot", t["vm_name"]):
         providers.of_ctx(ctx).restore_point_create(
             ctx, t, SNAP_READY,
@@ -34,12 +27,9 @@ def snap_ready(ctx, t):
 
 
 def snap_red(ctx, red_summary):
-# red01's prepared point: the C2 and its payload matrix exist, no implant is deployed yet.
-#     A round resets here, so the re-arm reuses the matrix instead of freezing it again.
     if not red_summary:
         return
     from red import red01_ops
-    # the platform's instance stem: a gcp machine is named after vm_name, and "red01" is not one
     target = {"vm_name": red01_ops.NAME, "vmid": red_summary["vmid"],
               "node": red_summary["node"]}
     with timed(ctx.comp_dir, 8, "snapshot", "red01"):
@@ -47,8 +37,6 @@ def snap_red(ctx, red_summary):
             ctx, target, SNAP_READY,
             description="tezcatlipoca: C2 + payload matrix built, implants not deployed")
     if providers.platform_of_ctx(ctx) == providers.GCP:
-        # Taking the point stops the machine and this project re-assigns its ephemeral
-        # address; the arm and every red call after this dial the recorded one.
         ip = providers.of_ctx(ctx).public_ip(ctx, target)
         if ip and ip != red_summary.get("red_ip"):
             print(f"  red01       : address re-assigned by the snapshot ({ip})")
@@ -59,16 +47,12 @@ def snap_red(ctx, red_summary):
 
 
 def snap_engine(ctx):
-# The engine's prepared point: event.conf, credlist and seeded teams in place, clock stopped
-#     and no inject yet, so a reset re-anchors the event without re-cloning the VM.
     target = {"vm_name": "quotient-engine", "vmid": ctx.engine_vmid, "node": ctx.node}
     with timed(ctx.comp_dir, 8, "snapshot", "engine"):
         providers.of_ctx(ctx).restore_point_create(
             ctx, target, SNAP_READY,
             description="tezcatlipoca: engine prepared, teams seeded, clock stopped")
     if providers.platform_of_ctx(ctx) == providers.GCP:
-        # Same re-assignment as red01's: the rest of this phase (unpause, injects) dials
-        # ctx.scoring_ip, and tf_ctx proxies every box hop through it.
         ip = providers.of_ctx(ctx).public_ip(ctx, target)
         if ip and ip != ctx.scoring_ip:
             print(f"  engine      : address re-assigned by the snapshot ({ip})")
@@ -85,11 +69,7 @@ def snap_engine(ctx):
 
 
 def snap_prepared(ctx):
-# One prepared point for the whole range: every box, red01 and the engine, at one moment.
-#     Taken once — a resume must never capture a disk an earlier attempt already armed.
-#     The point is only half of it: what the range LOOKS like at that moment (rules, listeners,
-#     bound ports, VM definitions) is recorded beside it, so a reset can show its work.
-    # Delegate snapshot listing to the provider so GCP does not hit PVE APIs.
+# One prepared point for the whole range at one moment, taken once — a resume must never capture a disk an earlier attempt already armed; what the range LOOKS like (rules, listeners, bound ports, VM definitions) is fingerprinted beside it so a reset can show its work.
     impl = providers.of_ctx(ctx)
 
     def _points(target):
@@ -105,8 +85,6 @@ def snap_prepared(ctx):
         if errors:
             raise errors[0][1]
     red = ctx.state.get("red") or {}
-    # The vm_name is the platform's instance stem (gcp names the machine after it), so it is
-    # the engine's and red01's real stems, not the role words.
     from red import red01_ops
     if red.get("vmid") and SNAP_READY not in _points(
             {"vm_name": red01_ops.NAME, "vmid": int(red["vmid"]),

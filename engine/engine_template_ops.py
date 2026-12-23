@@ -1,5 +1,3 @@
-"""The per-competition engine template: find / build / destroy (API-driven, mirrors golden_ops)."""
-
 import time
 from pathlib import Path
 
@@ -29,25 +27,15 @@ def find_engine_template(node, engine_vmid):
 
 
 def _ensure_sshd_via_agent(node, vmid):
-    """Start sshd on a build VM that booted with it disabled, if the agent channel exists.
-
-    Best effort by design: an image without qemu-guest-agent still gets the plain SSH wait,
-    and a failure here must not turn a slow boot into a deploy failure.
-    """
     import time as _time
 
     from infra.guest_exec import guest_agent_exec_root
-    # The agent answers well after start_vm() returns, so poll it instead of assuming one
-    # call lands: a single early attempt raced the boot and silently did nothing.
     deadline = _time.time() + 180
     while _time.time() < deadline:
         try:
             rc, out, err = guest_agent_exec_root(
                 node, vmid,
-                # Socket activation is the trap here: with ssh.socket started, connections
-                # complete TCP but hang in the banner exchange (the ssh@.service handoff
-                # never lands), so "listening on 22" is not the same as "accepting". The
-                # plain service is what actually answers.
+                # Socket activation is the trap: with ssh.socket started, TCP completes but the banner exchange hangs — "listening on 22" is not "accepting".
                 "systemctl is-active --quiet ssh && exit 0; "
                 "systemctl disable --now ssh.socket >/dev/null 2>&1; "
                 "systemctl enable --now ssh >/dev/null 2>&1; "
@@ -67,7 +55,6 @@ def _ensure_sshd_via_agent(node, vmid):
 def build_engine_template(node, comp_dir, engine_vmid, base_engine_vm_id, ctx,
                           postgres_password, redis_password, quotient_ref,
                           hash_value, inputs, run_id=None, mgmt_bridge=""):
-# The apt-cacher-ng cache is empty here; it builds on the linked-clone engine at deploy time.
     from engine.engine_bootstrap_ops import bootstrap_scoring_engine
     from engine.engine_identity_ops import clean_engine_for_template
     from common.ssh_ops import forget_engine_host_key, wait_for_ssh
@@ -75,13 +62,11 @@ def build_engine_template(node, comp_dir, engine_vmid, base_engine_vm_id, ctx,
     vmid = engine_template_vmid(engine_vmid)
     vm_name = ENGINE_TEMPLATE_NAME
     comp_name = competition_name(comp_dir)
-    # Reclaiming a kept template is competition-scoped (it carries an earlier run's id), but the
-    # template this build produces must carry THIS run's id or its own teardown refuses it.
+    # The template this build produces must carry THIS run's id or its own teardown refuses it.
     reclaim_tags = ownership_tags(comp_name, None, "engine-template")
     tags = ",".join(sorted(ownership_tags(comp_name, run_id, "engine-template")))
 
-    # A dead build leaves an unconverted VM on the reserved slot wearing the base image's
-    # inherited tags; the reserved NAME proves it is our attempt, not a foreign VM.
+    # A dead build leaves an unconverted VM on the reserved slot; the reserved NAME proves it is our attempt, not a foreign VM.
     from golden.golden_target_ops import _is_template  # local: golden_ops imports this module back
 
     if vmid in {v["vmid"] for v in proxmox_api("GET", f"/nodes/{node}/qemu")["data"]} \
@@ -94,15 +79,10 @@ def build_engine_template(node, comp_dir, engine_vmid, base_engine_vm_id, ctx,
             destroy_vm_if_exists(node, vmid, expect_tags=None)
     destroy_vm_if_exists(node, vmid, expect_tags=reclaim_tags)
 
-    # PVE reports `can't lock file ... got timeout` to losers of concurrent full clones;
-    # the backoff must outlast the contention window, hence growing 40/80/120s waits.
+    # PVE reports `can't lock file` to losers of concurrent full clones; the backoff must outlast the contention window.
     clone_data = {"newid": vmid, "name": vm_name, "full": 1}
     datastore = config.active().proxmox.datastore
     if datastore:
-        # Full clone inherits the base image's storage unless told otherwise; on the realm
-        # that is the thick-reserved ssd pool, whose reservation budget cannot hold this
-        # template's 40G disk plus its conversion snapshot. The configured datastore is the
-        # operator's placement decision (hdd is sparse and has room).
         clone_data["storage"] = datastore
     with storage_queue_lock(node):
         for attempt in range(5):
@@ -133,12 +113,8 @@ def build_engine_template(node, comp_dir, engine_vmid, base_engine_vm_id, ctx,
         "memory": 4096,
     }
     if mgmt_ip:
-        # Boot on the planned mgmt IP so the template's config matches what clones get; a
-        # fresh deploy refuses a leftover engine holding it.
         gw = config.active().engine.mgmt_gw
         cfg["ipconfig0"] = f"ip={mgmt_ip}/24" + (f",gw={gw}" if gw else "")
-    # A PUT landing right after the clone commits can 400 "Parameter verification failed"
-    # while pvefs publishes the new VM's config; the identical payload succeeds seconds later.
     for attempt in range(4):
         try:
             proxmox_api("PUT", f"/nodes/{node}/qemu/{vmid}/config", data=cfg)
@@ -155,7 +131,6 @@ def build_engine_template(node, comp_dir, engine_vmid, base_engine_vm_id, ctx,
             time.sleep(2 * (attempt + 1))
     print(f"    {vm_name} cloned from base image (vmid {vmid})")
 
-    # Resize from the ~10 GB base image before bootstrap grows the root fs for the compose build.
     from estate.apply import ENGINE_DISK_GB, ensure_disk_size
     ensure_disk_size(node, vmid, ENGINE_DISK_GB)
 
@@ -170,20 +145,15 @@ def build_engine_template(node, comp_dir, engine_vmid, base_engine_vm_id, ctx,
                                "set TEZ_ENGINE_MGMT_IP (portable-node mode) or fix "
                                "the agent channel")
     forget_engine_host_key(build_ip)
-    # Start sshd via guest agent in case the base image boots with ssh.socket inactive.
     _ensure_sshd_via_agent(node, vmid)
-    # 900s: parallel deploys saturating the node pushed first-boot past 300s, twice.
     if not wait_for_ssh(ctx["ssh_key_path"], ctx.get("vm_username", "ubuntu"), build_ip,
                         timeout=900):
         raise RuntimeError(f"engine-template build VM {build_ip} never accepted SSH")
     build_ctx = {**ctx, "scoring_engine_ip": build_ip,
                  "box_username": ctx.get("vm_username", "ubuntu")}
 
-    # The apt-holder check alone slips through the gaps between cloud-init's own
-    # boot-time package_upgrade apt invocations, and the next one bounces sshd mid-build.
     from guests.box_settle_ops import wait_boxes_settled, _box_settled_via_ssh
-    # Every later SSH goes to a possibly-shared mgmt IP and the template clean is the most
-    # destructive command in the pipeline; a wrong machine must fail the identity check.
+    # The template clean is the most destructive command in the pipeline; a wrong machine must fail the identity check.
     from engine.engine_identity_ops import stamp_engine_build
     stamp_engine_build(build_ctx, vmid)
 
@@ -204,10 +174,7 @@ def build_engine_template(node, comp_dir, engine_vmid, base_engine_vm_id, ctx,
     print("    Cleaning engine template for conversion (fresh state per clone)...")
     clean_engine_for_template(build_ctx, vmid)
     stop_vm(node, vmid)
-    # qmtemplate is async and its ZFS snapshot can fail (out of space on a reserved pool):
-    # without the wait the failure was invisible, the hash got stamped on a half-converted
-    # template (volume renamed, config still vm-), and every engine clone then failed with
-    # "Linked clone feature is not supported".
+    # qmtemplate is async and its ZFS snapshot can fail; without the wait the hash got stamped on a half-converted template and every clone failed.
     upid = proxmox_api("POST", f"/nodes/{node}/qemu/{vmid}/template")["data"]
     if upid:
         wait_for_proxmox_task(node, upid)
@@ -232,7 +199,6 @@ def _discover_vm_ipv4(node, vmid):
 
 
 def destroy_engine_template(node, engine_vmid, expect_tags=None):
-    """Destroy this run's engine template; return skip messages for anything else."""
     message = destroy_role_template(node, engine_template_vmid(engine_vmid), expect_tags)
     if not message:
         return []

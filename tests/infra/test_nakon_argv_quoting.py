@@ -1,9 +1,3 @@
-"""run_nakon embeds the remote config path in one ssh argv word: it must stay one shell word.
-
-The config file is named after a machine/team (`<team>-<box>.json`); a competition-authored
-name carrying `;` or spaces must not become remote nakon command text.
-"""
-
 import json
 import shlex
 import sys

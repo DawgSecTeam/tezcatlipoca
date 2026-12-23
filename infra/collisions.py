@@ -1,5 +1,3 @@
-"""Collision gates: what this deploy will create must not already exist as someone else's."""
-
 import os
 import re
 import threading
@@ -19,20 +17,17 @@ _CFG_CACHE = threading.local()
 class Slot:
     vmid: int
     label: str
-    persistent_template: bool = False   # the engine template: expected to survive, reused
-    template_slot: bool = False         # a slot a template may legitimately occupy (golden/engine)
+    persistent_template: bool = False
+    template_slot: bool = False
 
 
 def expected_slots(share, plan):
-    """Every vmid this share's deploy will create, with its report label."""
     from multinode import placement_record as placement_ops
     boxes, engine_vmid, placement = plan.boxes, plan.engine_vmid, plan.placement
     slots = []
     if share.is_engine:
         slots.append(Slot(engine_vmid, f"scoring engine vmid {engine_vmid}"))
-        # The engine template's reserved slot (just below the golden block): this comp's template
-        # there is adopted by hash, another competition's is fatal. template_slot too —
-        # --keep-templates keeps this in multi-node mode, where persistent_template is False.
+        # Engine template's reserved slot (just below the golden block): this comp's template there is adopted by hash, another competition's is fatal; template_slot too — --keep-templates keeps this in multi-node mode
         et = ((placement or {}).get("engine_template_vmid")
               or placement_ops.engine_template_vmid(engine_vmid))
         slots.append(Slot(et, f"engine template vmid {et}", template_slot=True,
@@ -62,7 +57,6 @@ def expected_slots(share, plan):
 
 
 def check_placement(placement):
-    """No vmid in two of this run's own bands, and no team block overlapping them."""
     if not placement or not placement.get("engine_vmid"):
         return
     from multinode import placement_record as placement_ops
@@ -93,7 +87,6 @@ def check_placement(placement):
 
 
 def expected_bridges(share, boxes):
-    """Team bridges, and for in-path firewalls the per-team transit bridge, this share creates."""
     bridges = [f"vmbr{t['identifier']}" for t in share.teams.values()]
     if any(b.get("in_path") for b in boxes) and share.slot == 0:
         bridges += [f"vmbrW{t['identifier']}" for t in share.teams.values()]
@@ -101,7 +94,6 @@ def expected_bridges(share, boxes):
 
 
 def _free_team_block(used_vmids, box_count, teams, taken=(), existing_bridges=()):
-    """The first identifier block whose team vmids and bridges are all free."""
     bridges = set(existing_bridges or ())
 
     def free(ident):
@@ -119,7 +111,6 @@ def _free_team_block(used_vmids, box_count, teams, taken=(), existing_bridges=()
 
 
 def suggest_allocations(share, plan, vms, existing_bridges=()):
-    """Suggest a free team identifier block and engine-band IP for this node."""
     used = {int(vm["vmid"]) for vm in vms if vm.get("vmid") is not None}
     taken = {int(t["identifier"]) for t in share.teams.values()}
     block = _free_team_block(used, len(plan.boxes), len(share.teams),
@@ -133,7 +124,6 @@ def suggest_allocations(share, plan, vms, existing_bridges=()):
 
 
 def _template_drift_note(node, vmid, expected_hash=None):
-    """Compare a kept template's stamped hash against expected_hash when available."""
     if not expected_hash:
         return "kept for reuse (rebuilt only on hash drift)"
     try:
@@ -148,11 +138,6 @@ def _template_drift_note(node, vmid, expected_hash=None):
 
 
 def check_collisions(share, plan, vms):
-    """Raise SystemExit on anything a fresh deploy must not create over.
-
-    A planned vmid holding a VM an earlier run of this competition owns is a REFUSAL naming the
-    remedy; this competition's own templates and an untagged VM carrying its clone marker are not
-    leftovers."""
     node, comp_name = share.node, plan.comp_name
     own_tag = comp_tag(comp_name)
     existing = {vm.get("vmid") for vm in vms}
@@ -180,8 +165,7 @@ def check_collisions(share, plan, vms):
             continue
         if slot.template_slot and not vm.get("template") and not any(
                 t.startswith("comp-") and t != own_tag for t in tags):
-            # Own build slot holding an unconverted VM (clone failed before the tag PUT, so it
-            # wears the base image's tags); the build phase that owns the slot reclaims it.
+            # Own build slot holding an unconverted VM (clone failed before the tag PUT, so it wears the base image's tags); the build phase that owns the slot reclaims it
             print(f"  Preflight{share.label}: {slot.label} holds an unconverted leftover of "
                   f"this competition's own build (vmid {slot.vmid}) — the build reclaims it")
             continue
@@ -193,8 +177,7 @@ def check_collisions(share, plan, vms):
     nets = proxmox_api("GET", f"/nodes/{node}/network")["data"]
     existing_bridges = {n.get("iface") for n in nets}
     for bridge in expected_bridges(share, plan.boxes):
-        # Bridges carry no per-comp tags, so an existing one belongs to a range someone still
-        # owns — never destroyed from here.
+        # Bridges carry no per-comp tags, so an existing one belongs to a range someone still owns — never destroyed from here
         if bridge in existing_bridges:
             leftovers.append(f"bridge {bridge}")
 
@@ -245,7 +228,6 @@ def check_collisions(share, plan, vms):
 
 
 def share_mgmt_bridge(plan, share):
-    # The node record's own bridge when it names one, else the placement's resolved value.
     from multinode.placement_record import record_of, resolved_mgmt_bridge
     if plan.placement and share.name:
         rec = record_of(plan.placement, share.name)
@@ -254,8 +236,6 @@ def share_mgmt_bridge(plan, share):
 
 
 def check_mgmt_bridge(node, mgmt_bridge):
-    """Attaching NICs to a bridge that is not there fails at clone time with a PVE error the
-    operator cannot act on, so refuse it here."""
     nets = proxmox_api("GET", f"/nodes/{node}/network")["data"]
     if mgmt_bridge not in {n.get("iface") for n in nets}:
         raise SystemExit(
@@ -267,8 +247,6 @@ def check_mgmt_bridge(node, mgmt_bridge):
 
 
 def scan_vms_for(nodes):
-    """Union of every hosting node's cluster view — on independent hosts a host sees only its
-    own VMs, so an address scan must ask every node that could answer."""
     from infra.client import cluster_vms_for
     seen, out = set(), []
     for node in nodes:
@@ -280,17 +258,11 @@ def scan_vms_for(nodes):
     return out
 
 
-# red01's band; .196-.199 are reserved/excluded so selection never picks them.
 RED01_IP_BAND = ("10.0.0.240", "10.0.0.249")
 RED01_LEGACY_IPS = ("10.0.0.196", "10.0.0.197", "10.0.0.198", "10.0.0.199")
 
 
 def select_red_ip(vms, claimed=(), skip_vmids=(), ours_tags=None, bridges=None):
-    """The lowest red-band address nothing answers and no claimant holds, or (None, unchecked).
-    `claimed` is everything this placement already takes on the L2 (engine, gateway, jumps).
-
-    An unverifiable guest makes every candidate a guess, so an incomplete scan selects nothing
-    (the caller refuses or asks the operator) — the same contract as `select_engine_ip`."""
     takers, unchecked = running_guest_ips(vms, set(skip_vmids), ours_tags, bridges)
     if unchecked:
         return None, unchecked
@@ -305,7 +277,6 @@ def select_red_ip(vms, claimed=(), skip_vmids=(), ours_tags=None, bridges=None):
 
 
 def engine_mgmt_band():
-# The declared band, or the profile's engine.mgmt_ip_band override ("START-END").
     raw = (config.active().engine.mgmt_ip_band or "").strip()
     if not raw:
         return ENGINE_MGMT_BAND
@@ -323,11 +294,6 @@ def _red_band_ips():
 
 
 def select_engine_ip(vms, claimed=(), skip_vmids=(), ours_tags=None):
-    """The lowest free engine-band address, or (None, unchecked) when the scan is incomplete.
-
-    (None, []) means the band is exhausted; the caller keeps the default and the preflight
-    decides. An unverifiable guest makes every candidate a guess, so the whole selection is
-    skipped (see ENGINE_MGMT_BAND's decision comment)."""
     takers, unchecked = running_guest_ips(vms, set(skip_vmids), ours_tags)
     if unchecked:
         return None, unchecked
@@ -344,7 +310,6 @@ def select_engine_ip(vms, claimed=(), skip_vmids=(), ours_tags=None):
 
 
 def _declared_ipv4s(value):
-    """The static addresses declared in one Proxmox net/ipconfig string (`...,ip=10.0.0.5/24`)."""
     out = []
     for part in str(value or "").split(","):
         part = part.strip()
@@ -357,11 +322,6 @@ def _declared_ipv4s(value):
 
 
 def guest_ipv4s(vm):
-    """IPv4 addresses a running guest holds, or None when it can't be determined.
-
-    Ask the guest agent first; fall back to declared `netN`/`ipconfigN` config so containers
-    and agent-less VMs do not read as uncheckable and block band selection.
-    """
     kind = (vm.get("type") or "qemu").lower()
     addrs = _agent_ipv4s(vm) if kind == "qemu" else None
     if addrs is not None:
@@ -375,15 +335,12 @@ def guest_ipv4s(vm):
             declared.extend(_declared_ipv4s(value))
     if declared:
         return declared
-    # A container that declares dhcp still knows its address once it is running.
     if kind == "lxc":
         return _lxc_live_ipv4s(vm)
-    # An all-dhcp VM with no agent is genuinely unknown; saying so keeps the refusal honest.
     return None
 
 
 def _guest_config(vm):
-    """A guest's Proxmox config dict, or None when it cannot be read."""
     cache = getattr(_CFG_CACHE, "by_vm", None)
     key = (vm.get("node"), vm.get("type") or "qemu", vm.get("vmid"))
     if cache is not None and key in cache:
@@ -399,7 +356,6 @@ def _guest_config(vm):
 
 
 def _lxc_live_ipv4s(vm):
-    """A running container's addresses, from Proxmox's view of its interfaces."""
     try:
         data = proxmox_api("GET", f"/nodes/{vm['node']}/lxc/{vm['vmid']}/interfaces")["data"]
     except Exception:
@@ -413,11 +369,6 @@ def _lxc_live_ipv4s(vm):
 
 
 def guest_bridges(vm):
-    """The bridges a guest's NICs attach to, or None when its config cannot be read.
-
-    Used to rule a guest OUT of a band before calling it unverifiable: a NIC list entirely on
-    another bridge (the club's `untrustedbr` lab) cannot hold an address on the management L2.
-    """
     data = _guest_config(vm)
     if data is None:
         return None
@@ -433,7 +384,6 @@ def guest_bridges(vm):
 
 
 def _agent_ipv4s(vm):
-    """The addresses a QEMU guest reports through its agent, or None when it can't be asked."""
     try:
         result = proxmox_api(
             "GET", f"/nodes/{vm['node']}/qemu/{vm['vmid']}/agent/network-get-interfaces"
@@ -446,18 +396,11 @@ def _agent_ipv4s(vm):
 
 
 def running_guest_ips(vms, skip_vmids, ours_tags=None, bridges=None):
-    """(takers, unchecked): the first running guest to answer each address, and those it cannot tell.
-
-    `bridges` are the bridges that carry the band. A guest whose NICs are all on OTHER bridges
-    cannot hold an address in the band, so it is skipped rather than reported unverifiable — on
-    this estate the club's untrustedbr lab VMs made every red-stage deploy refuse the band.
-    """
     candidates = []
     for vm in vms:
         if vm.get("status") != "running" or vm.get("template") == 1 or vm.get("vmid") in skip_vmids:
             continue
-        # Broader than the vmid skip: a VM tagged as this deploy's answers the IP only because a
-        # leftover range holds it — only a FOREIGN guest squatting the address is a collision.
+        # Broader than the vmid skip: a VM tagged as this deploy's answers the IP only because a leftover range holds it — only a FOREIGN guest squatting the address is a collision
         if ours_tags and set(ours_tags) <= parse_vm_tags(vm.get("tags")):
             continue
         candidates.append(vm)
@@ -471,7 +414,7 @@ def running_guest_ips(vms, skip_vmids, ours_tags=None, bridges=None):
                 if bridges:
                     nic_bridges = guest_bridges(vm)
                     if nic_bridges is not None and not (nic_bridges & set(bridges)):
-                        return label, None, True  # only NICs on unrelated bridges
+                        return label, None, True
                 return label, None, False
             return label, addrs, False
         finally:
@@ -496,11 +439,6 @@ def running_guest_ips(vms, skip_vmids, ours_tags=None, bridges=None):
 
 
 def _own_build_vmids(vms, engine_vmid, ours_tags):
-    """The engine vmid, plus the engine-template slot when it holds THIS competition's
-    unconverted build VM. That VM boots on the planned mgmt IP and phase 2 reclaims it, so
-    counting it as a squatter made one failed build refuse every later deploy with "pick
-    another TEZ_ENGINE_MGMT_IP" — while check_collisions reported the same VM as reclaimable.
-    A foreign VM in the slot is still a collision (phase 2 refuses to destroy it)."""
     from multinode import placement_record as placement_ops
     from common.constants import ENGINE_TEMPLATE_NAME
     skip = {engine_vmid}
@@ -516,15 +454,11 @@ def _own_build_vmids(vms, engine_vmid, ours_tags):
 
 
 def engine_mgmt_ip_gate(node, vms, engine_vmid, engine_mgmt_ip, ours_tags=None, bridges=None):
-    """Static engine mgmt IP must not collide with any running guest on the mgmt L2 (cluster-wide,
-    since the L2 spans nodes). An unverifiable address is not free: the DEFAULT ip is refused
-    (nobody chose it), while an explicitly set one gets a loud warning."""
-    # Our own engine from a prior failed attempt holds the planned mgmt IP until that run is
-    # destroyed or resumed — skipped by vmid too: a run-id-less state file gives no tag.
+    """Static engine mgmt IP must not collide with any running guest on the mgmt L2 (cluster-wide); an unverifiable DEFAULT ip is refused, an explicitly set one gets a loud warning"""
+    # Our own engine from a prior failed attempt holds the planned mgmt IP until that run is destroyed or resumed — skipped by vmid too: a run-id-less state file gives no tag
     takers, unchecked = running_guest_ips(vms, _own_build_vmids(vms, engine_vmid, ours_tags),
                                           ours_tags, bridges=bridges)
     if engine_mgmt_ip in takers:
-        # Suggest a free address in the band when a pinned mgmt IP is already taken.
         free, _unchecked = select_engine_ip(vms, claimed={engine_mgmt_ip},
                                             skip_vmids=_own_build_vmids(
                                                 vms, engine_vmid, ours_tags),
@@ -536,8 +470,7 @@ def engine_mgmt_ip_gate(node, vms, engine_vmid, engine_mgmt_ip, ours_tags=None, 
             f"running guest ({takers[engine_mgmt_ip]}). Pick another "
             f"TEZ_ENGINE_MGMT_IP (or set it to '' for DHCP). The management network is "
             f"shared across nodes, so a guest on ANY node counts." + hint)
-    # "Explicitly set" means the OPERATOR set it — not that deploy_lib.inputs exported the
-    # default into the same variable seconds ago.
+    # "Explicitly set" means the OPERATOR set it — not that deploy_lib.inputs exported the default into the same variable seconds ago
     explicit = (bool((config.active().engine.mgmt_ip or "").strip())
                 and not os.environ.get("TEZ_ENGINE_MGMT_IP_IS_DEFAULT")
                 and not os.environ.get("TEZ_ENGINE_MGMT_IP_IS_AUTO_SELECTED"))
@@ -559,7 +492,6 @@ def engine_mgmt_ip_gate(node, vms, engine_vmid, engine_mgmt_ip, ours_tags=None, 
 
 
 def jump_mgmt_ip_gate(plan):
-    """Every satellite's jump IP against running guests on ALL hosting nodes (one mgmt L2)."""
     placement = plan.placement
     jump_ips = [s["jump_mgmt_ip"] for s in placement["satellites"]]
     if not jump_ips:

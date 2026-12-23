@@ -1,5 +1,3 @@
-"""Per-competition template lifecycle: hashes, the engine template, reuse/rebuild, freeze state."""
-
 import ast
 import hashlib
 import inspect
@@ -69,11 +67,7 @@ def canonical_json(obj):
 
 
 def _normalized_source(function):
-    """A callable's source with comments, formatting and docstrings stripped.
-
-    Hashing raw source made a comment edit rebuild every template (~30-60 min); the hash
-    exists to catch changes that alter the DISK, not changes to prose.
-    """
+    """Source with comments/docstrings stripped: the hash must catch disk-altering changes, not prose edits."""
     tree = ast.parse(textwrap.dedent(inspect.getsource(function)))
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Module)):
@@ -89,22 +83,15 @@ def _source(function):
     try:
         return _normalized_source(function)
     except (OSError, TypeError, SyntaxError):
-        # A frozen/embedded callable has no retrievable source; its repr still changes with a
-        # real edit, and refusing to hash at all would block every deploy.
         return f"{function.__module__}.{getattr(function, '__qualname__', function)}"
 
 
-# Top-level packages whose code shapes a template disk. Hashing is transitive through these:
-# a function's own body is not enough (an edit to a helper it calls changed nothing before, so a
-# kept template was silently reused stale).
+# Hashing is transitive through these packages: an edit to a helper a function calls must also rebuild the template.
 _CODE_SCOPE = frozenset({
     "engine", "golden", "guests", "deploy_lib", "common", "nakonops", "providers",
     "red", "estate", "infra", "net", "config", "multinode", "prepared", "quotient",
 })
 _SCALAR = (str, int, float, bool)
-# Modules whose module-level scalars are material template text (firewall/healthcheck scripts,
-# sudoers lines, template names). Scoped by the module that REFERENCES the name, so an
-# environment-derived constant from an unrelated module can never make the stamp host-specific.
 _SCALAR_MODULES = frozenset({
     "engine.engine_bootstrap_ops", "engine.engine_health_ops", "engine.engine_identity_ops",
     "engine.engine_template_ops", "golden.golden_ops", "golden.golden_disk_ops",
@@ -136,7 +123,7 @@ def _callable_parts(value, seen):
     namespace = getattr(value, "__globals__", {})
     for name in sorted(code.co_names):
         if name.startswith("__"):
-            continue  # __file__ and friends are host paths, not material input
+            continue
         referenced = namespace.get(name)
         if referenced is None or referenced is value:
             continue
@@ -144,7 +131,6 @@ def _callable_parts(value, seen):
             if _in_scope(referenced):
                 parts.extend(_callable_parts(referenced, seen))
         elif isinstance(referenced, _SCALAR) and getattr(value, "__module__", "") in _SCALAR_MODULES:
-            # Script/template text held in a module constant is material input too.
             value_text = repr(referenced)
             if len(value_text) <= 8192:
                 parts.append(f"{name}={value_text}")
@@ -170,7 +156,6 @@ def hash_from_inputs(inputs):
 
 
 def golden_payload_hash(bundle_path, box_name):
-# Per-box, not whole-bundle: one box's pin change must not rebuild the others' goldens.
     manifest = json.loads((Path(bundle_path) / "manifest.json").read_text())
     target = f"{box_name}-golden"
     for inv in manifest.get("inventory", []):
@@ -183,10 +168,9 @@ def golden_payload_hash(bundle_path, box_name):
 
 def golden_hash_inputs(box, golden_machine, payload_hash, box_password, box_username,
                        ssh_public_key, apt_cache):
-# Deliberate exclusions: team count/IPs, event.conf, post-clone configs, snapshot names, node endpoint.
     return _split_inputs(
         {
-            "base_template_vmid": None,  # filled by caller (needs the node)
+            "base_template_vmid": None,
             "disk_gb": box.get("disk_gb"),
             "golden_configs": canonical_json(golden_machine["configurations"]),
             "payload_hash": payload_hash,
@@ -217,7 +201,6 @@ def engine_hash_inputs(base_engine_vm_id, quotient_ref, bootstrap_func, *, platf
             "platform": (platform or "proxmox").strip(),
         },
         {
-            # The clean step shapes the template disk as much as bootstrap does.
             "bootstrap_scoring_engine": code_hash(bootstrap_func, _clean_func()),
         },
     )
@@ -326,7 +309,6 @@ _CODE_SUFFIXES = (".py", ".sh", ".j2", ".ps1")
 
 
 def code_path_dirty(porcelain_lines):
-# The run writes its own state files; only code-file dirt invalidates a freeze.
     for line in porcelain_lines or []:
         path = line[3:] if len(line) > 3 else line
         if " -> " in path:
@@ -338,7 +320,6 @@ def code_path_dirty(porcelain_lines):
 
 
 def git_commit_info():
-# `dirty` is the same definition --freeze refuses on.
     try:
         commit = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True,
                                 text=True, timeout=10).stdout.strip()

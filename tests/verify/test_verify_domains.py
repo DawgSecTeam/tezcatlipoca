@@ -1,9 +1,3 @@
-"""check_domains fails closed: DSID presence/shape, role-file schema, box names.
-
-The DC branch must reject missing/malformed DomainSIDs before the uniqueness
-check (with one team, uniqueness alone is vacuous), and a present-but-invalid
-domain_roles.json must FAIL, never silently skip boxes or crash the verifier."""
-
 import contextlib
 import io
 import json
@@ -65,18 +59,12 @@ class CheckDomainsTests(unittest.TestCase):
             result = v_domains.check_domains(comp_dir, teams, BOXES)
         return result, stdout.getvalue()
 
-
-
-
     def test_missing_dsid_fails(self):
         comp_dir = self._comp_dir('{"dc01": "dc"}')
         result, out = self._run(comp_dir, {1240: _probe_output("team104.local", None)})
         self.assertFalse(result.passed)
         self.assertIn("no valid DomainSID", out)
         self.assertNotIn("shared by", out)
-
-
-
 
     def test_unknown_role_box_name_fails(self):
         comp_dir = self._comp_dir('{"dc01": "dc", "ghost01": "member"}')

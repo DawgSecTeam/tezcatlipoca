@@ -1,10 +1,3 @@
-"""End-to-end on fakes: the loop, the seed stage, and the report artifacts.
-
-Nothing here touches a box or a model: the transport is scripted, clef is a stub,
-C2 is in-memory. What is NOT faked is the wiring — the loop's decision path, the
-effect template, the world state and the report artifacts are the production code.
-"""
-
 import json
 import stat
 from pathlib import Path
@@ -49,20 +42,15 @@ def scripted_takedown_ssh():
     return ssh
 
 
-# --- the loop -----------------------------------------------------------------
-
 def test_loop_runs_cycles_through_the_gate_and_writes_reports(tmp_path):
     ssh = scripted_takedown_ssh()
     ctx, policy, decider = live_ctx(tmp_path, ssh=ssh)
     ctx.world.add_foothold("192.168.1.10", "ubuntu", "boxpw-1", "root",
                            escalation="sudo")
-    # Pin focus so the takedown stays in the top-8 option set (a random focus team
-    # otherwise pushes it past the model's option cap).
+    # Pin focus so the takedown stays in the top-8 option set (a random focus team would push it past the model's option cap).
     policy.focus_team = lambda *a, **k: "Blue1"
     candidates = policy.candidates(ctx)
     takedown = next(c for c in candidates if c["effect"] == "takedown")
-    # Choose the takedown by its position, not a fixed letter: the candidate list
-    # is score-ordered, so any policy scoring change moves it.
     letters = "ABCDEFGH"
     answers = {letter: {"type": "noul", "noul": 0.1} for letter in letters}
     answers[letters[candidates.index(takedown)]] = {"type": "noul", "noul": 0.95}
@@ -91,8 +79,8 @@ def test_loop_runs_cycles_through_the_gate_and_writes_reports(tmp_path):
     assert "Restore table" in Path(reports["report"]).read_text()
 
 
+# A protected candidate must not absorb the budget.
 def test_pressure_budget_falls_through_a_refused_candidate(tmp_path):
-    """A protected candidate must not absorb the budget (live: ssh did every cycle)."""
     from tlaloc.decide import Decision
     from tlaloc.policy import make_candidate
     ctx, policy, decider = live_ctx(tmp_path)
@@ -147,7 +135,6 @@ def test_loop_uses_the_weighted_mode_when_escalation_is_chosen(tmp_path):
     ssh.on("systemctl stop nginx", rc=0, out="")
     ssh.on("systemctl mask nginx", rc=0, out="")
     ssh.on("systemctl is-active nginx", rc=0, out="inactive")
-    # 60% of a 90-minute event: the medium tier, so stop_mask is legal
     ctx, policy, decider = live_ctx(tmp_path, ssh=ssh, tier=0.6)
     ctx.world.add_foothold("192.168.1.10", "ubuntu", "boxpw-1", "root")
     candidates = policy.candidates(ctx)
@@ -178,8 +165,6 @@ def test_loop_refuses_to_run_off_the_red_vm(tmp_path):
     assert "red01" in str(excinfo.value)
 
 
-# --- seed ---------------------------------------------------------------------
-
 class _FakeEffect(Effect):
     params = {"ip": {"type": "str", "required": True},
               "family": {"type": "str"}}
@@ -197,8 +182,7 @@ class _FakeEffect(Effect):
 
 
 def _fake_effects():
-    # Load the real catalogue first: make_ctx() reloads it, and an import-order-dependent
-    # overwrite would replace these fakes with the real effects mid-test.
+    # Load the real catalogue first: make_ctx() reloads it, and an import-order-dependent overwrite would replace these fakes mid-test.
     from tlaloc.effects import reload_registry
     reload_registry()
     made = {}
@@ -274,15 +258,13 @@ def test_seed_is_resumable_and_respects_light(tmp_path):
 
 
 def test_a_stale_seed_done_marker_does_not_skip_outstanding_stages(tmp_path):
-    """The old seed set seed_done even when every stage failed; a re-seed then did
-    nothing and the deploy's planted-box guard saw an empty manifest forever."""
     fakes = _fake_effects()
     saved = {k: REGISTRY.get(k) for k in fakes}
     REGISTRY.update(fakes)
     try:
         ctx, policy, decider = live_ctx(tmp_path, c2=FakeC2({}), breach="full")
         _manifest(tmp_path)
-        ctx.world.set_seed_done(True)          # as the broken run left it
+        ctx.world.set_seed_done(True)
         outcome = seed_mod.seed_range(ctx, depth=1, teams=["Blue1"],
                                       manifest_dir=tmp_path / "red")
         assert outcome["steps"] > 0, "outstanding stages must be retried"
@@ -316,8 +298,6 @@ def _manifest(tmp_path):
     return manifest
 
 
-# --- reports ------------------------------------------------------------------
-
 def test_report_artifacts_have_the_right_modes_and_contents(tmp_path):
     ctx, policy, decider = live_ctx(tmp_path)
     ctx.world.add_impact("192.168.1.10", "nginx", "stop_mask")
@@ -346,7 +326,6 @@ def test_report_narrative_is_passed_through_verbatim(tmp_path):
 
 
 def test_the_pressure_budget_offers_more_than_one_candidate_per_count(tmp_path):
-    """A refused target must not absorb the budget: the list carries fallbacks."""
     from tlaloc.decide import Decision
     from tlaloc.run import PRESSURE_FALLTHROUGH
     ctx, policy, decider = live_ctx(tmp_path, ssh=scripted_takedown_ssh())
@@ -359,8 +338,6 @@ def test_the_pressure_budget_offers_more_than_one_candidate_per_count(tmp_path):
                 if c["effect"] in ("takedown", "block_port")]
     holder = Decision("next_effect", None, source="deterministic", chosen=None)
     out = loop._extra_pressure(1, candidates, holder)
-    # The preflight drops the refused ssh candidate, so the list is the legal
-    # fallbacks (bounded), not the raw candidate count.
     assert out, "a legal pressure target must remain"
     assert all("ssh" not in (c.chosen or {}).get("id", "") for c in out)
     assert len(out) <= min(len(eligible), 1 + PRESSURE_FALLTHROUGH)
@@ -379,9 +356,8 @@ def test_artifact_health_logs_a_dead_artifact_without_crashing(tmp_path):
     assert any(e["kind"] == "artifact_dead" for e in ctx.log.read())
 
 
+# One rejected artifact check must not kill the whole cycle.
 def test_an_over_long_artifact_check_is_skipped_not_fatal(tmp_path):
-    """The rejection path logged with `kind=`, which is emit()'s own argument — the
-    TypeError killed the whole cycle instead of skipping one artifact."""
     ctx, policy, decider = live_ctx(tmp_path)
     ctx.world.add_foothold("192.168.1.10", "ubuntu", "boxpw-1", "root",
                            escalation="sudo")
@@ -389,13 +365,13 @@ def test_an_over_long_artifact_check_is_skipped_not_fatal(tmp_path):
                            check_cmd="true " + "x" * 300)
     loop = Loop(ctx, policy=policy, decider=decider, sensors=ctx.sensors,
                 sleeper=lambda _s: None)
-    loop.verify_artifacts()          # must not raise
+    loop.verify_artifacts()
     rejected = [e for e in ctx.log.read() if e["kind"] == "artifact_check_rejected"]
     assert rejected and "exceeds cap" in rejected[-1]["error"]
 
 
+# A protected target is not a broken mechanism; retry budgets must not eat it.
 def test_a_policy_refusal_does_not_count_as_an_effect_failure(tmp_path):
-    """A protected target is not a broken mechanism; retry budgets must not eat it."""
     ctx, policy, decider = live_ctx(tmp_path)
     ctx.world.add_foothold("192.168.1.10", "ubuntu", "boxpw-1", "root",
                            escalation="sudo")
@@ -405,7 +381,6 @@ def test_a_policy_refusal_does_not_count_as_an_effect_failure(tmp_path):
 
 
 def test_two_failures_on_one_service_do_not_block_its_siblings(tmp_path):
-    """A hardened unit exhausts only its own retry budget, not the box's."""
     ctx, policy, decider = live_ctx(tmp_path, ssh=scripted_takedown_ssh())
     ctx.world.add_foothold("192.168.1.10", "ubuntu", "boxpw-1", "root",
                            escalation="sudo")
@@ -418,7 +393,6 @@ def test_two_failures_on_one_service_do_not_block_its_siblings(tmp_path):
 
 
 def test_an_impact_carries_the_team_the_report_groups_by(tmp_path):
-    """The report groups impacts by team; reading only the target record left it "?"."""
     ctx, policy, decider = live_ctx(tmp_path, ssh=scripted_takedown_ssh())
     ctx.world.add_foothold("192.168.1.10", "ubuntu", "boxpw-1", "root",
                            escalation="sudo")
@@ -430,10 +404,8 @@ def test_an_impact_carries_the_team_the_report_groups_by(tmp_path):
     assert impact["team"]
 
 
+# A refused pick must fall through — the picker chose from the same list, so the refusal would repeat forever
 def test_a_refused_pick_falls_through_to_the_next_candidate(tmp_path):
-    """A refused chosen candidate must not end the cycle with nothing executed: the
-    picker chose from the same list, so the refusal repeats forever otherwise
-    (live: 33 consecutive rotate_credlist picks, zero impacts, 49-minute stall)."""
     from tlaloc.decide import Decision
     from tlaloc.policy import make_candidate
 

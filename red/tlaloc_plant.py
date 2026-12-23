@@ -1,5 +1,3 @@
-"""tlaloc planting, implant deployment, and teardown orchestration."""
-
 import json
 import os
 import secrets
@@ -20,20 +18,10 @@ from red import tlaloc_ops as _ops
 def plant_assume_breach(ctx, *, runner=None, ssh_key=None, mythic=None,
                         mythic_runner=None, llm=None, llm_key=None, start_loop=True,
                         deploy_implants_now=True):
-    """[7/8] Deploy red01, install the C2, seed, prove the config — every step raises.
-
-    `start_loop=False` leaves the unit installed and disabled, for a caller that has more work
-    to do on the boxes before T0 (the scrim harness always stops before the fire test). The
-    hold is a disabled unit rather than a stopped one: an enabled unit arms itself on boot.
-
-    `deploy_implants_now=False` stops once the C2 and its payload matrix exist on red01 —
-    the range is built and armed but no implant has touched a box. The prepared restore
-    points are taken there, and `deploy_implants` arms the range at event start.
-    """
+    """Phase 7/8 plant: start_loop=False holds the unit disabled (an enabled unit arms on boot); deploy_implants_now=False stops before any implant touches a box — deploy_implants arms at event start."""
     from infra.ownership import Ownership
     from red import gaia_ops, red01_ops, sliver_ops
     comp_dir = Path(getattr(ctx, "comp_dir"))
-    # Key tlaloc state by competition name, not workspace directory name.
     comp_id = getattr(ctx, "comp_id", None) or competition_name(comp_dir)
     block = red_block(comp_dir)
     problems = validate_red_block(block)
@@ -50,8 +38,7 @@ def plant_assume_breach(ctx, *, runner=None, ssh_key=None, mythic=None,
     ownership = Ownership(getattr(ctx, "comp_name", ""), getattr(ctx, "run_id", ""))
     run_id = getattr(ctx, "run_id", "")
     cfg_path = comp_dir / ".tlaloc-config.yaml"
-    # A missing decision-model endpoint does not degrade: every decision silently falls back
-    # while the run log looks healthy, so refuse the deploy rather than run a hollow red.
+    # A missing decision-model endpoint does not degrade: every decision silently falls back while the run log looks healthy, so refuse the deploy rather than run a hollow red.
     from estate import config as estate_config
     clef_url = (block.get("clef_url")
                 or (estate_config.active().knobs.clef_url or "").strip())
@@ -98,9 +85,6 @@ def plant_assume_breach(ctx, *, runner=None, ssh_key=None, mythic=None,
     callback_port = callback_host = callback_ports = None
     mythic_result = sliver_result = payload_manifest = None
     c2_summary = None
-    # State the decision and the file it came from: `red.c2 off` in the Compfile disables the
-    # C2 stage, and a run that reports "no C2 callback port" on a competition that opted out is
-    # indistinguishable from a competition that forgot to declare one without this.
     print(f"  c2 engine   : {'mythic' if use_mythic else 'sliver' if use_sliver else 'off'} "
           f"(red.c2 / red.c2_engine in {comp_dir / 'Compfile'})")
     if use_mythic:
@@ -111,8 +95,7 @@ def plant_assume_breach(ctx, *, runner=None, ssh_key=None, mythic=None,
                 "the competition has no C2 callback port (`firewall_dnat <port>-><ip>` "
                 "or `red.c2_callback_port` in its Compfile) — the frozen payloads would "
                 "dial nothing and the channel could never check in")
-        # Gaia's `user create` on an existing name prints a password that does not
-        # authenticate, so a resume would freeze payloads as nobody: mint one per deploy.
+        # Gaia's `user create` on an existing name prints a password that does not authenticate, so a resume would freeze payloads as nobody: mint one per deploy.
         agent_user = f"tlaloc-{secrets.token_hex(3)}"
         mythic_result = gaia_ops.prepare_mythic(
             comp_dir, box_ip=plan["box"], ssh_user=RED_USER, ssh_key=ssh_key,
@@ -135,7 +118,6 @@ def plant_assume_breach(ctx, *, runner=None, ssh_key=None, mythic=None,
                       "callback_host": callback_host}
     elif use_sliver:
         plan = sliver_ops.c2_plan(comp_dir, red_ip=red_ip, comp_id=comp_id)
-        # On gcp the public IP is 1:1 NAT, so daemons bind 0.0.0.0 while clients dial the public IP.
         expose = getattr(ctx, "platform", "") == "gcp"
         sliver_result = sliver_ops.prepare_sliver(
             comp_dir, box_ip=plan["box"], ssh_user=RED_USER, ssh_key=ssh_key,
@@ -157,21 +139,16 @@ def plant_assume_breach(ctx, *, runner=None, ssh_key=None, mythic=None,
         callback_port=callback_port, callback_host=callback_host or "",
         callback_ports=callback_ports,
         engine_user=getattr(ctx, "scoring_user", "sysadmin"),
-        # on gcp the engine's team-NIC is .2 (each subnet's .1 is the VCP gateway)
         platform=getattr(ctx, "platform", "") or "proxmox",
         runner=runner)
     if callback_ports:
-        # A DNAT rewrites the destination only, so the callbacks land on red01 with the team
-        # box's own source and red01's own ingress has to name the transports. Installing it
-        # here — where the transport map exists — keeps both halves of the path in step.
+        # A DNAT rewrites the destination only, so callbacks land on red01 with the team box's own source and red01's ingress must name the transports; installing it here keeps both halves of the path in step.
         from red import red01_ops as _red01
         identity = _red01.recorded_identity(comp_dir)
         if identity.get("vmid") and identity.get("node"):
             _red01.install_red01_ingress(
                 identity["node"], identity["vmid"], red_ip,
                 team_ports=[(spec or {}).get("server") for spec in callback_ports.values()])
-    # Sliver builds its payloads ON red01 after the package is staged; Mythic's are
-    # frozen on the operator before the box exists, so only that path stages them.
     _ops.stage_red01(ssh_key, red_ip, comp_dir, runner=runner, c2=bool(use_mythic))
     _ops.push_config(ssh_key, red_ip, cfg_path.read_text(), runner=runner)
     if mythic_result and mythic_result.get("env"):
@@ -185,9 +162,6 @@ def plant_assume_breach(ctx, *, runner=None, ssh_key=None, mythic=None,
         if _ops.payloads_ready(ssh_key, red_ip, runner=runner, gateway_octet=octet):
             payload_manifest = _ops.pull_payload_manifest(ssh_key, red_ip, comp_dir,
                                                      runner=runner)
-            # A frozen matrix says nothing about the daemon that has to answer it: red01 may
-            # have rebooted since the freeze (a prepared reset does), and its listeners come
-            # back only if something asks for them.
             _ops.bring_up_listeners(ssh_key, red_ip, runner=runner)
             print(f"  sliver      : reusing {payload_manifest['payloads']} frozen "
                   f"payload(s) already on red01")
@@ -207,8 +181,6 @@ def plant_assume_breach(ctx, *, runner=None, ssh_key=None, mythic=None,
             print(f"  sliver      : {payload_manifest['payloads']} frozen payload(s) "
                   f"across {len(callback_ports)} transport port(s)")
         c2_summary["payloads"] = payload_manifest["payloads"]
-    # The keyed gateway (the default clef endpoint) needs its bearer on red01; a scrim passes
-    # it explicitly, a create-competition deploy reads the same service env the scrim does.
     llm_key = llm_key or (os.environ.get("TEZ_LITELLM_API_KEY") or "").strip()
     if llm_key:
         _ops.push_llm_env(ssh_key, red_ip, llm_key, runner=runner)
@@ -220,8 +192,7 @@ def plant_assume_breach(ctx, *, runner=None, ssh_key=None, mythic=None,
     elif block.get("assume_breach") != "off":
         manifest = _ops._seed_and_prove(comp_dir, ssh_key, red_ip, block,
                                    (use_mythic or use_sliver), runner)
-        # Same reason as the arm's: the seed's chpasswd rewrites /etc/shadow, so the
-        # packet's account-file modes must be re-pinned after it.
+        # The seed's chpasswd rewrites /etc/shadow, so the packet's account-file modes must be re-pinned after it.
         _ops._replay_account_modes(comp_dir,
                               {**ctx.state,
                                "engine_mgmt_ip": (getattr(ctx, "engine_mgmt_ip", "")
@@ -245,7 +216,6 @@ def plant_assume_breach(ctx, *, runner=None, ssh_key=None, mythic=None,
         ctx.state["red_deployed"] = True
         ctx.state.pop("red_staged", None)
     else:
-        # A re-prepare is on a rebuilt disk, so nothing of the last arming survives it.
         ctx.state["red_staged"] = True
         ctx.state.pop("red_deployed", None)
     ctx.save_state()
@@ -263,16 +233,6 @@ def plant_assume_breach(ctx, *, runner=None, ssh_key=None, mythic=None,
 def install_red_rules(comp_dir, engine_ip, ssh_key, *, team_identifiers,
                       callback_port=None, callback_host="", callback_ports=None,
                       engine_user="sysadmin", platform="proxmox", runner=None):
-    """Idempotent: the engine's DNAT/FORWARD rules are runtime state, so a reboot drops them.
-
-    A prepared reset reboots the engine, and the arm then needs those rules to exist before
-    the seed's callbacks can land — re-asserting here is what makes the arm independent of
-    whatever timer restores them.
-
-    c3rberus runs its own sliver listeners on offset ports beside tlaloc's, and the rule set is
-    rewritten whole from this map — so the extension belongs here, where both the deploy and the
-    arm pass through.
-    """
     from red import c3rberus_ops, red01_ops
     if c3rberus_ops.selected(comp_dir):
         callback_ports = c3rberus_ops.extend_transport_map(callback_ports)
@@ -283,11 +243,6 @@ def install_red_rules(comp_dir, engine_ip, ssh_key, *, team_identifiers,
 
 
 def deploy_implants(comp_dir, state, *, ssh_key, runner=None):
-    """Event-start half of the plant: seed the frozen matrix, prove the channels, wipe the traces.
-
-    Split from `plant_assume_breach` so the prepared restore points can hold a range that is
-    built and armed but not compromised; every round re-arms through this after its reset.
-    """
     from red import gaia_ops, red01_ops, sliver_ops
     comp_dir = Path(comp_dir)
     block = red_block(comp_dir)
@@ -302,12 +257,8 @@ def deploy_implants(comp_dir, state, *, ssh_key, runner=None):
     use_mythic = engine == "mythic" and gaia_ops.mythic_enabled(comp_dir)
     use_sliver = (engine == "sliver" and not use_mythic
                   and sliver_ops.sliver_enabled(comp_dir))
-    # The engine rebooted with the reset; its rules are runtime state, so put them back
-    # before any callback is expected (round 2 of a kept range failed exactly here).
     ids = [int(t["identifier"]) for t in (state.get("teams") or {}).values()
            if str(t.get("identifier", "")).isdigit()]
-    # The engine's team-side gateway is .1 on proxmox and .2 on gcp (the VPC owns .1), so the
-    # arm installs the same rules the deploy did — a proxmox-shaped rewrite drops every DNAT.
     platform = state.get("platform") or "proxmox"
     if use_sliver:
         plan = sliver_ops.c2_plan(comp_dir, red_ip=red_ip,
@@ -315,9 +266,6 @@ def deploy_implants(comp_dir, state, *, ssh_key, runner=None):
         _ops.install_red_rules(comp_dir, state.get("engine_mgmt_ip", ""), ssh_key,
                           team_identifiers=ids, callback_ports=plan["ports"],
                           platform=platform, runner=runner)
-        # The arm plants what the rollback rolled back with the disk, so it must also check
-        # the daemon that answers it: a rebooted red01 restores its listeners on whichever
-        # of its Sliver servers gets there first, and a matrix is not a callback path.
         if not _ops.payloads_ready(ssh_key, red_ip, runner=runner,
                               gateway_octet=_ops._callback_octet(state.get("platform", ""))):
             raise RuntimeError(
@@ -333,10 +281,6 @@ def deploy_implants(comp_dir, state, *, ssh_key, runner=None):
                           runner=runner)
     manifest = _ops._seed_and_prove(comp_dir, ssh_key, red_ip, block,
                                (use_mythic or use_sliver), runner)
-    # The seed rotates the box credentials it escalates through (chpasswd rewrites
-    # /etc/shadow), which resets the account-file modes the packet promises. The deploy
-    # replays that pass after its own writers; the arm is one more writer, so it replays
-    # again — otherwise a reset range verifies with a misconfig missing.
     _ops._replay_account_modes(comp_dir, state, ssh_key, runner)
     _ops._wipe_arming_traces(comp_dir, state, ssh_key)
     return {"manifest": manifest.get("path") if manifest else None, "red_ip": red_ip}
@@ -378,11 +322,7 @@ def _wipe_arming_traces(comp_dir, state, ssh_key):
 
 def destroy_tlaloc_red(comp_dir, *, ownership, engine_ip="", engine_user="sysadmin",
                        env=None, runner=None, ssh_key=None, red_ip=None, vmid=None):
-    """Stop the unit with its verdict captured; only then destroy this run's red01.
-
-    `vmid` is the caller's fallback (a scrim's --red-vmid or manifest) when the state has no
-    record; without it the destroy refused a red01 the caller had just named.
-    """
+    """Capture the verdict and stop the unit BEFORE destroying this run's red01; vmid is the caller's fallback when the state has no record."""
     from red import red01_ops
     runner = runner or _default_runner
     env = env if env is not None else os.environ
@@ -427,10 +367,6 @@ def _seed_and_prove(comp_dir, ssh_key, red_ip, block, c2_on, runner):
             seeded_boxes = {}
         no_channel = [ip for ip, rec in seeded_boxes.items()
                       if "channel" not in (rec.get("stages") or [])]
-        # The gate is about the MATRIX: a payload set frozen against the wrong callback host
-        # checks in from nowhere. One box the agent chose not to (or could not) escalate is
-        # a policy outcome, not a dead transport — a packet that breaks the box user's sudo
-        # is exactly that. A comp that wants every box owned opts in explicitly.
         full_spread = str(block.get("c2_implant_spread") or "").strip().lower() == "full"
         if no_channel and (full_spread or len(no_channel) == len(seeded_boxes)):
             raise RuntimeError(
@@ -444,5 +380,4 @@ def _seed_and_prove(comp_dir, ssh_key, red_ip, block, c2_on, runner):
                   f"{len(seeded_boxes) - len(no_channel)} box(es); the seed log carries why "
                   f"the agent did not escalate this one")
     return manifest
-
 

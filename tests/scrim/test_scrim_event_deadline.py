@@ -1,12 +1,3 @@
-"""`duration_min` is authoritative: a slow blue cycle cannot stretch the event.
-
-caught live (run-59a685c0): a 25-minute event reached capture at minute 50
-because `supervise_workers` joined an in-flight opencode cycle with a budget of a whole
-CYCLE_TIMEOUT. The join is now capped by what is left of the window plus a bounded grace, and
-the cycle itself is aborted once the event window closes, so capture and teardown always run
-on time.
-"""
-
 import subprocess
 import tempfile
 import threading
@@ -30,11 +21,9 @@ class JoinIsCappedByTheEventWindow(unittest.TestCase):
             started = time.time()
             reported = supervisor.supervise_workers([stuck], time.time(), stop, poll=0.01)
             elapsed = time.time() - started
-        # pre-fix this waited out WORKER_JOIN_BUDGET (a full cycle) and reported nothing
         self.assertLess(elapsed, 5)
         self.assertEqual([t.name for t in reported], ["blue-feed-1"])
         self.assertTrue(stop.is_set())
-
 
 
 class InFlightCycleIsAbortedAtTheDeadline(unittest.TestCase):
@@ -61,7 +50,6 @@ class InFlightCycleIsAbortedAtTheDeadline(unittest.TestCase):
         self.assertTrue((wd / "cycles" / "last-timeout.partial.log").exists())
 
 
-
 class StageRunEndsAtTheDeadline(unittest.TestCase):
 
     def test_the_event_returns_at_duration_min_with_a_cycle_in_flight(self):
@@ -70,7 +58,7 @@ class StageRunEndsAtTheDeadline(unittest.TestCase):
 
         def feed(n, a, creds, t0, stop, lock, first_delay=0.0):
             stop_holders.append(stop)
-            time.sleep(2)                     # parked in a cycle, ignoring stop
+            time.sleep(2)
 
         with mock.patch.object(blue_agent, "blue_feed_loop", feed), \
                 mock.patch.object(scoreboard_monitor, "monitor_loop", lambda *a: None), \

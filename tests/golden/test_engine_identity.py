@@ -1,5 +1,3 @@
-"""Identity-stamp gating of the template clean: verify before destroying a possibly-shared mgmt IP. Offline."""
-
 import sys
 import types
 import unittest
@@ -37,7 +35,6 @@ class _CmdRecorder:
 class IdentityProbe(unittest.TestCase):
 
     def test_a_foreign_engine_is_refused(self):
-    # No stamp also matches a legit template-made clone; refusing still beats cleaning it.
         rec = _CmdRecorder(stamp="")
         with patch.object(engine_identity_ops, "_run_engine_cmd", rec):
             with self.assertRaises(RuntimeError) as ctx:

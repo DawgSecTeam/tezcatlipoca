@@ -1,7 +1,3 @@
-"""red01's disk grow on gcp: no qm disk handle, no cluster lookup — a compute PD
-born at red_disk_gb, so the grow is at most a disks.resize plus the in-guest SSH
-grow (the cluster lookup crashed phase 7 live: 'vmid 1160 not found in the cluster')."""
-
 import sys
 import tempfile
 import unittest
@@ -60,7 +56,6 @@ class ResizeRedDiskOnGcp(unittest.TestCase):
         self.assertEqual(seen["disk"], "projects/t/global/disks/d1")
         self.assertEqual(seen["target"], 60)
         self.assertIn("sysadmin@34.1.1.1", seen["ssh"])
-        # the bounds-wait probes on tlaloc's own channel first
         self.assertEqual(seen["probe"], "true")
         self.assertTrue(grown["ok"])
         self.assertEqual(grown["before_gb"], 30)

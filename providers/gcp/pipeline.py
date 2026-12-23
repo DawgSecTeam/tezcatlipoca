@@ -1,5 +1,3 @@
-"""The GCP provider facade: Compute Engine ranges — one VPC per run, labels for ownership."""
-
 import hashlib
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -62,7 +60,6 @@ def _instance_name(prefix, target):
 
 
 def reclaim_interrupted(ctx):
-    """This same run's crash leftovers (instances only; images carry hash stamps)."""
     creds = _creds()
     ours = [i for i in compute.instances(creds)
             if naming.owned(i, ctx.comp_name, ctx.run_id)]
@@ -78,7 +75,6 @@ def reclaim_interrupted(ctx):
 
 
 def _engine_ports(comp_dir):
-    """Team-facing engine ports: the scoreboard plus every C2 gateway port the engine DNATs."""
     from red import c3rberus_ops, gaia_ops, sliver_ops
     ports = {"80", str(gaia_ops.c2_plan(comp_dir)["callback_port"])}
     if sliver_ops.sliver_enabled(comp_dir):

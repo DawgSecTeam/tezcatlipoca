@@ -1,5 +1,3 @@
-"""Placement computation: node probes, capacity-fill team placement, decision table, and resolve_placement."""
-
 import os
 import time
 
@@ -51,10 +49,7 @@ def probe_node(record, need_templates, engine_vmid, team_identifiers, comp_name=
 
     vm_by_vmid = {vm.get("vmid"): vm for vm in vms if vm.get("node") == record.node}
     existing = set(vm_by_vmid)
-    # Only the engine's own two slots are engine-role-specific. Goldens, jumps and team bands
-    # are what a node needs to HOST TEAMS, so a node whose engine slot is taken by an unrelated
-    # range can still be a satellite — refusing it there disqualified a whole node for a role
-    # it will never play (a workaround was "pick another node").
+    # Only the engine's own two slots are engine-role-specific; goldens, jumps and team bands are what a node needs to HOST TEAMS, so a node whose engine slot is taken can still be a satellite
     engine_slots = {engine_vmid, engine_vmid + ENGINE_TEMPLATE_VMID_OFFSET}
     wanted = set()
     for slot in range(MAX_SATELLITES + 1):
@@ -62,8 +57,7 @@ def probe_node(record, need_templates, engine_vmid, team_identifiers, comp_name=
         wanted.add(jump_vmid_for(engine_vmid, slot))
     for ident in team_identifiers:
         wanted.update(range(200 + int(ident) * 10, 200 + int(ident) * 10 + MAX_BOXES_PER_TEAM))
-    # This run's own template slots (engine template + goldens) hold our build attempts and
-    # kept artifacts, not collisions; only a foreign competition's converted template does.
+    # This run's own template slots (engine template + goldens) hold our build attempts and kept artifacts, not collisions; only a foreign competition's converted template does
     template_slots = {engine_vmid + ENGINE_TEMPLATE_VMID_OFFSET}
     for slot in range(MAX_SATELLITES + 1):
         template_slots.update(golden_slot_span(engine_vmid, slot))
@@ -74,8 +68,6 @@ def probe_node(record, need_templates, engine_vmid, team_identifiers, comp_name=
             return False
         tags = {t.strip() for t in str(vm.get("tags") or "").replace(";", ",").split(",") if t.strip()}
         if vm.get("template") == 1 and vm.get("status") == "stopped":
-            # Only THIS competition's kept template is not a collision; another range's
-            # template is exactly the collision preflight will refuse.
             return comp_tag(comp_name) in tags
         if any(t.startswith("comp-") and t != comp_tag(comp_name) for t in tags):
             return False
@@ -90,9 +82,7 @@ def probe_node(record, need_templates, engine_vmid, team_identifiers, comp_name=
                                 + ("..." if len(probe["collisions"]) > 6 else ""))
     try:
         nets = proxmox_api_for(ep, token, "GET", f"/nodes/{record.node}/network")["data"]
-        # A bridge carries its ownership in its comment (it has no tags). One this competition
-        # already created — typically the deploy that just failed — is reclaimable, not a
-        # collision: counting it here left destroy-everything as the only way to retry.
+        # A bridge carries its ownership in its comment (it has no tags); one this competition already created — typically the deploy that just failed — is reclaimable, not a collision
         bridges = {(n.get("iface") or ""): (n.get("comments") or "") for n in nets}
         bad_bridges = [f"vmbr{i}" for i in team_identifiers
                        if f"vmbr{i}" in bridges
@@ -106,8 +96,6 @@ def probe_node(record, need_templates, engine_vmid, team_identifiers, comp_name=
 
 
 def _bridge_is_ours(comment, comp_name):
-    """Bridge comments name `<comp tag> <run id>`; the competition is what makes it reclaimable
-    (a retry runs under a NEW run id, so requiring that would defeat the point)."""
     return bool(comp_name) and comp_tag(comp_name) in set(str(comment or "").split())
 
 
@@ -148,8 +136,6 @@ def compute_placement(records, balancing, teams, boxes, engine_vmid, comp_name,
     reserved_mb = {}
     for key, node_name in team_nodes.items():
         reserved_mb[node_name] = reserved_mb.get(node_name, 0) + _team_reservation_mb(boxes)
-    # Every candidate node may end up hosting a jump VM; keep that much out of the ledger so
-    # a "full" node does not get one team too many and then fail to start its router.
     declared_jump_reserve = JUMP_RESERVE_MB if len(records) > 1 else 0
 
     prefer = [str(x) for x in (balancing.get("prefer") or [])]
@@ -165,8 +151,6 @@ def compute_placement(records, balancing, teams, boxes, engine_vmid, comp_name,
         return placed < rec.max_teams
 
     def eff_free(rec):
-        # `weight` is a multiplier on the node's headroom: raising it in nodes.json must make
-        # the node MORE attractive, which is what the error text tells operators to do.
         mem = probes[rec.name].get("mem_free_bytes") or 0
         return (mem - reserved_mb.get(rec.name, 0) * 1024 ** 2
                 - declared_jump_reserve * 1024 ** 2) * rec.weight
@@ -206,7 +190,6 @@ def compute_placement(records, balancing, teams, boxes, engine_vmid, comp_name,
         counts = {r.name: sum(1 for n in team_nodes.values() if n == r.name)
                   for r in records}
         best_count = max(counts.values())
-        # A node whose engine slots are occupied can still host teams, just not the engine.
         cands = [r for r in records if counts[r.name] == best_count
                  and not probes[r.name]["engine_collisions"]]
         if not cands:
@@ -293,8 +276,7 @@ def placement_decision_table(placement, probes=None):
 def resolve_placement(comp_dir, engine_vmid, teams, boxes, comp_name,
                       team_overrides=None, engine_override=None, resume_endpoint=None,
                       nodes_path=None):
-# A recorded placement always wins; a resume with no record adopts its deployed endpoint
-#     instead of re-balancing a live range (which would strand it).
+# A recorded placement always wins; a resume with no record adopts its deployed endpoint instead of re-balancing a live range (which would strand it)
     placement = read_placement(comp_dir)
     if placement:
         if set(placement["team_nodes"]) != set(teams):
@@ -310,8 +292,6 @@ def resolve_placement(comp_dir, engine_vmid, teams, boxes, comp_name,
     records, balancing = load_nodes_config(nodes_path)
     if records is None:
         if team_overrides or engine_override:
-            # A pin with nothing to resolve it against would silently deploy to the
-            # ambient single-node host.
             raise SystemExit(
                 f"  ERROR: --engine-node/--team-node given but no nodes list resolved "
                 f"({nodes_path or NODES_CONFIG_PATH} does not exist) — refusing to "

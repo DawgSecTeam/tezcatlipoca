@@ -1,5 +1,3 @@
-"""Golden slot arithmetic: vmids, IPs, template lookup, per-box target records."""
-
 import json
 import re
 
@@ -9,7 +7,6 @@ from multinode.placement_record import golden_vmid_for_slot
 from common.utils import is_unmanaged
 
 
-# Golden boxes sit just above the engine's slot; preflight gates the span for collisions with team vmid space.
 def golden_vmid_for(engine_vmid, box_idx):
     return golden_vmid_for_slot(engine_vmid, 0, box_idx)
 
@@ -30,7 +27,6 @@ def _vm_exists(node, vmid):
     return any(v["vmid"] == vmid for v in vms)
 
 
-# Query the node's own endpoint and collect duplicate template names into a list (resolve via template_vmid()).
 def _template_vmid_map(node):
     vms = cluster_vms_for(node)
     out = {}
@@ -57,7 +53,6 @@ def template_vmid(template_map, name):
 
 
 def resolve_template_name(inventory, name):
-    """Resolve the two box template names that differ across Proxmox nodes."""
     if name in inventory or not name:
         return name
     base = name.removesuffix("-fix")
@@ -69,13 +64,11 @@ def resolve_template_name(inventory, name):
 
 
 def golden_source_of(config):
-    """The template vmid a golden clone was stamped with, or None (never recorded)."""
     m = re.search(r"from-template=(\d+)", str((config or {}).get("description") or ""))
     return int(m.group(1)) if m else None
 
 
-# A malformed domain_roles.json raises rather than reading as no-domain, which would give every
-# team the same DomainSID off a booted shared golden.
+# A malformed domain_roles.json raises rather than reading as no-domain, which would give every team the same DomainSID off a booted shared golden.
 def unbooted_golden_boxes(comp_dir):
     path = comp_dir / "domain_roles.json"
     if not path.exists():
@@ -105,8 +98,7 @@ def unbooted_golden_boxes(comp_dir):
     return {name for name, role in roles.items() if role == "dc"}
 
 
-# box_idx stays positional — build from the full box list, never a filtered one. Slot 0 anchors
-# on team1's subnet; a satellite slot on its first local team's bridge.
+# box_idx stays positional — build from the full box list, never a filtered one. Slot 0 anchors on team1's subnet; a satellite slot on its first local team's bridge.
 def golden_targets(engine_vmid, teams, boxes, slot=0, anchor_identifier=None):
     if anchor_identifier is None:
         anchor_identifier = str(teams["team1"]["identifier"])
@@ -122,5 +114,5 @@ def golden_targets(engine_vmid, teams, boxes, slot=0, anchor_identifier=None):
             "bridge": f"vmbr{anchor_identifier}",
         }
         for box_idx, box in enumerate(boxes)
-        if not is_unmanaged(box)  # no golden for firewall/appliance boxes; box_idx stays positional
+        if not is_unmanaged(box)
     ]

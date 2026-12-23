@@ -1,9 +1,4 @@
-"""The verify command must not put the Quotient admin password on a child argv.
-
---admin-password=… was readable from /proc/<pid>/cmdline for the life of the pre-T0 verify
-(F-077); the password now rides the child's environment, which only that child gets.
-A password that looks like an option is fine in the environment (no argparse to confuse).
-"""
+"""The Quotient admin password rides the child's environment, never its argv."""
 
 import os
 import sys
@@ -52,7 +47,6 @@ class PasswordEnvironment(unittest.TestCase):
     def test_the_password_rides_the_child_environment(self):
         env = compworld.verify_env(CREDS)
         self.assertEqual(env[compworld.ADMIN_PW_ENV], "-u!c*i8btz-Bcn")
-        # the child still needs the parent's PATH/HOME and the other endpoint env it reads
         for key in ("PATH",):
             if key in os.environ:
                 self.assertEqual(env[key], os.environ[key])
@@ -68,5 +62,4 @@ class VerifierReadsTheEnvironment(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td, \
                 patch.dict(os.environ, {"TEZ_VERIFY_ADMIN_PASSWORD": "-env-pw"}):
             self.assertEqual(vcreds.load_admin_password(Path(td), None), "-env-pw")
-            # an explicit --admin-password still wins (manual runs)
             self.assertEqual(vcreds.load_admin_password(Path(td), "cli-pw"), "cli-pw")

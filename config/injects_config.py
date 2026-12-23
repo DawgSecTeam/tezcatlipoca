@@ -1,5 +1,3 @@
-"""Per-competition injects: load, anchor to wall-clock, fingerprint for the phase-7 marker."""
-
 import json
 from pathlib import Path
 
@@ -51,8 +49,7 @@ def resolve_inject_times(injects):
 
 
 def injects_fingerprint(injects):
-# Call BEFORE resolve_inject_times, which pops the offsets; the fingerprint keys on titles
-# because create_injects dedups on them, and includes offsets/attachment names.
+# Call BEFORE resolve_inject_times, which pops the offsets; the fingerprint keys on titles because create_injects dedups on them, and includes offsets/attachment names.
     import hashlib
 
     items = []
@@ -62,9 +59,6 @@ def injects_fingerprint(injects):
             "open_offset_min": inj.get("open_offset_min", 0),
             "due_offset_min": inj.get("due_offset_min", 60),
             "close_offset_min": inj.get("close_offset_min", 90),
-            # `load_injects` fills `files`, not `attachments`: a typo'd key made adding or
-            # renaming an attachment invisible to the fingerprint, so a re-run skipped
-            # inject creation it should have redone.
             "files": sorted(Path(f).name for f in (inj.get("files") or [])),
             "description": inj.get("description") or "",
         })

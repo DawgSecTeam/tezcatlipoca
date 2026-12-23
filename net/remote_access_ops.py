@@ -1,5 +1,3 @@
-"""Remote access: the engine becomes a headscale subnet router; participants reach only their own team's network."""
-
 import base64
 import fcntl
 import ipaddress
@@ -18,10 +16,8 @@ from estate import state as estate_state
 from estate import config
 
 TAILSCALE_INSTALL = "curl -fsSL https://tailscale.com/install.sh | sh"
-# headscale approves an advertised route through the policy's autoApprovers asynchronously.
 ROUTE_SETTLE_S = 90
 ROUTE_POLL_S = 10
-# A freshly cloned engine's cloud-init + unattended-upgrades hold the dpkg locks for minutes and the installer's apt-get dies on them, so wait the locks out first, then install.
 TAILSCALE_INSTALL_CMD = (
     "sudo cloud-init status --wait >/dev/null 2>&1 || true; "
     "for i in $(seq 1 120); do "
@@ -35,7 +31,6 @@ TAILSCALE_INSTALL_CMD = (
 TAILNET_SRC = "100.64.0.0/10"
 INFRA_USER_DEFAULT = "cyberrange-infra"
 POLICY_STATE_FILE = "/home/sysadmin/headscale/config/tezcatlipoca-remote-access.json"
-# Host path is used over SSH; container path is passed to `docker exec headscale ... --file`.
 POLICY_FILE = "/home/sysadmin/headscale/config/acl.hujson"
 POLICY_FILE_IN_CONTAINER = "/etc/headscale/acl.hujson"
 
@@ -48,15 +43,13 @@ def _team_user(policy_key, identifier):
 
 
 def router_node_name(comp_id, run_id=""):
-    # Tailscale rejects hostnames containing spaces.
     suffix = "".join(c for c in str(run_id or "").lower().removeprefix("run-")
                      if c in "0123456789abcdef")[:8]
     return f"eng-{comp_slug(comp_id)}-{suffix}" if suffix else f"eng-{comp_slug(comp_id)}"
 
 
 def _strip_hujson(text):
-    # acl.hujson is huJSON: // comments (own lines) + trailing commas. Strict
-    # json.loads chokes on both; strip them the same way headscale-ldap-sync does.
+    # acl.hujson is huJSON: // comments (own lines) + trailing commas; strict json.loads chokes on both — strip them the same way headscale-ldap-sync does
     lines = []
     for ln in text.splitlines():
         in_str, i, res = False, 0, []
@@ -73,9 +66,7 @@ def _strip_hujson(text):
 
 
 def _read_live_grants():
-    # Preserve externally-managed grants (anything other than full-access and comp-*) and
-    # every other top-level policy key verbatim; fail closed if the live policy cannot be
-    # read so re-rendering never strips them.
+    # Preserve externally-managed grants (anything other than full-access and comp-*) and every other top-level policy key verbatim; fail closed if the live policy cannot be read so re-rendering never strips them
     policy = _read_live_policy()
     groups = {name: members for name, members in (policy.get("groups") or {}).items()
               if name != "group:full-access"}
@@ -83,9 +74,7 @@ def _read_live_grants():
     for g in policy.get("grants", []):
         srcs = g.get("src", [])
         if "group:full-access" in srcs or any(s.startswith("comp-") for s in srcs):
-            continue  # this module owns those rows
-        # Narrow multi-group grants to groups still defined in the live policy (headscale refuses
-        # undefined groups), dropping the whole row only if no live source remains.
+            continue
         live_srcs = [s for s in srcs if not s.startswith("group:") or s in groups]
         dead = [s for s in srcs if s not in live_srcs]
         if dead:
@@ -94,8 +83,6 @@ def _read_live_grants():
             print(f"  dropping a preserved grant with no live source: {srcs}")
             continue
         preserved.append({**g, "src": live_srcs})
-    # groups/grants render from their own sources; every other top-level key rides along
-    # for render_policy to merge (acls, tagOwners, autoApprovers, and anything else).
     return groups, preserved, {k: v for k, v in policy.items()
                                if k not in ("groups", "grants")}
 
@@ -119,16 +106,8 @@ def _read_live_policy():
 def render_policy(full_access_users, comps, preserved_grants=None, preserved_groups=None,
                   preserved_keys=None):
     # The WHOLE headscale ACL policy, regenerated every time; this module is the only writer of acl.hujson.
-    # Grants key on the participant USERNAME, not a node tag: headscale v0.29 builds routers' packet
-    # filters for user sources but NOT tag sources, so a tag-sourced dial black-holes elsewhere.
-    # preserved_grants: externally-managed grants (e.g. team-friends -> 192.168.100.0/24)
-    # carried over verbatim from the live policy — never dropped by a re-render.
-    # preserved_groups: those grants' group definitions, for the same reason — a grant
-    # naming group:team-friends without the group's members is refused by policy check.
-    # preserved_keys: every other top-level key from the live policy (acls, tagOwners,
-    # autoApprovers, hosts, ...), merged verbatim — grants cannot express CIDR acls, and
-    # a grants-only rewrite silently revokes them. Only our own entries are added when
-    # the live file lacks them.
+    # Grants key on the participant USERNAME, not a node tag: headscale builds routers' packet filters for user sources but NOT tag sources, so a tag-sourced dial black-holes elsewhere
+    # preserved_grants/groups/keys carry externally-managed policy verbatim from the live file — a grants-only rewrite silently revokes them; only our own entries are added when the live file lacks them
     out = []
     out.append("{")
     out.append("  // Managed by tezcatlipoca (remote_access_ops.render_policy) — do not")
@@ -138,7 +117,6 @@ def render_policy(full_access_users, comps, preserved_grants=None, preserved_gro
     out.append("  // full-access grant preserves that for the pre-existing users.")
     users = ", ".join(f'"{u}"' for u in full_access_users)
     group_rows = [f'"group:full-access": [{users}]']
-    # Ensure every group referenced by a preserved grant is defined (headscale refuses undefined groups).
     definitions = dict(preserved_groups or {})
     for grant in (preserved_grants or []):
         for src_name in grant.get("src") or []:
@@ -146,13 +124,10 @@ def render_policy(full_access_users, comps, preserved_grants=None, preserved_gro
                 definitions.setdefault(src_name, [])
 
     for name, members in sorted(definitions.items()):
-        # Empty groups must render as [] (no trailing comma) so huJSON and headscale both accept them.
         row = ", ".join(f'"{m}"' for m in members)
         group_rows.append(f'"{name}": [{row}]')
     out.append("  \"groups\": {" + ", ".join(group_rows) + "},")
     keys = dict(preserved_keys or {})
-    # The router's preauth key is minted by the infra user, so it must own
-    # tag:range-router; live owners survive and ours is added if absent.
     infra = config.active().headscale.infra_user or INFRA_USER_DEFAULT
     owners = {tag: list(users) for tag, users in
               (keys.pop("tagOwners", None) or {}).items()}
@@ -160,8 +135,6 @@ def render_policy(full_access_users, comps, preserved_grants=None, preserved_gro
     if infra + "@" not in router_owners:
         router_owners.append(infra + "@")
     out.append(f'  "tagOwners": {json.dumps(owners)},')
-    # Live routes (CIDRs this module does not advertise) survive; our range-router
-    # approval is added to each managed route instead of replacing its tag list.
     auto = keys.pop("autoApprovers", None) or {}
     routes = {cidr: list(tags) for cidr, tags in (auto.get("routes") or {}).items()}
     for cidr in ["192.168.0.0/16"] + [f"{c['engine_ip']}/32" for c in comps]:
@@ -191,9 +164,7 @@ def render_policy(full_access_users, comps, preserved_grants=None, preserved_gro
 
 def remote_access_firewall_script(local_ids, satellite_ids, engine_mgmt_ip,
                                   platform="proxmox"):
-    # iptables-restore-free re-assert script for the ENGINE (idempotent -C || -A). Local teams:
-    # SNAT to the engine's team gateway (.1 on Proxmox, .2 on GCP). Satellite teams: SNAT to
-    # the ENGINE'S MGMT IP — the jump owns .1 there and its own rule finishes the job.
+    # iptables-restore-free re-assert script for the ENGINE (idempotent -C || -A); local teams SNAT to the engine's team gateway (.1 Proxmox, .2 GCP), satellite teams SNAT to the ENGINE'S MGMT IP (the jump owns .1 there)
     from common.utils import engine_team_gateway
     lines = ["#!/bin/bash",
              "# Re-asserted on every interface change (range-remote-access-monitor.service) and "
@@ -218,7 +189,6 @@ def remote_access_firewall_script(local_ids, satellite_ids, engine_mgmt_ip,
 
 
 def remote_access_systemd_units():
-    # Same re-assert pattern as range-firewall: Docker wipes iptables on restart, the timer re-asserts.
     service = ("[Unit]\n"
                "Description=Re-assert tailnet->team SNAT/forwarding (headscale remote access)\n"
                "After=docker.service\n"
@@ -239,9 +209,7 @@ def remote_access_systemd_units():
 
 
 def remote_access_monitor_script():
-    # The rebind-triggered re-assert: a tailscaled LinkChange [ips-changed] makes tailscaled
-    # re-apply its ruleset and takes the POSTROUTING chain (the SNAT rules) with it, which the 30s
-    # timer leaves broken inside every window. Watch the interface event itself.
+    # The rebind-triggered re-assert: a tailscaled LinkChange [ips-changed] makes tailscaled re-apply its ruleset and takes the POSTROUTING chain (the SNAT rules) with it, which the 30s timer leaves broken inside every window — watch the interface event itself
     return ("#!/bin/bash\n"
             "while :; do\n"
             "  stdbuf -oL ip monitor address link | while read -r _event; do\n"
@@ -252,7 +220,6 @@ def remote_access_monitor_script():
 
 
 def remote_access_monitor_unit():
-    # Long-running: the trigger is an event (an interface address change), not a schedule.
     return ("[Unit]\n"
             "Description=Re-assert tailnet->team SNAT/forwarding when an interface changes "
             "(tailscaled rebind)\n"
@@ -280,7 +247,6 @@ def enrollment_markdown(comp_id, server_url, entries):
 
 
 def _headscale_env():
-    # The headscale contract; a missing value is a deploy-stage failure.
     cfg = config.active()
     values = {"TEZ_HEADSCALE_URL": cfg.headscale.url,
               "TEZ_HEADSCALE_SSH_HOST": cfg.headscale.ssh_host,
@@ -296,12 +262,10 @@ def _headscale_env():
 
 
 _HS_SSH_ATTEMPTS = 3
-# A flap runs ~10-20s; three tries spaced by this outlast one.
 _HS_SSH_RETRY_DELAY = 10
 
 
 def _headscale_known_hosts(host):
-    """Pin the control-plane host key from the profile; a missing pin is a refusal."""
     key = (config.active().headscale.ssh_host_key or "").strip()
     if not key:
         if os.environ.get("TEZ_TEST_OFFLINE"):
@@ -320,7 +284,6 @@ def _headscale_known_hosts(host):
 
 
 def _hs_ssh(cmd, password, input_text="", timeout=90, check=True, capture=True):
-    # `cmd` runs under `sudo -S` with the password on stdin (sysadmin has passworded sudo).
     env = _headscale_env()
     known_hosts = _headscale_known_hosts(env["TEZ_HEADSCALE_SSH_HOST"])
     strict = (["-o", "StrictHostKeyChecking=yes", "-o", f"UserKnownHostsFile={known_hosts}",
@@ -329,7 +292,6 @@ def _hs_ssh(cmd, password, input_text="", timeout=90, check=True, capture=True):
     # sshpass -p puts the password in argv (world-readable /proc/<pid>/cmdline); -e reads SSHPASS.
     argv = ["sshpass", "-e", "ssh", *strict, "-o", "ConnectTimeout=15",
             f"{env['TEZ_HEADSCALE_SSH_USER']}@{env['TEZ_HEADSCALE_SSH_HOST']}", cmd]
-    # Retry SSH transport failures (255) on WAN flaps; fail immediately on auth/command errors.
     sshpass_env = {**os.environ, "SSHPASS": password}
     for attempt in range(1, _HS_SSH_ATTEMPTS + 1):
         r = subprocess.run(argv, input=input_text, text=capture, capture_output=capture,
@@ -367,12 +329,10 @@ def _ensure_user(name):
 
 
 def _key_expiration(key):
-    # Headscale CLI uses Go's JSON encoding of protobuf timestamps.
     return datetime.fromtimestamp(key["expiration"]["seconds"], timezone.utc)
 
 
 def _mint_preauth_key(user_id, tags, expiration, *, reusable=False):
-    # `tags` None for an untagged key (node keeps its user identity), else a comma-separated list.
     args = f"preauthkeys create --expiration {expiration}"
     if user_id:
         args += f" -u {user_id}"
@@ -411,7 +371,6 @@ def _write_policy_state(state):
 
 
 def _apply_policy(full_access, comps):
-    # Validate inside the container before replacing the active policy.
     env = _headscale_env()
     pw = env["TEZ_HEADSCALE_SSH_PASSWORD"]
     groups, preserved, keys = _read_live_grants()
@@ -452,8 +411,7 @@ def _update_policy(state, policy_key, entry):
 
 
 def route_conflicts(comp_id, planned_identifiers, *, router_name="", scoreboard_ip=""):
-    # Advertised subnet routes from OTHER nodes overlapping this deploy's team subnets: two routers
-    # advertising the same /24 are one HA route group, so this is a refusal. Our own router is excluded.
+    # Advertised subnet routes from OTHER nodes overlapping this deploy's team subnets: two routers advertising the same /24 are one HA route group, so this is a refusal; our own router is excluded
     ours = router_name or router_node_name(comp_id)
     conflicts = []
     entries = hs_json("nodes list-routes")
@@ -478,8 +436,6 @@ def _engine_cmd(ctx, cmd, **kw):
 
 
 def engine_tailscale_enrolled(ctx, server_url):
-    # True when the engine's tailscaled is Running against OUR control server; `status --json`
-    # reports it as CurrentTailnet.Name on newer versions, ControlURL on older ones.
     r = _engine_cmd(ctx, "sudo tailscale status --json 2>/dev/null || true",
                     check=False, timeout=30, capture=True, step="tailscale status")
     try:
@@ -495,7 +451,6 @@ def engine_tailscale_enrolled(ctx, server_url):
 
 
 def enroll_engine_router(ctx, comp_id, all_identifiers, *, router_name="", scoreboard_ip="", record_key=None):
-    # Install (once) + enroll/update the engine as tag:range-router advertising every team subnet; a fresh single-use key each run is deliberate.
     server_url = config.require("headscale.url").rstrip("/")
     subnets = [team_subnet(i) for i in all_identifiers]
     if scoreboard_ip:
@@ -526,8 +481,7 @@ def enroll_engine_router(ctx, comp_id, all_identifiers, *, router_name="", score
 
 def push_remote_access_firewall(tf_ctx, engine_mgmt_ip, local_ids, satellite_ids,
                                 platform="proxmox"):
-    # A separate unit from the template's range-firewall.sh so the engine template hash never moves;
-    # `tf_ctx` is the engine connection dict every engine SSH hop takes.
+    # A separate unit from the template's range-firewall.sh so the engine template hash never moves
     script = remote_access_firewall_script(local_ids, satellite_ids, engine_mgmt_ip,
                                            platform=platform)
     service, timer = remote_access_systemd_units()
@@ -604,13 +558,11 @@ def setup_remote_access(ctx):
             uid = _ensure_user(user)
             if (entries.get(team) or {}).get("user") == user:
                 continue
-            # Headscale only returns the secret at creation. Revoke an orphaned key from
-            # an interrupted mint before retrying with the same run-owned team identity.
+            # Headscale only returns the secret at creation; revoke an orphaned key from an interrupted mint before retrying with the same run-owned team identity
             for orphan in hs_json("preauthkeys list"):
                 if (orphan.get("user") or {}).get("name") == user:
                     hs_cli(f"preauthkeys delete -i {int(orphan['id'])}")
             key = _mint_preauth_key(uid, None, config.active().headscale.key_ttl, reusable=True)
-            # A lost SSH response can cause the command itself to retry after a successful mint.
             for other in hs_json("preauthkeys list"):
                 if other["id"] != key["id"] and (other.get("user") or {}).get("name") == user:
                     hs_cli(f"preauthkeys delete -i {int(other['id'])}")
@@ -651,8 +603,7 @@ def teardown_remote_access(comp_dir, state=None):
             policy = _read_policy_state()
             require_team_policy(policy)
             _update_policy(policy, policy_key, None)
-            # Expire reusable keys before taking the device inventory so a team cannot
-            # enroll a replacement device between the inventory and user deletion.
+            # Expire reusable keys before taking the device inventory so a team cannot enroll a replacement device between the inventory and user deletion
             for key in hs_json("preauthkeys list"):
                 if (key.get("user") or {}).get("name") in owned_users:
                     hs_cli(f"preauthkeys expire -i {int(key['id'])}")
@@ -675,7 +626,6 @@ def teardown_remote_access(comp_dir, state=None):
 
 def verify_remote_access(state, comp_id, planned_identifiers):
     comp_id = comp_slug(comp_id)
-    # Post-deploy check used by the verifier: returns (ok, problems[]). Config-presence level — a real participant-device probe is a manual step (docs).
     problems = []
     ra = (state or {}).get("remote_access") or {}
     if not ra.get("enabled"):
@@ -697,7 +647,6 @@ def verify_remote_access(state, comp_id, planned_identifiers):
     required_routes = {team_subnet(i) for i in planned_identifiers}
     if ra.get("engine_ip"):
         required_routes.add(f"{ra['engine_ip']}/32")
-    # Wait briefly for autoApprovers to approve newly advertised routes.
     deadline = time.time() + ROUTE_SETTLE_S
     while True:
         try:
@@ -708,7 +657,6 @@ def verify_remote_access(state, comp_id, planned_identifiers):
         if not ours:
             problems.append(f"router node '{ra.get('router_node')}' not registered")
             break
-        # Prefer nodes advertising this run's routes so stale registrations under the same hostname don't shadow it.
         current = [e for e in ours
                    if required_routes & set(e.get("available_routes") or [])]
         serving = set().union(*(set(e.get("subnet_routes") or []) for e in current or ours))

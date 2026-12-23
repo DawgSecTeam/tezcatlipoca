@@ -1,4 +1,4 @@
-"""VM suspension at competition end is provider-scoped and ownership-safe."""
+# VM suspension at competition end is provider-scoped and ownership-safe.
 
 import sys
 import tempfile

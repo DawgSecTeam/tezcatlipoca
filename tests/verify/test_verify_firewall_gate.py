@@ -1,5 +1,3 @@
-"""verifier.firewall (standing in-path gate) and the automatic clean-comp misconfig SKIP."""
-
 import json
 import subprocess
 import sys
@@ -25,7 +23,6 @@ def _proc(rc=0, out=""):
 
 
 def _engine(held=(), routed=("141", "142"), alive=("141", "142"), exc=None):
-# Fake ssh_to_engine modelling a cut-over engine, with per-team drift knobs.
     def fake(ctx, cmd, timeout=30):
         if exc:
             raise exc

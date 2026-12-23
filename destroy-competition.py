@@ -1,5 +1,3 @@
-"""Teardown CLI: a thin shim over the teardown package (docs/internals.md#teardown)."""
-
 import json
 import os
 import sys
@@ -48,8 +46,7 @@ def orphan_reclaim(args):
         print(f"  '{run_tag}' is not a run tag — pass the tag itself (run-<8hex>), "
               f"not the bare id.")
         return 1
-    # A FROZEN record refuses the reclaim BEFORE the prompt and before any dispatch: the
-    # templates it protects are the verified artifacts the event runs on (F-064).
+    # A FROZEN record refuses the reclaim before the prompt and any dispatch: it protects the verified templates.
     try:
         orphan_ops.refuse_frozen_reclaim(
             args.orphan_comp, run_tag,
@@ -95,11 +92,7 @@ def orphan_reclaim(args):
         print("  estate clean for this ownership set.")
         return 0
     config.require_proxmox_identity()
-    # A orphaned range can span every node its deploy reached: reclaiming only the ambient
-    # node left the satellite VMs and their jump behind, and reported a clean result.
     node = config.active().proxmox.node
-    # A range spans every node its deploy reached (nodes.json); reclaiming only the ambient
-    # node left the satellite VMs and their jump behind and reported a clean result.
     from multinode.nodes_config import load_nodes_config
     records, _problems = load_nodes_config()
     nodes = list(dict.fromkeys([node] + [r.node for r in records or []]))
@@ -232,7 +225,6 @@ def main():
               f"the range under it erases its event. Wait for it to finish or cancel its run.")
         sys.exit(1)
 
-    # The ambient estate identity follows the recorded platform, once the workspace is known.
     import providers
     providers.require_identity(providers.platform_from_state(comp_dir))
 
@@ -246,17 +238,12 @@ def main():
                 remedy="destroy the workspace that owns the range; this one never held one")
             print(f"\n  REFUSED — {refusal}")
             sys.exit(1)
-        # No generated config, no run id, nothing recorded: this workspace never built anything,
-        # so teardown of it is a successful no-op. Refusing here left an abandoned deploy's range
-        # on the board as teardown_failed/live forever, retried forever, and never released the
-        # slots that block the next deploy of the same competition.
         from infra import reservations
         reservations.release(comp_dir)
         print(f"\n  Nothing of this run exists in {comp_dir} — no generated config, "
               "no run id and no recorded resource.")
         print("  Nothing was destroyed; the run's slot reservations are released.")
         return
-    # Allow teardown of a partially-built run that has state/tags but no generated config yet.
     teams = json.loads((comp_dir / "teams.json").read_text()) \
         if (comp_dir / "teams.json").exists() else {}
     boxes = json.loads((comp_dir / "boxes.json").read_text()) \

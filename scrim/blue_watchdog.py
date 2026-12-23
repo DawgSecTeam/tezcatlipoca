@@ -17,7 +17,6 @@ WATCHDOG_INTERVAL = 60
 def watchdog_script(services, box_pw):
     units = []
     for svc in services:
-        # box_services entries may be strings or dicts ({name, ...}).
         name = svc.get("name") if isinstance(svc, dict) else svc
         if not name:
             continue
@@ -32,9 +31,7 @@ def watchdog_script(services, box_pw):
     return "\n".join(lines)
 
 
-# non-LLM dead-man's switch (winad-scrim2 rec 7): an account-wide rate limit killed both
-# blue agents at once and web01 sat ~2h unwatched; keeps availability up only — it does
-# not hunt or close the entry vector
+# Non-LLM dead-man's switch: keeps availability up only — it does not hunt or close the entry vector.
 def blue_watchdog_loop(args, creds, t0, stop):
     comp = resolve_comp_dir(args.competition, getattr(args, "comp_dir", None))
     boxes = core.read_comp_json(comp, "boxes.json")
@@ -43,9 +40,6 @@ def blue_watchdog_loop(args, creds, t0, stop):
                                      in compworld._WATCHDOG_UNITS
                                      for s in box_services.get(b["name"], []))]
     base = core.box_ssh_base(creds, connect_timeout=15)
-    # The box address comes from the deploy's plan: a platform whose band is offset (gcp's
-    # engine owns each subnet's .2) is one host off from boxes.json's last_octet. The ssh
-    # prefix already jumps the engine, so only the address was wrong.
     try:
         from common.targets import load_targets
         plan = {(t["identifier"], t["box_name"]): t["ip"]

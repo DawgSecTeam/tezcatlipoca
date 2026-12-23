@@ -1,6 +1,3 @@
-"""The engine's island rules: team->team, team->management/tailnet, and spoofed sources all drop;
-the engine's own service surface is an explicit ingress chain, and the healthcheck asserts it."""
-
 import sys
 import unittest
 from pathlib import Path
@@ -23,8 +20,7 @@ class RangeFirewallRulesTest(unittest.TestCase):
         self.assertIn("-s 192.168.0.0/16 -d 100.64.0.0/10 -j DROP", self.rules)
 
     def test_blue_to_red_segment_is_dropped_by_the_engine(self):
-        # F-044: the red segment is an island too. Red01's own 30 s chain is not the
-        # only drop — a dead red timer must not reopen blue -> red01.
+        # The red segment is an island too: a dead red timer must not reopen blue -> red01.
         self.assertIn("-s 192.168.0.0/16 -d 10.200.0.0/24 -j DROP", self.rules)
 
     def test_source_spoofing_uses_a_strict_reverse_path(self):
@@ -35,10 +31,8 @@ class RangeFirewallRulesTest(unittest.TestCase):
         self.assertIn("iptables -C INPUT -j RANGE-IN", self.rules)
         self.assertIn("-A RANGE-IN -i lo -j ACCEPT", self.rules)
         self.assertIn("--ctstate RELATED,ESTABLISHED", self.rules)
-        # Operator SSH + admin/scoreboard traffic from the management /24.
         self.assertIn("-s 10.0.0.0/24 -p tcp --dport 22 -j ACCEPT", self.rules)
         self.assertIn("-s 10.0.0.0/24 -p tcp --dport 80 -j ACCEPT", self.rules)
-        # Teams: scoreboard + apt cache only.
         self.assertIn("-s 192.168.0.0/16 -p tcp --dport 80 -j ACCEPT", self.rules)
         self.assertIn("-s 192.168.0.0/16 -p tcp --dport 3142 -j ACCEPT", self.rules)
         self.assertIn("-A RANGE-IN -j DROP", self.rules)

@@ -1,5 +1,3 @@
-"""tlaloc configuration parsing, validation, and rendering."""
-
 import json
 import os
 import subprocess
@@ -146,8 +144,7 @@ def validate_red_block(block):
     if caps and int(caps.get("min_standing", 1)) < 1:
         problems.append({"field": "red.caps.min_standing",
                          "problem": "must be >= 1 (the pin needs one reachable service)"})
-    # 0 means NO limit. An omitted cap silently ships an uncapped red (F-043), so the
-    # comp must state both; only an explicit 0 is an opt-in to unlimited.
+    # 0 means NO limit; an omitted cap silently ships an uncapped red, so the comp must state both — only an explicit 0 opts into unlimited.
     if mode != "off":
         for field in ("max_down", "impact_cap_per_team"):
             value = caps.get(field)
@@ -172,7 +169,6 @@ def validate_red_block(block):
 def tlaloc_config(comp_dir, block=None, *, comp_id=None, engine_ip=None,
                   red_ip=None, quotient_url=None, clef_url=None, c2_url=None,
                   c2_operation=None, c2=None, c2_engine=None, llm=None):
-    """The body of /etc/tlaloc/config.yaml — a diff against tlaloc's DEFAULTS."""
     block = block if block is not None else red_block(comp_dir)
     comp_dir = Path(comp_dir).resolve()
     from estate import state as estate_state

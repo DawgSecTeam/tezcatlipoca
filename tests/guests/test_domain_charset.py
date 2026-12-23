@@ -1,8 +1,3 @@
-"""A team domain is composed from Compfile domain_prefix/domain_suffix (competition-authored)
-and reaches a shell grep pattern and a PowerShell -Identity argument. The deploy-boundary
-validator refuses non-DNS domains, but each sink must still keep the value a data word:
-captured commands, nothing executed."""
-
 import shlex
 import sys
 import unittest
@@ -19,7 +14,6 @@ HOSTILE_DOMAINS = ["team; id", "x'; id; echo '", "team $(id)"]
 
 
 def _capture_probe_commands(domain, member_ip="192.168.101.10"):
-    """Run _probe_joined against patched channels and capture every composed command."""
     commands = []
     box = {"name": "ubuntu-box", "template": "ubuntu-24.04"}
 
@@ -40,7 +34,6 @@ def _capture_probe_commands(domain, member_ip="192.168.101.10"):
 
 
 def _ps_single_quoted_tokens(script):
-    """PowerShell command line as [(is_single_quoted_literal, text)], doubling-aware."""
     tokens, i = [], 0
     while i < len(script):
         if script[i].isspace():
@@ -80,13 +73,11 @@ class RealmProbeQuoting(unittest.TestCase):
             with self.subTest(domain=domain):
                 commands, joined = _capture_probe_commands(domain)
                 self.assertFalse(joined)
-                # both sinks (guest agent + ssh fallback) are captured
                 self.assertEqual(len(commands), 2)
                 for cmd in commands:
                     argv = shlex.split(cmd)
                     self.assertEqual(argv[argv.index("-qi") + 1],
                                      f"domain-name: *{domain}")
-                    # and the grep's own && / || chain is untouched after it
                     self.assertEqual(argv[argv.index("-qi") + 2:],
                                      ["&&", "echo", "JOINED", "||", "echo", "NOT"])
                     self.assertNotIn(";", argv)

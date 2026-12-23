@@ -1,16 +1,3 @@
-"""The red-band scan must read a container's address, not call it uncheckable.
-
-`running_guest_ips` asks each running guest for its IPv4s and adds the ones it cannot ask to an
-`unchecked` list; `select_red_ip` refuses the whole band when anything is unchecked. Containers
-have no guest agent, so before this they were ALL uncheckable and a red-stage deploy could not pick
-an address on any host that runs containers:
-
-    RuntimeError: no free address in the red band for red01
-    (uncheckable: ['137 (testing-nix on proxmox)', '201 (litellm on proxmox)', ... 15])
-
-(run-14e4d785, phase 6). A container declares its address in its own config, so read it there.
-"""
-
 import sys
 import unittest
 from pathlib import Path
@@ -45,8 +32,7 @@ class GuestIpv4sTest(unittest.TestCase):
             self.assertEqual(sorted(collisions.guest_ipv4s(vm)), ["10.0.0.240", "192.168.9.5"])
 
     def test_a_dhcp_container_reads_its_live_interface(self):
-        # `ip=dhcp` declares nothing, but the container is RUNNING, so Proxmox reports the
-        # address it actually holds (live: 200 timestat, run-6185ae9f).
+        # `ip=dhcp` declares nothing, but a RUNNING container reports the address it actually holds.
         vm = {"vmid": 200, "node": "proxmox", "type": "lxc", "status": "running"}
 
         def fake(method, path, **kwargs):
@@ -71,9 +57,6 @@ class GuestIpv4sTest(unittest.TestCase):
                               "an unreadable dhcp container is genuinely unknown")
 
     def test_a_guest_confined_to_another_bridge_does_not_refuse_the_band(self):
-        # The club's untrustedbr lab VMs (137 testing-nix, 148 example, 165, 99999999) have no
-        # agent and no declared address. Their only NIC is on untrustedbr, so they cannot hold a
-        # 10.0.0.x address on the management bridge -- refusing the band for them was the bug.
         vms = [{"vmid": v, "node": "proxmox", "type": "qemu", "status": "running", "name": f"lab{v}"}
                for v in (137, 148, 165)]
 
@@ -100,7 +83,6 @@ class GuestIpv4sTest(unittest.TestCase):
             self.assertEqual(collisions.guest_ipv4s(vm), ["10.0.0.241"])
 
     def test_a_container_outside_the_band_no_longer_blocks_selection(self):
-        # The regression in full: containers holding low addresses used to poison the band.
         vms = [{"vmid": v, "node": "proxmox", "type": "lxc", "status": "running", "name": f"c{v}"}
                for v in (137, 201, 202, 210, 218)]
         configs = {v: {"net0": f"name=eth0,bridge=vmbr0,ip=10.0.0.{v}/24"} for v in (137, 201, 202, 210, 218)}

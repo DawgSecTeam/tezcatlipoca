@@ -46,7 +46,6 @@ class ImplantChannel(Effect):
         if ctx.c2 is None and not load_manifest(ctx.cfg["run"].get("comp_dir") or "."):
             raise PolicyError("no C2 configured and no frozen payload manifest "
                               "(c2.enabled / red/payloads/manifest.json)")
-        # Two failures and the box yields; a quarantining AV otherwise starves the whole board.
         if (ctx.world.failure_count(self.id, ip) >= 2
                 and str(params.get("force", "")).lower() != "true"):
             raise PolicyError(f"implant_channel already failed twice on {ip} — switch "
@@ -60,11 +59,8 @@ class ImplantChannel(Effect):
                           manifest=getattr(ctx, "payload_manifest", None))
         info = planter.plant(ip, box_id, transport=params.get("transport"),
                              only_missing=True)
-        # A fresh C2 needs minutes for its first check-in; a shorter window
-        # false-reported "no callback".
         wait = int(ctx.cfg["c2"].get("callback_wait_sec", 120))
         detail = info.get("detail", "")
-        # Capture journal output when an implant installs without checking in.
         fh = ctx.world.foothold(ip)
         if (info.get("ok") and not info.get("callback_seen")
                 and not ctx.is_windows(ip) and fh):
@@ -92,7 +88,6 @@ class ImplantChannel(Effect):
                                  "check_cmd": info.get("check_cmd"),
                                  "paths": info.get("paths") or []}]
             if ctx.is_windows(ip):
-                # Defender is removed from every Windows template — nothing to restore there.
                 paths = info.get("paths") or []
                 exe = next((p for p in paths if str(p).lower().endswith(".exe")), None)
                 recipe = list(info.get("undo") or

@@ -1,5 +1,3 @@
-"""persist_windows — the Windows families behind `persist`."""
-
 import base64
 import re
 
@@ -62,7 +60,6 @@ def decode(cmd):
 
 
 def scripted(ssh, rc=0, out="", err=""):
-    """The fake's first-match rule wins."""
     ssh.on(lambda call: True, rc=rc, out=out, err=err)
     return ssh
 
@@ -207,7 +204,6 @@ def test_service_creates_and_starts_an_auto_service(tmp_path, pinned_names):
               f"sc.exe start '{SERVICE}' | Out-Null; "
               f"sc.exe query '{SERVICE}' >$null; {VERIFY}")
     assert_planted(ssh, script)
-    # the re-assert branch is what makes a second plant idempotent on the box
     assert "sc.exe config" in decode(ssh.calls[0]["cmd"])
 
     artifact = ctx.world.artifacts(WIN_IP)[0]
@@ -265,9 +261,7 @@ def test_watchpair_plants_a_mutual_watchdog_pair(tmp_path, pinned_names):
     assert f"Set-Content -Path '{WATCH_HELPER}'" in script
     assert f"Copy-Item -Path $env:ComSpec -Destination '{WATCH_DIR}\\{TASK}.exe'" in script
     assert f"Copy-Item -Path $env:ComSpec -Destination '{WATCH_DIR}\\{LOG_TASK}.exe'" in script
-    # the helper re-registers whichever task is missing — that is the mechanism
     assert "Register-ScheduledTask -TaskName $t" in script
-    # doubled quotes: the helper ships as an array of single-quoted lines
     assert f"-ArgumentList ''/c {pw.SLEEP_CMDLINE}''" in script
 
     artifact = ctx.world.artifacts(WIN_IP)[0]
@@ -276,7 +270,6 @@ def test_watchpair_plants_a_mutual_watchdog_pair(tmp_path, pinned_names):
                                  f"{WATCH_DIR}\\{LOG_TASK}.exe"]
     assert_checkable(artifact)
     recipe = ctx.world.restore_table()[0]["recipe"]
-    # blue must undo BOTH tasks in one pass or the pair re-creates itself
     assert any(TASK in step and LOG_TASK in step for step in recipe)
     assert any(("tlaloc-bak" in step and WATCH_DIR in step) for step in recipe)
     note = " ".join(ctx.world.target(WIN_IP)["notes"])
@@ -331,7 +324,6 @@ def test_logwipe_clears_the_logs_and_leaves_a_reclear_task(tmp_path, pinned_name
     assert_checkable(artifact)
     recipe = ctx.world.restore_table()[0]["recipe"]
     assert f"schtasks /Delete /TN '{LOG_TASK}' /F" in recipe
-    # the wiped records are honestly declared unrecoverable rather than faked
     assert any("unrecoverable" in step for step in recipe)
 
 
@@ -355,16 +347,14 @@ def test_timestomp_stamps_the_planted_files_and_records_the_originals(tmp_path,
             if a["kind"] == "persist-timestomp"]
     assert len(mine) == 1 and mine[0]["paths"] == [SCRIPT]
     assert_checkable(mine[0])
-    # the pre-stomp ticks came back in the same round trip: the undo is exact
     recipe = ctx.world.restore_table()[0]["recipe"]
     assert f"(Get-Item '{SCRIPT}').LastWriteTime = [datetime]::new({TICKS})" in recipe
     assert f"(Get-Item '{SCRIPT}').CreationTime = [datetime]::new({TICKS})" in recipe
     assert f"(Get-Item '{SCRIPT}').LastAccessTime = [datetime]::new({TICKS})" in recipe
 
 
+# Enumerating every stamped path pushed the check past the gate's 200-char cap and killed the cycle.
 def test_the_timestomp_check_stays_under_the_command_cap(tmp_path, pinned_names):
-    """Enumerating every stamped path pushed the check past the gate's 200-char cap:
-    artifact health rejected it and the whole cycle died (live: 6 cycles lost)."""
     long1 = ("C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\"
              "DevmanSweep.cmd")
     long2 = "C:\\ProgramData\\netshield\\NetshieldStore-run.cmd"
@@ -454,7 +444,6 @@ def test_a_second_run_reasserts_without_a_duplicate_artifact(tmp_path,
     assert first.ok and first.data["family"] == "scheduled_task"
     assert len(ctx.world.artifacts(WIN_IP)) == 1
 
-    # persist.py refuses to re-plant a standing family without force=true
     refused = execute("persist", {"ip": WIN_IP, "family": "scheduled_task"}, ctx)
     assert refused.ok is False and "already standing" in refused.detail
 
@@ -490,7 +479,6 @@ def test_a_transport_failure_is_a_failed_result_not_a_crash(tmp_path, pinned_nam
 
 
 def test_a_family_failure_does_not_poison_the_next_family(tmp_path, pinned_names):
-    # first-match rule: the SERVICE rule must precede the catchall
     ssh = FakeSSH().on(lambda call: SERVICE in decode(call["cmd"]), rc=1,
                        err="denied")
     ssh.on(lambda call: True, rc=0)
@@ -518,8 +506,8 @@ def test_a_user_foothold_is_a_precondition_rejection(tmp_path, pinned_names):
     assert ssh.calls == []
 
 
+# The seed pipeline calls the handler, not the effect.
 def test_the_handler_itself_refuses_a_non_admin_foothold(tmp_path, pinned_names):
-    """The seed pipeline calls the handler, not the effect."""
     ssh = FakeSSH()
     ctx = win_ctx(tmp_path, ssh, admin=False)
     result = pw.apply(ctx, WIN_IP, "runkey", dict(NAMES))
@@ -556,7 +544,6 @@ def test_auto_walks_the_order_and_skips_standing_families(tmp_path, pinned_names
 
 @pytest.mark.parametrize("mode", ["full", "stem", "suffix"])
 def test_every_family_plants_with_the_real_naming_draw(tmp_path, mode):
-    """Drift guard: works with whatever artifactnames draws, in every naming mode."""
     for family in sorted(pw.FAMILIES):
         seeded = family in ("hide", "timestomp")
         out = (f"HIDDEN|{SCRIPT}\n" if family == "hide"
@@ -585,7 +572,6 @@ def test_every_family_plants_with_the_real_naming_draw(tmp_path, mode):
 @pytest.mark.parametrize("family", sorted(pw.FAMILIES))
 def test_every_family_records_a_checkable_artifact_with_a_restore(tmp_path, family,
                                                                  pinned_names):
-    """The restore table is each family's record projected; a missing check_cmd or undo is a blind spot."""
     seeded = family in ("hide", "timestomp")
     out = HIDDEN_OUT if family == "hide" else (TS_OUT if family == "timestomp" else "")
     ssh = scripted(FakeSSH(), out=out)
@@ -612,11 +598,10 @@ def test_every_family_records_a_checkable_artifact_with_a_restore(tmp_path, fami
             "the undo recipe must name the artifact it takes back"
 
 
+# A full plant is 40+ paths; one script carrying them all crossed Windows' 8191-char command line.
 def test_timestomp_chunks_a_full_plant_under_the_command_line_cap(tmp_path,
                                                                  pinned_names,
                                                                  monkeypatch):
-    """A full plant is 40+ paths; one script carrying all of them crossed Windows'
-    8191-char command line (live twice: "The command line is too long")."""
     paths = [f"C:\\ProgramData\\pkg{i}\\Run-{i:02d}.cmd" for i in range(45)]
     ctx = win_ctx(tmp_path, FakeSSH(), seeded=True)
     for i, path in enumerate(paths):
@@ -635,7 +620,7 @@ def test_timestomp_chunks_a_full_plant_under_the_command_line_cap(tmp_path,
     result = execute("persist", {"ip": WIN_IP, "family": "timestomp"}, ctx)
     assert result.ok, result.detail
 
-    assert len(sent) == 5, len(sent)              # 46 paths / 10 per round trip
+    assert len(sent) == 5, len(sent)
     assert all(len(cmd) < 8191 for cmd in sent)
     mine = [a for a in ctx.world.artifacts(WIN_IP)
             if a["kind"] == "persist-timestomp"]
@@ -644,10 +629,8 @@ def test_timestomp_chunks_a_full_plant_under_the_command_line_cap(tmp_path,
     assert_checkable(mine[0])
 
 
+# Artifact paths also name registry:/service:/task:/wmi: locations — stamping those is meaningless.
 def test_timestomp_ignores_non_file_artifact_locations(tmp_path, pinned_names):
-    """The artifact path list also names registry:/service:/task:/wmi: locations. Stamping
-    them is meaningless, and a chunk of pure pseudo-paths stamped nothing and failed the
-    family (live: run-466d351c's seed, after the chunking fix)."""
     real = "C:\\ProgramData\\pkg\\Run.cmd"
     ssh = scripted(FakeSSH(), out=f"TS|{real}|{TICKS}|{TICKS}|{TICKS}\n")
     ctx = win_ctx(tmp_path, ssh, seeded=True)

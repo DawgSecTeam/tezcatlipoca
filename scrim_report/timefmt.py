@@ -7,7 +7,6 @@ EPOCH = "1970-01-01T00:00:00"
 
 # red01's clock is UTC — timegm, not localtime
 def parse_ts(ts):
-    """Epoch seconds; a missing or malformed stamp reads as the epoch."""
     try:
         return calendar.timegm(time.strptime(str(ts)[:19], "%Y-%m-%dT%H:%M:%S"))
     except (TypeError, ValueError):

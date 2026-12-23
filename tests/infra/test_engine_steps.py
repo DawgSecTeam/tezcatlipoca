@@ -1,5 +1,3 @@
-"""engine_cmd_ops: every remote step names itself when it fails, and secrets stay out of argv."""
-
 import base64
 import re
 import subprocess
@@ -29,7 +27,6 @@ class StepNaming(unittest.TestCase):
 
 
     def test_check_false_nonzero_returncode_still_returns(self):
-        # check=False steps (apt-cacher-ng probe, growpart): only timeouts get labelled.
         sentinel = subprocess.CompletedProcess(["ssh"], 7, stdout="", stderr="")
         with mock.patch.object(subprocess, "run", return_value=sentinel):
             got = _run_engine_cmd(_CTX, "false", check=False, timeout=30, step="noop")
@@ -41,8 +38,7 @@ class SecretHygiene(unittest.TestCase):
     REDIS = "REDIS-CLEARTEXT-W8"
 
     def test_env_secrets_ride_stdin_never_literal_in_argv(self):
-        # F-055: ssh argv is /proc/<pid>/cmdline-readable by same-uid processes, so the .env
-        # payload goes on stdin and the remote side only sees `base64 -d | sudo tee`.
+        # ssh argv is /proc/<pid>/cmdline-readable by same-uid processes; the .env payload goes on stdin.
         calls = []
 
         def fake_run(argv, **kwargs):
@@ -81,7 +77,6 @@ class SecretHygiene(unittest.TestCase):
 
 
 class QuotientInjectPatch(unittest.TestCase):
-    """The embedded script is the artifact under test: run it exactly as the engine does."""
 
     STOCK = (
         '                from.className = ""\n'
@@ -132,7 +127,6 @@ class QuotientInjectPatch(unittest.TestCase):
 
 
     def test_missing_anchor_reports_failure(self):
-        # Upstream rewrote the pane: a patch that does not apply must not be swallowed.
         r, path = self._run("<html>upstream rewrote the inject pane</html>")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("did not apply", r.stderr)
@@ -161,22 +155,17 @@ class QuotientInjectPatch(unittest.TestCase):
                 mock.patch.object(bo, "install_range_healthcheck"):
             bootstrap_scoring_engine(_CTX, "pg", "redis", quotient_ref="abc")
         self.assertIn("patch Quotient inject page", steps)
-        # the image's baked 8.8.8.8 must be replaced before the first package install
         self.assertIn("fix engine DNS", steps)
         self.assertLess(steps.index("fix engine DNS"), steps.index("install engine packages"))
         self.assertLess(steps.index("clone Quotient"),
                         steps.index("patch Quotient inject page"))
-        # a slow link must not fail the clone at the old 120s cap (live: run-5286db18)
         self.assertGreaterEqual(timeouts["clone Quotient"], 300)
-        # the docker key fetch owns its exit status (a reset must not surface as a GPG error)
         key_cmd = cmds["install docker compose v2 plugin"]
         self.assertIn("-o /etc/apt/keyrings/docker.asc", key_cmd)
         self.assertNotIn("| sudo tee /etc/apt/keyrings/docker.asc", key_cmd)
         self.assertIn("test -s /etc/apt/keyrings/docker.asc", key_cmd)
-        # an engine that already has the plugin must not re-fetch the key from the CDN
         self.assertIn("docker compose version", key_cmd)
         self.assertIn("command -v growpart", key_cmd)
-        # the archive plugin is tried before the CDN (which resets on this estate)
         self.assertIn("docker-compose-v2", key_cmd)
         self.assertLess(key_cmd.index("docker-compose-v2"),
                         key_cmd.index("-o /etc/apt/keyrings/docker.asc"))

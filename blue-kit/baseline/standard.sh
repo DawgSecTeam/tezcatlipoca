@@ -1,22 +1,19 @@
 #!/bin/sh
 
-# Check if running as root
 if [ "$(id -u)" != "0" ]; then
     echo -e "\e[31mThis script must be run as root\e[0m" 1>&2
     exit 1
 fi
 
-# Colors
 C=$(printf '\033')
 RED="${C}[1;31m"
 GREEN="${C}[1;32m"
 YELLOW="${C}[1;33m"
 BLUE="${C}[1;34m"
-LG="${C}[1;37m" #LightGray
-DG="${C}[1;90m" #DarkGray
+LG="${C}[1;37m"
+DG="${C}[1;90m"
 NC="${C}[0m"
 
-# Enable logging
 if [ -z "$BASELINE_LOGGING" ]; then
    printf "Logging to /var/tmp/.log/baseline-standard.sh\n"
    LOGFILE="/var/tmp/.log/baseline-standard.sh"
@@ -31,19 +28,12 @@ printf "▐▛▀▚▖▐▛▀▜▌ ▝▀▚▖▐▛▀▀▘▐▌     █
 printf "▐▙▄▞▘▐▌ ▐▌▗▄▄▞▘▐▙▄▄▖▐▙▄▄▖▗▄█▄▖▐▌  ▐▌▐▙▄▄▖    ▗▄▄▞▘  █ ▐▌ ▐▌▐▌  ▐▌▐▙▄▄▀▐▌ ▐▌▐▌ ▐▌▐▙▄▄▀\n\n";
 printf " ====================================================================== v0.1.2 ===== \n\n";
 
-# v0.1.1 - add interactions between checks
-#        - remove duplicate cron checks
-#        - show repos
-#        - remove duplicate ld_preload check
-#        - fix a ton of syntax errors in shell and curl
-# v0.1.2 - added logging
 
 interact() {
    printf "%s\n" "${LG}Press enter to continue${NC}"
    read ans
 }
 
-# ADD SOMETHING THAT SHOWS REPOS
 
 printf "${LG}GENERAL SYSTEM INFO${NC}\n"
 cat /etc/os-release
@@ -78,7 +68,6 @@ iptables -L
 interact
 
 printf "${BLUE}Checking only root has id 0${NC}\n"
-#awk -F: '($3 == "0") {print}' /etc/passwd
 if [ $(awk -F: '($3 == 0 && $1 != "root")' /etc/passwd | wc -l) -gt 0 ]; then
     printf "${RED}Multiple UID 0 accounts found!${NC}\n"
 fi
@@ -144,11 +133,11 @@ ps aux | grep -E 'nc|netcat|bash|python|perl|sh'
 interact
 
 printf "${BLUE}Show all crontabs and anacron${NC}\n"
-cat /etc/crontab # system crontab
-cat /etc/cron*/* # daily, weekly, etc
-cat /var/spool/cron/crontabs/* # individual users, debian
-cat /var/spool/cron/* # individual users, fedora
-cat /etc/anacrontab # works across reboot
+cat /etc/crontab
+cat /etc/cron*/*
+cat /var/spool/cron/crontabs/*
+cat /var/spool/cron/*
+cat /etc/anacrontab
 
 interact
 
@@ -193,7 +182,6 @@ elif command -v apk > /dev/null 2>&1; then
    apk verify
 elif command -v rpm > /dev/null 2>&1; then
    echo
-   #rpm -Va | grep -v missing
 fi
 
 interact
@@ -231,7 +219,6 @@ fi
 interact
 
 printf "${BLUE}Starting linpeas, redircting output to /var/tmp/linpeas, output can be read with less -r${NC}\n"
-#curl -L https://github.com/peass-ng/PEASS-ng/releases/latest/download/linpeas.sh -o /var/tmp/lp.sh
 chmod +x /var/tmp/binaries/linpeas.sh
 nohup /var/tmp/binaries/linpeas.sh > /var/tmp/linpeas 2>&1 &
 
@@ -240,5 +227,3 @@ interact
 printf "${BLUE}Done. Check the tool output files once they finish scanning${NC}\n"
 
 
-# TO-DO
-# chkrootkit, rkhunter, clamav

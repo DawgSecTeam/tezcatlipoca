@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Thin CLI over template_sync_ops (keeps the repo's dash-named entry-point shape)."""
 
 import sys
 import os

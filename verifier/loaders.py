@@ -1,5 +1,3 @@
-"""Readers for the competition directory files every gate consumes (teams, boxes, inject count)."""
-
 import json
 
 from estate import state as estate_state
@@ -22,7 +20,6 @@ def read_credentials_lines(comp_dir):
 
 
 def read_deploy_state(comp_dir):
-# The deploy's flat state view, or None when there is no state or it is unreadable.
     return estate_state.read_flat(comp_dir)
 
 

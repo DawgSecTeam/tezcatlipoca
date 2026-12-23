@@ -1,5 +1,3 @@
-"""Shared intel plumbing: scope, boxes, accounts, heuristics (leaf of intel)."""
-
 import json
 import re
 from pathlib import Path
@@ -8,8 +6,6 @@ INTEL_FILES = ("teams.json", "boxes.json", "users.json", "box_services.json",
                "box_vulns.json", "nakon-config.json", ".deploy_state.json",
                "credentials.txt")
 
-# keyword (service slug / Quotient ServiceName) -> candidate systemd units, most likely first.
-# Blind guesses; nakon narrows via box_services.json.
 UNIT_HINTS = {
     "nginx": ["nginx"], "apache": ["apache2"], "http": ["nginx", "apache2"],
     "web": ["nginx", "apache2"], "dovecot": ["dovecot"], "imap": ["dovecot"],
@@ -40,7 +36,6 @@ class Intel:
         return self._files.get(name)
 
     def teams(self):
-        """[{team, identifier, subnet}] — the ROE allowlist."""
         out = []
         for team, data in (self.file("teams.json") or {}).items():
             ident = str(data["identifier"])
@@ -53,7 +48,6 @@ class Intel:
 
     def boxes(self):
         """every target; unmanaged hosts are excluded HERE, no consumer re-implements it."""
-        # Prefer nakon-config.json IPs over boxes.json last_octet (handles offset subnets like gcp).
         machines = {}
         for machine in (self.file("nakon-config.json") or {}).get("machines") or []:
             machine_name = machine.get("name") or machine.get("hostname")
@@ -98,7 +92,6 @@ class Intel:
         return (self.file(".deploy_state.json") or {}).get("admin_password")
 
     def discover_engine_ip(self):
-        """Engine mgmt IP from credentials.txt ('Scoreboard: http://10.0.0.92')."""
         text = self.file("credentials.txt")
         if isinstance(text, str):
             match = re.search(r"https?://(\d+\.\d+\.\d+\.\d+)", text)
@@ -125,7 +118,6 @@ class Intel:
                 for p in self.candidate_passwords()]
 
     def known_creds(self):
-        """ground truth; NakonIntel fills this, BlindIntel leaves []."""
         return []
 
     def hints_for(self, ip):
@@ -135,5 +127,4 @@ class Intel:
         return []
 
     def port_checks_for(self, ip):
-        """score_only pins: firewall-block targets."""
         return []

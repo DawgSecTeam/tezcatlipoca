@@ -8,7 +8,6 @@ from scrim import quotient_api
 from scrim.core import log
 
 
-# title is the join key, mirroring create_injects' title dedup
 def _inject_reanchor_plan(comp_injects, remote_injects):
     by_title = {}
     for r in remote_injects or []:
@@ -30,9 +29,7 @@ def _inject_reanchor_plan(comp_injects, remote_injects):
     return updates, missing
 
 
-# mirrors quotient.setup.create_injects' multipart shape over the shared curl jar:
-# title/description/three RFC3339 times + files=@ attachments. Returns False on any
-# engine-side refusal so the caller can count and warn — never raises mid-staging.
+# Returns False on any engine-side refusal so the caller can count and warn — never raises mid-staging.
 def _create_inject(creds, jar, inj):
     cmd = ["curl", "-s", "--max-time", "20", "-b", jar, "-X", "POST",
            f"http://{creds['ENGINE_IP']}/api/injects/create",
@@ -56,11 +53,7 @@ def _create_inject(creds, jar, inj):
     return True
 
 
-# inject offsets resolve to absolute times at phase-7 deploy time, so a --skip-deploy
-# restart or a long staging gap reaches T0 with every inject already expired
-# (shakedown-5x4: blue inject score was a guaranteed 0); UpdateInject deletes any
-# attachment NOT listed under keep-files, so every existing InjectFileNames entry is
-# re-listed on each POST
+# keep-files must re-list every attachment: UpdateInject deletes any not listed.
 def reanchor_injects(args, comp, creds):
     from config.injects_config import load_injects, resolve_inject_times
 
@@ -86,7 +79,6 @@ def reanchor_injects(args, comp, creds):
         return
     updates, missing = _inject_reanchor_plan(injects, remote)
     if missing:
-        # Create injects deferred by --hold-start using the existing admin jar (one session per account).
         by_title = {inj["title"]: inj for inj in injects}
         failed = []
         for title in missing:
@@ -122,16 +114,13 @@ def _minutes_until(stamp, now=None):
     except ValueError:
         return None
     now = time.time() if now is None else now
-    # The engine writes UTC; a naive local timestamp is the only other reading.
-    # Taking the first plausible one read an inject 33 minutes overdue as
-    # "due in 207min" (the local reading, hours ahead) and hid the miss.
+    # The engine writes UTC; pick the plausible reading nearest now.
     cands = [c for c in (calendar.timegm(naive) - now, time.mktime(naive) - now)
              if -12 * 3600 <= c <= 12 * 3600]
     return min(cands, key=abs) / 60 if cands else None
 
 
 def next_close_in_min(creds, team):
-    """Minutes until the nearest close among unsubmitted, still-open injects."""
     jar = quotient_api.jar_path(creds["RUN_DIR"], team)
     try:
         r = quotient_api.qget(creds, team, jar, "/api/injects")
@@ -189,14 +178,8 @@ def inject_brief(creds, team):
     return "\n".join(lines)
 
 
+# Publish injects before the pre-T0 verify: a --hold-start deploy defers them and a scrim never walks that door.
 def ensure_injects_created(args, comp, creds):
-    """Publish the comp's injects before the pre-T0 verify, so the gate can judge them.
-
-    A --hold-start deploy defers inject creation to competition-ops.py start, and a scrim
-    never walks that door: it starts the clock itself. Creating them here (windows resolved
-    at staging, re-anchored at T0 by reanchor_injects) is what makes a prepared range
-    drivable by a scrim at all — otherwise the authoritative gate FAILs on `injects`.
-    """
     from config.injects_config import load_injects, resolve_inject_times
 
     injects = load_injects(comp)

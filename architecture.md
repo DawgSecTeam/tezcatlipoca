@@ -8,10 +8,10 @@ This document is the **normative contract** future runs, features, and audits ch
 
 ## 1. System Boundaries & Single-Authority Rules
 
-1. **Provider Boundary (`providers/{proxmox,gcp}`)**: All hypervisor and cloud mutations route through the active platform provider. Higher layers (`deploy_lib`, `quotient`, `guests`, `verifier`, `redeploy`, `teardown`, `red`, `portal`) never hardcode platform-specific topology assumptions (such as `.1` vs `.2` gateway octets, Proxmox guest-agent channels, or PVE node queries). Capabilities unsupported by a provider fail closed during preflight.
+1. **Provider Boundary (`providers/{proxmox,gcp}`)**: All hypervisor and cloud mutations route through the active platform provider. Higher layers (`deploy_lib`, `quotient`, `guests`, `verifier`, `redeploy`, `teardown`, `red`, `portal`) never hardcode platform-specific topology assumptions. Capabilities unsupported by a provider fail closed during preflight.
 2. **State Authority (`estate-state.json`, schema v2)**: Single per-run state document in `competitions/<id>/` owning run identity (`run_id`, `platform`), component statuses, template hashes, freeze locks, and prepared-snapshot metadata. Writes are atomic and lock-serialized.
 3. **Configuration Authority (`tezcatlipoca.toml` / `estate/config.py`)**: Typed, immutable `Config` resolved once (`CLI > TEZ_* env > TOML > _SPEC default`) before execution. Unknown keys or invalid types fail closed at load.
-4. **Vulnerability & Service Catalog (`nakon`)**: Invoked strictly via CLI (`randomize`, `catalog`, `deploy`). Range VMs and the scoring engine never receive `vulndb` credentials; remote execution ships a self-contained `.nakon-bundle` holding only the competition's resolved configurations.
+4. **Vulnerability & Service Catalog (`nakon`)**: Invoked strictly via CLI (`randomize`, `catalog`, `deploy`). Range VMs and the scoring engine never receive `vulndb` credentials; remote execution ships a self-contained bundle holding only the competition's resolved configurations.
 5. **Estate Ground Truth (`infrastructure-status.md`)**: Live hostnames, node names, datastores, token names, base template IDs, shared-service IPs, and cloud project IDs exist **only** in gitignored local `infrastructure-status.md` and local config/env files—never in tracked code, docs, prompts, commit messages, or test fixtures.
 6. **Secret Hygiene**: Per-competition secrets (`passwords.json`, `teams.json`, `credentials.txt`, SSH keys) are minted with mode `0600`, preserved idempotently across resumes and redeploys unless rotation is requested, and passed to guests or the engine only over stdin, a 0600 file, or a context-quoted literal (`shlex.quote`/`ps_quote`) — never unescaped shell, SQL, or PowerShell interpolation, and never in a process argv that a same-uid peer can read.
 
@@ -20,24 +20,24 @@ This document is the **normative contract** future runs, features, and audits ch
 ## 2. Non-Negotiable Safety & Isolation Invariants
 
 1. **Run-Scoped Ownership & Blast Radius**: Every created resource (VM, template, disk, snapshot, bridge, VPC/subnet/router/NAT/route/firewall, console principal, external VPN route) carries `{tezcatlipoca, comp-<slug>, run-<hex>}` (or the platform's equivalent label/comment encoding).
-   - No deploy, GC, orphan-reclaim, or teardown path ever modifies or deletes a resource lacking full ownership proof or belonging to another `run-<hex>`, nor sweeps cluster/zone namespaces (including LXC containers or cross-node shared-storage volumes) without verifying cluster-wide non-existence and ownership.
+   - No deploy, GC, orphan-reclaim, or teardown path ever modifies or deletes a resource lacking full ownership proof or belonging to another `run-<hex>`, nor sweeps cluster/zone namespaces without verifying cluster-wide non-existence and ownership.
    - Concurrent runs—even of the same competition ID—coexist safely from separate worktrees when assigned disjoint placement slots.
 2. **Side-Effect-Free Preflight & Plan**: `--plan-only` and preflight checks execute **before** minting secrets, clearing teardown journals, mutating local competition files, or mutating provider state. Declining an interactive confirmation prompt releases the locks and slot reservations the attempt claimed, leaving the workspace and placement unchanged. `--plan-only` validates the competition's inputs with the same boundary validator the deploy uses.
 3. **Tenant & Network Isolation**:
    - Each team occupies an isolated `192.168.<id>.0/24` segment. Inter-team forwarding (both IPv4 and IPv6) and team-to-management-LAN forwarding are dropped by default and continuously re-asserted across container restarts and VM reboots.
    - Engine-hosted helper services (such as package caches or relays) bind only to intended interfaces and forbid HTTP `CONNECT` or arbitrary proxying to loopback, management subnets, or other teams.
    - Out-of-band participant access (student portal noVNC and Headscale subnet routing) scopes every credential strictly to its own team's VMs/subnet and terminates active sessions immediately when access is closed.
-4. **Red-Segment Asymmetric Routing**: `red01` resides on an isolated red network (`192.168.250.0/24`). Red-to-blue traffic routes via the engine **without** SNAT so defenders see `red01`'s true source IP and can block it; blue-to-red traffic is dropped except on engine-DNAT'd C2 callback ports (and satellite jump relays on multi-node deployments).
+4. **Red-Segment Asymmetric Routing**: `red01` resides on an isolated per-run red segment (`10.200.0.0/24` on the private bridge `vmbrR<run hex>`; red01 holds `10.200.0.10`, the engine `10.200.0.1`). Red-to-blue traffic routes via the engine **without** SNAT so defenders see `red01`'s true source IP and can block it; blue-to-red traffic is dropped except on engine-DNAT'd C2 callback ports (and satellite jump relays on multi-node deployments).
 
 ---
 
 ## 3. Canonical Lifecycle & Phase Invariants
 
-1. **Packet Compilation (`generate-packet.py` / `compile-packet.py`)**: Validates box/service schemas, credential rules, platform IP bounds, catalog existence, broken-pin denylists, and Quotient check mappings at compile time, emitting an explicit `fidelity.md` accounting (`exact`, `substituted`, `unsupported`).
+1. **Packet Compilation (`generate-packet.py` / `compile-packet.py`)**: Validates box/service schemas, credential rules, platform IP bounds, catalog existence, broken-pin denylists, and Quotient check mappings at compile time, emitting an explicit `packet-fidelity.md` accounting (`exact`, `substituted`, `unsupported`).
 2. **Content-Addressed Templates (Phases 1–4)**:
    - Engine and golden templates stamp `tezcatlipoca-m4 hash=<sha256>` over **all** material build inputs (platform, base image identity, bootstrap scripts/firewall units, pre-clone stage configs, and deploy code paths).
    - Across worktrees on every supported platform, matching hashes reuse kept templates; drifted hashes rebuild unless frozen.
-   - Windows templates participating in Active Directory (`dc` or `member`) remain unbooted/sysprepped at the golden tier so every cloned team forest generates a distinct `DomainSID`.
+   - Windows templates participating in Active Directory as a **dc** remain unbooted/sysprepped at the golden tier so every cloned team forest generates a distinct `DomainSID`.
 3. **Clone, Domain, Late Plant & Trail Wipe (Phases 5–7)**:
    - Team boxes materialize from goldens with requested CPU, memory, and non-shrinking disk sizes, and converge on platform-adjusted target IPs (`last_octet` on Proxmox; `last_octet + 1` on GCP where `.1` is fabric-reserved and `.2` is the engine).
    - Per-team AD forests promote and join members with verified bidirectional DC machine-account trust.
@@ -47,8 +47,8 @@ This document is the **normative contract** future runs, features, and audits ch
    - `tz-ready` (guest + engine snapshots/machine-images) and `prepared-fingerprint.json` are captured **while the clock is stopped and live red loops are disarmed**, guaranteeing a clean, unelapsed restore point regardless of `--hold-start`.
    - After `tz-ready` completes and engine HTTP health is re-verified: `--hold-start` exits paused and disarmed; otherwise (or on `competition-ops.py start`), C2 implants/listeners arm and Quotient + all enabled red engines (`tlaloc`, `c3rberus`) start together.
 5. **Mid-Event Lifecycle & Redeploy Ladder**:
-   - `competition-ops.py` (`start`, `freeze`, `resume`, `end`) transitions Quotient scoring and all active red services (`tlaloc`, `c3rberus`) in lockstep, persisting state transitions atomically at each step. `end` then suspends every team box carrying the run's full ownership set (the engine, red01 and goldens stay up); a paused VM is left untouched on re-run, and `ended` is recorded only after every team box is paused.
-   - Redeploy modes (`resync`, `light`, `prepared`, `reset`, `rebuild`, `engine-recovery`) preserve competition credentials (in canonical `credentials.txt` schema) and network enrollments. `redeploy --mode prepared` restores `tz-ready` to a state behaviorally indistinguishable from a fresh held Phase 8 deploy.
+   - `competition-ops.py` (`start`, `freeze`, `resume`, `end`, `status`) transitions Quotient scoring and all active red services (`tlaloc`, `c3rberus`) in lockstep, persisting state transitions atomically at each step. `end` then suspends every team box carrying the run's full ownership set (the engine, red01 and goldens stay up); a paused VM is left untouched on re-run, and `ended` is recorded only after every team box is paused.
+   - Redeploy modes (`rollback-ready`, `rollback-base`, `reconfigure`, `resync`, `reset`, `prepared`, `rebuild`, `engine-recovery`) preserve competition credentials (in canonical `credentials.txt` schema) and network enrollments. `redeploy --mode prepared` restores `tz-ready` to a state behaviorally indistinguishable from a fresh held Phase 8 deploy.
 
 ---
 
@@ -62,8 +62,8 @@ This document is the **normative contract** future runs, features, and audits ch
 
 ## 5. Verification, Freeze & Teardown Guarantees
 
-1. **Fail-Closed Tri-State Verifier (`verify-competition.py`)**: Applicable gates (`isolation`, `quotient`, `creds`, `services`, `misconfig`, `plant_coverage`, `domains`, `red`, `prepared`) return `PASS`, `FAIL`, or `SKIP`. Unprovable probes never report `PASS`; gating `SKIP`s fail `--strict` and block `--freeze`.
-2. **Immutable Event Freeze (`--freeze`)**: Requires 100% passing gates, passing plant coverage, and zero uncommitted deploy-code changes. Once frozen, template rebuilds on drift and full teardowns without `--end-of-competition` are refused.
+1. **Fail-Closed Tri-State Verifier (`verify-competition.py`)**: Gates (`logins`, `services`/`pins_registered`, `isolation`, `firewall_in_path`, `portal`, `remote_access`, `misconfig`, `injects`, `round_loop`, `telemetry`, `plant_coverage`, `degradations`, `domains`, plus opt-in `red_identity`/`red_teams` and the packet gates) return `PASS`, `FAIL`, or `SKIP`. Unprovable probes never report `PASS`; a gating `SKIP` fails the run unless waived with `--allow-unverified`, and blocks `--freeze`.
+2. **Immutable Event Freeze (`--freeze`)**: Requires 100% passing gates, passing plant coverage, the complete freeze gate set (strict services, red identity, per-team red reachability, and the packet gates for a packet comp), and zero uncommitted deploy-code changes. Once frozen, template rebuilds on drift and full teardowns without `--end-of-competition` are refused.
 3. **Evidence-First, Verified-Clean Teardown (`destroy-competition.py`)**:
    - Destructive paths (including `--team`) require interactive confirmation or `--yes` and respect `frozen` locks.
    - Before destroying compute, teardown collects red reports, blue box logs, and Quotient state into archival storage (`~/.tezcatlipoca/automated-tests/`), recording any unreachable sources in `collection.json`.
@@ -74,5 +74,5 @@ This document is the **normative contract** future runs, features, and audits ch
 
 ## 6. Repository & Test Hygiene Contract
 
-1. **Hermetic Offline Test Suites**: `pytest tests/` and `pytest tlaloc/tests/` run offline with zero live estate dependencies and zero optional container-only imports leaking into collection or patch helpers, backed by a declarative dependency manifest.
-2. **Clean Tracked Tree**: `.gitignore`, `.gitmodules`, and tracked files stay mutually consistent; scratch benchmarks, session notes, private keys, runtime state, and live estate identifiers never land on `main`.
+1. **Hermetic Offline Test Suites**: `pytest tests/` and `pytest tlaloc/tests/` run offline with zero live estate dependencies.
+2. **Clean Tracked Tree**: `.gitignore`, `.gitmodules`, and tracked files stay mutually consistent; scratch notes, private keys, runtime state, and live estate identifiers never land on `main`.

@@ -1,6 +1,4 @@
-"""Channel authentication: first contact is pinned through a trusted channel and a changed key is
-a hard failure instead of a silent re-pin; the Proxmox API and console refuse unpinned TLS."""
-
+# First contact is pinned through a trusted channel; a changed key is a hard failure, never a silent re-pin.
 import os
 import sys
 import tempfile
@@ -31,8 +29,6 @@ class HostKeyPinTest(unittest.TestCase):
             ssh_ops.pin_host_key("192.0.2.10", "not-a-key", self.known_hosts)
 
     def test_changed_engine_key_does_not_self_heal(self):
-        # A 255 "changed identification" answer must surface as-is; re-pinning it in place would
-        # let an on-path peer become the trust anchor.
         calls = []
 
         def fake_run(args, **kwargs):

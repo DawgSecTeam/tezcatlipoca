@@ -1,7 +1,3 @@
-"""box_password is a golden-hash input, and the workspace state is per-run: a fresh run of a
-competition that mints a new one rebuilds every golden the kept templates exist to avoid
-(live: scrim-one, six goldens rebuilt on every fresh run)."""
-
 import sys
 from pathlib import Path
 

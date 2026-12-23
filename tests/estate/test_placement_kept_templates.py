@@ -1,5 +1,3 @@
-"""Kept templates are not vmid collisions."""
-
 import os
 import unittest
 from pathlib import Path
@@ -57,8 +55,6 @@ class ProbeKeptTemplates(unittest.TestCase):
         self.assertTrue(probe["ok"], probe["reasons"])
 
     def test_a_leftover_range_still_collides(self):
-        # The engine's own slots (1000, the template slot) are engine-role collisions: a node
-        # may host teams without hosting the engine, but it may not host the engine there.
         probe = self._probe([_vm(ET, template=1, tags="comp-comp;tezcatlipoca"),
                              _vm(1000, status="running"),
                              _vm(1400, status="running")])
@@ -72,8 +68,6 @@ class ProbeKeptTemplates(unittest.TestCase):
         self.assertEqual(probe["collisions"], [])
 
     def test_a_foreign_engine_slot_alone_does_not_disqualify_the_node_for_teams(self):
-        # The reported over-scope: an unrelated range's engine (same derived band) on a node
-        # that will only host satellites refused the whole node, with a misleading collision.
         probe = self._probe([_vm(1000, status="running", tags="tezcatlipoca;comp-other;run-x")])
         self.assertTrue(probe["ok"], probe["reasons"])
         self.assertEqual(probe["engine_collisions"], [1000])
@@ -85,8 +79,6 @@ class ProbeKeptTemplates(unittest.TestCase):
         self.assertEqual(probe["collisions"], [GOLDENS[0]])
 
     def test_our_own_dead_template_attempt_is_not_a_collision(self):
-        # a clone that died before the tag PUT wears the base image's own
-        # `cloud-init;template` tags; phase 2 adopts and rebuilds it
         probe = self._probe([_vm(ET, template=0, tags="cloud-init;template",
                                  name="engine-template")])
         self.assertEqual(probe["collisions"], [])
@@ -94,7 +86,6 @@ class ProbeKeptTemplates(unittest.TestCase):
 
 
 class GoldenRebuildAdoption(unittest.TestCase):
-    """A drifted kept golden carries the previous run's tags; adoption legitimises its destroy."""
 
     def test_adoption_requires_our_comp_tag_and_the_golden_marker(self):
         def api(cfg):
@@ -138,7 +129,7 @@ class GoldenRebuildAdoption(unittest.TestCase):
             golden_plan.golden_rebuild_gate(
                 Path("comp"), "pve", 0, [{"name": "web01", "template": "t"}], 1000, {},
                 {"web01": "hash"}, {"web01": {"config": {}, "code": {}}}, "c1", run_tag="run-new")
-        self.assertEqual(calls, ["destroy"])       # destroy still refuses it, loudly
+        self.assertEqual(calls, ["destroy"])
 
 
 if __name__ == "__main__":

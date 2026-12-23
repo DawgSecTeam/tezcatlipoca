@@ -1,10 +1,3 @@
-"""CI smoke gate for the REPO-ROOT entry scripts (*.py): the class of bug that shipped in
-108184c (NameErrors / unimported names on the first executed line). Package modules are covered
-by their own suites and by importing them in tests. Fails on undefined names and syntax errors only — stylistic pyflakes warnings (unused imports, bare f-strings) are ignored.
-That tolerance used to be justified by create-competition.py re-exporting the whole pipeline;
-it is now a thin CLI and the import surface lives in pipeline_api.py, so this gate stays narrow
-on purpose and must not be read as "unused imports are fine here". Also runs --plan-only offline."""
-
 import importlib.util
 import os
 import subprocess
@@ -31,7 +24,6 @@ class SmokeGate(unittest.TestCase):
         self.assertEqual(bad, [], "pyflakes found fatal issues:\n" + "\n".join(bad))
 
     def test_plan_only_temp_comp_needs_no_sibling_repo(self):
-        """The CLI's only end-to-end offline path must not depend on the comps checkout."""
         import json
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:

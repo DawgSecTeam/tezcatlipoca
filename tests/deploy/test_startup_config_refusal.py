@@ -1,5 +1,3 @@
-"""Every driver entry point refuses at startup without the ambient Proxmox identity."""
-
 import os
 import subprocess
 import sys
@@ -13,8 +11,6 @@ REPO = Path(__file__).resolve().parents[2]
 
 def _run(script, *argv, cwd):
     env = {k: v for k, v in os.environ.items() if not k.startswith("TEZ_")}
-    # Empty, not absent: verifier/context.py loads REPO_ROOT/.env whatever the cwd, and
-    # load_dotenv will not override an existing key, so "" kills the identity in every tree.
     env["TEZ_PROXMOX_ENDPOINT"] = ""
     env["TEZ_PROXMOX_API_TOKEN"] = ""
     return subprocess.run([sys.executable, str(REPO / script), *argv],
@@ -57,8 +53,6 @@ class StartupRefusal(unittest.TestCase):
 
 class IdentityHelper(unittest.TestCase):
     def test_one_resolved_key_is_enough(self):
-        # nodes.json supplies the endpoint; a resolved token alone proves the estate is
-        # configured — the refusal targets an empty ambient config, not a missing endpoint.
         from estate import config
         config.reset()
         self.addCleanup(config.reset)

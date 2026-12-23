@@ -8,8 +8,7 @@ import requests
 from infra.client import proxmox_api, wait_for_proxmox_task
 from estate import config
 
-# Only OWNED and MARKER VMs are ever touched; ownership_verdict is the single classification shared
-# by the preflight clash gate and the destroy guard.
+# Only OWNED and MARKER VMs are ever touched; ownership_verdict is the single classification shared by the preflight clash gate and the destroy guard
 OWNED = "owned"
 MARKER = "marker"
 UNPROVEN = "unproven"
@@ -18,7 +17,6 @@ MISSING = "missing"
 
 @dataclass(frozen=True)
 class Ownership:
-    """The destruction-identity of one deploy: which VMs a teardown may touch."""
     comp: str
     run_id: str = ""
     extra: frozenset = field(default_factory=frozenset)
@@ -49,7 +47,6 @@ class Refusal(RuntimeError):
 
 
 def parse_vm_tags(raw):
-    """PVE joins tags with ';' in some views and ',' in others; the inventory stores a list."""
     if isinstance(raw, (list, tuple, set, frozenset)):
         return {str(t).strip() for t in raw if str(t).strip()}
     return {t.strip() for t in str(raw or "").replace(";", ",").split(",") if t.strip()}
@@ -61,9 +58,7 @@ def clone_marker(comp_name):
 
 
 def full_clone_data(newid, name, comp_name, src=None):
-    """Without `storage` a full clone inherits the source's pool — wrong pool for a golden.
-    src stamps which template the clone came from: a golden slot holding a clone of some
-    OTHER vm (a twin name resolving elsewhere) is otherwise undetectable on resume."""
+    """Without `storage` a full clone inherits the source's pool — wrong pool for a golden; `src` stamps the source template so a twin-name clone is detectable on resume"""
     desc = clone_marker(comp_name) + (f" from-template={src}" if src is not None else "")
     data = {"newid": newid, "name": name, "full": 1, "description": desc}
     storage = config.active().proxmox.datastore
@@ -73,12 +68,7 @@ def full_clone_data(newid, name, comp_name, src=None):
 
 
 def marker_in_description(description, comp_name):
-    """Whole-token match: `comp-range` never matches a prefix-sibling `comp-range-2026`.
-
-    The marker is its own two tokens among the description's whitespace-delimited words
-    (`from-template=…`, hash stamps and prose may follow); any longer comp token is a
-    DIFFERENT competition's marker and never this one's.
-    """
+    """Whole-token match: `comp-range` never matches a prefix-sibling `comp-range-2026`"""
     marker = clone_marker(comp_name).split()
     tokens = str(description or "").split()
     if not marker or len(tokens) < len(marker):
@@ -96,7 +86,6 @@ def has_clone_marker(node, vmid, comp_name):
 
 
 def ownership_identity(comp_dir, recorded):
-    """The recorded name wins: it is the ownership tag the deployed VMs already carry."""
     from common.utils import competition_name
     resolved = competition_name(comp_dir)
     if recorded and recorded != resolved:
@@ -107,12 +96,10 @@ def ownership_identity(comp_dir, recorded):
 
 
 def comp_name_from_tags(expect_tags):
-    """The competition a tag set names, as the SLUG `clone_marker` keys on."""
     return next((t[len("comp-"):] for t in expect_tags if t.startswith("comp-")), None)
 
 
 def bridge_comment(comp_name, run_id, prose=""):
-    """A bridge's PVE comment — the only ownership a bridge can carry (bridges have no tags)."""
     base = f"tezcatlipoca {comp_tag(comp_name)} {run_id}"
     return f"{base} — {prose}" if prose else base
 
@@ -121,7 +108,6 @@ def bridge_owned_by(comment, comp_name, run_id):
     """No run id is no proof: an unattributable bridge is never owned, never removed."""
     if not run_id or not comp_name:
         return False
-    # Whole tokens: `comp-cde` must not match a `comp-cde-2026` bridge.
     tokens = set(str(comment or "").split())
     return {"tezcatlipoca", comp_tag(comp_name), run_id} <= tokens
 
@@ -157,11 +143,6 @@ OTHER_RUN = "another run of this competition"
 
 
 def destroy_role_template(node, vmid, expect_tags):
-    """Destroy a role-tagged template this run owns; return a skip message for anything else.
-
-    A VM carrying THIS competition's tag but another run's id belongs to a concurrent range of
-    the same competition: it is reported as blocking, never destroyed and never a foreign skip.
-    """
     verdict, tags, vm = vm_occupancy(node, vmid, expect_tags)
     if verdict == "absent":
         return None
@@ -190,8 +171,6 @@ def unlock_vm(node, vmid, lock):
 
 
 def gc_orphan_volumes(node, vmid):
-    """Interrupted clone/destroy strands vm-<vmid>-disk-N zvols; the next clone into the slot then
-    fails 'already exists'. Only called for vmids just verified empty and ours by slot."""
     removed = 0
     for st in proxmox_api("GET", f"/nodes/{node}/storage", params={"content": "images"})["data"] or []:
         try:
@@ -207,10 +186,7 @@ def gc_orphan_volumes(node, vmid):
                 if upid:
                     wait_for_proxmox_task(node, upid)
             except Exception as e:  # noqa: BLE001 - stale index entries are not fatal
-                # A content entry whose file is already gone fails the delete task
-                # ("unable to open file") and the retry then 500s ("got no worker
-                # upid"); the volume occupies nothing, and the clone that follows
-                # reports a genuinely stuck volume with its own message.
+                # A content entry whose file is already gone fails the delete task ("unable to open file") and the retry then 500s ("got no worker upid"); the volume occupies nothing
                 print(f"    vmid {vmid}: orphan volume {v['volid']} could not be removed ({e})")
                 continue
             removed += 1
@@ -220,13 +196,6 @@ def gc_orphan_volumes(node, vmid):
 
 
 def _cluster_guest_holding(node, vmid):
-    """Any LXC container or cross-node QEMU/LXC guest owning `vmid` in this cluster.
-
-    `/nodes/{node}/qemu` lists only QEMU VMs on `node`; LXC containers on `node` and QEMU/LXC
-    guests on sibling cluster nodes share the same vmid namespace and shared storage pools.
-    Returns an info dict when `vmid` is claimed elsewhere, `False` when provably unowned, or
-    `None` when the cluster query failed (fail-closed: never GC blind).
-    """
     try:
         from infra.client import cluster_vms_for, node_routes_active
         cluster = (cluster_vms_for(node) if node_routes_active()
@@ -239,12 +208,6 @@ def _cluster_guest_holding(node, vmid):
 
 
 def ensure_cluster_vmid_unowned(node, vmid):
-    """Refuse when any cluster guest (LXC container or sibling-node VM) claims `vmid`.
-
-    The create path's volume GC deletes vm-<vmid>-disk-N by numeric vmid; at minimum it
-    must prove no guest anywhere in the cluster owns that slot first. An unreadable
-    cluster refuses too: orphan volumes are never collected blind.
-    """
     holder = _cluster_guest_holding(node, vmid)
     if holder is None:
         raise Refusal(
@@ -261,8 +224,6 @@ def ensure_cluster_vmid_unowned(node, vmid):
 
 
 def _vm_config_or_none(node, vmid):
-    """A VM removed between our listing and this read answers 500 'configuration file ... does
-    not exist'; that is the state we wanted. run26's estate teardown aborted on exactly that."""
     try:
         return proxmox_api("GET", f"/nodes/{node}/qemu/{vmid}/config")["data"]
     except requests.exceptions.HTTPError as e:
@@ -334,16 +295,11 @@ def destroy_vm_if_exists(node, vmid, expect_tags=None, require_owned=False):
     upid = proxmox_api("DELETE", f"/nodes/{node}/qemu/{vmid}",
                        params={"destroy-unreferenced-disks": 1, "purge": 1})["data"]
     wait_for_proxmox_task(node, upid)
-    # A destroy task can report only warnings and still strand a linked clone's disk: the VM is
-    # gone, its child volume is not, and the base template is then undestroyable ("still in use
-    # by linked cloned") — which is how a later golden rebuild lost a whole run. The slot is
-    # proven empty by this delete, so anything left in it is ours by construction.
+    # A destroy task can report only warnings and still strand a linked clone's disk (the base template is then undestroyable) — the slot is proven empty by this delete, so anything left in it is ours
     gc_orphan_volumes(node, vmid)
 
 
 def retag_ownership(node, vmid, ownership):
-    """Re-stamps adopted VMs whose old tag set the strict guard would skip as foreign.
-    Only re-tags VMs already carrying this competition's comp tag."""
     cfg = proxmox_api("GET", f"/nodes/{node}/qemu/{vmid}/config")["data"]
     tags = parse_vm_tags(cfg.get("tags"))
     if ownership <= tags:

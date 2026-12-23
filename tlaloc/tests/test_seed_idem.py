@@ -1,5 +1,4 @@
-"""The seed runs twice (deploy phase 7, then the scrim's stage_red): a persistence family
-already standing is the seed's goal met, not a failed action (live: cde-2026 counted 8)."""
+"""The seed runs twice (deploy phase 7, then stage_red): a standing family is the goal met, not a failed action."""
 
 from tlaloc import seed
 from tlaloc.effects.persist import auto_order

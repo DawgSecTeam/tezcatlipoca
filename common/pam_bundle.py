@@ -1,12 +1,3 @@
-"""PAM/SSH support-bundle collection over the guest-agent channel.
-
-The bundle exists for the planted-box restart trap (docs/known-issues.md): SSH dies at the PAM
-account stage while the guest agent still answers, so the collector must never depend on SSH.
-`collect_bundle` takes the exec runner as a parameter; `capture_pam_bundle` binds the real
-guest-agent one. Callers print paths/counts only — section output (shadow hashes, auth logs)
-never goes to stdout.
-"""
-
 import json
 import os
 import time
@@ -17,8 +8,6 @@ from infra.guest_exec import guest_agent_exec_root
 BUNDLE_SCHEMA = 1
 DEFAULT_TIMEOUT_S = 30
 
-# One shell snippet per section. A nonzero rc is recorded, not fatal: a missing auth.log or
-# pam_tally2 on a newer distro is itself a diagnostic datum.
 BUNDLE_COMMANDS = (
     ("pam.d", "for f in /etc/pam.d/*; do printf '\\n### %s\\n' \"$f\"; cat \"$f\"; done"),
     ("security", "for f in /etc/security/*; do printf '\\n### %s\\n' \"$f\"; cat \"$f\"; done"),
@@ -70,8 +59,6 @@ def _section_text(command, rc, out, err):
 
 
 def collect_bundle(run, out_dir, *, metadata=None, timeout=DEFAULT_TIMEOUT_S):
-    """Run every section through `run(command, timeout)` and write a 0700/0600 bundle; a lost
-    channel stops the remaining sections instead of paying its timeout once per section."""
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     os.chmod(out, 0o700)
@@ -105,7 +92,6 @@ def collect_bundle(run, out_dir, *, metadata=None, timeout=DEFAULT_TIMEOUT_S):
 
 
 def capture_pam_bundle(node, vmid, out_dir, *, metadata=None, timeout=DEFAULT_TIMEOUT_S):
-    """collect_bundle over the guest-agent exec channel, which works while SSH is dead."""
     def run(script, command_timeout):
         return guest_agent_exec_root(node, vmid, script, timeout=command_timeout)
 

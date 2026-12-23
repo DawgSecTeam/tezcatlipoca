@@ -1,14 +1,5 @@
 #!/usr/bin/env python3
-"""PAM/SSH bisect lab for the planted-box restart trap (docs/known-issues.md).
-
-The bisect config set is JSON:
-
-  [{"name": "pam-auth-faillock", "omit": "rm -f /etc/pam.d/common-auth"},
-   {"name": "security-limits",   "omit": "rm -f /etc/security/limits.conf"}]
-
-`omit` runs as root through the guest agent against the rolled-back failing snapshot.
-Teardown is `down --lab <lab-dir>/lab.json`, which refuses state lacking the lab's tags.
-"""
+"""PAM/SSH bisect lab for the planted-box restart trap (docs/known-issues.md); configs are a JSON list of {"name", "omit"} run as root via the guest agent; teardown is `down --lab <lab-dir>/lab.json`, which refuses state lacking the lab's tags."""
 
 import argparse
 import json
@@ -93,7 +84,6 @@ def _engine_ctx(args):
     if not engine_ip:
         raise SystemExit("  ERROR: no engine management IP in the profile — pass --engine-ip "
                          "(box SSH is tunnelled through the scoring engine)")
-    # Default TOFU pins the pre-reboot engine key, faking "unreachable" after engine reboots.
     lab = getattr(args, "lab", None)
     return {"ssh_key_path": str(config.ssh_key_path()),
             "scoring_engine_ip": engine_ip,
@@ -190,7 +180,6 @@ def cmd_up(args):
         # /clone takes no tags; the description marks a clone killed before the tagging PUT.
         "description": clone_marker(LAB_COMP),
     })["data"]
-    # State written before the clone task finishes, so a failed clone still has a down path.
     _write_state(launcher, doc)
     wait_for_proxmox_task(node, upid)
     proxmox_api("PUT", f"/nodes/{node}/qemu/{vmid}/config",

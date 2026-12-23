@@ -1,5 +1,3 @@
-"""Trail wipe: the deploy must not leave blue a readable copy of the plant."""
-
 import json
 import tempfile
 import unittest
@@ -42,13 +40,12 @@ class TestTargets(unittest.TestCase):
         self.assertEqual(creds["KEY_PATH"], "/k")
         self.assertEqual(creds["ENGINE_IP"], "10.0.0.248")
         self.assertEqual(creds["BOX_USER"], "medic")
-        self.assertTrue(creds["VM_USER"])       # the engine jump user
+        self.assertTrue(creds["VM_USER"])
 
 
 class TestScripts(unittest.TestCase):
     def test_linux_skip_block_guards_every_destructive_line(self):
-    # Decoy kill: a planted path matching a staging rm glob died in the wipe. Every
-    # rm/truncate in LINUX_SCRIPT must go through in_skip, defined before any use.
+        # Every rm/truncate in LINUX_SCRIPT must go through in_skip, defined before any use
         block = clean_trails._linux_skip_block(["/tmp/.imix-decoy", "/opt/plant"])
         script = block + clean_trails.LINUX_SCRIPT
         self.assertIn("SKIP_PATHS=", block)
@@ -93,7 +90,6 @@ class TestSkipList(unittest.TestCase):
         self.assertEqual(len(arts), 1)
         self.assertIn("sysadmin@10.0.0.198", seen["argv"])
         self.assertIn("world.json", seen["argv"][-1])
-
 
 
 class TestIntegrity(unittest.TestCase):
@@ -182,7 +178,7 @@ class TestDispatch(unittest.TestCase):
                                   lambda *a, **k: False):
             res = clean_trails.clean_trails(self.comp, {})
         self.assertEqual(len(res), 2)
-        self.assertFalse(any(res.values()))     # a wipe failure never aborts a deploy
+        self.assertFalse(any(res.values()))
 
 
 if __name__ == "__main__":
@@ -190,8 +186,6 @@ if __name__ == "__main__":
 
 
 class TestTeardownStaging(unittest.TestCase):
-# The harness normally stages red's root-owned artifacts to /tmp/ba; collect_for_teardown
-# is the only path left when the harness died, so it must stage them too.
 
 
     def test_staging_is_attempted_from_the_manifest_ssh_record(self):

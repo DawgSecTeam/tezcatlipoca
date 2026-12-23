@@ -1,5 +1,3 @@
-"""Connection context: the engine's coordinates from the state document, ssh key resolution, and the two SSH hops."""
-
 import os
 import subprocess
 from pathlib import Path
@@ -69,7 +67,6 @@ def red_ssh_argv(ctx, red_user, red_ip, remote_cmd):
 
 
 def ssh_via_gateway(ctx, target_ip, cmd, timeout=60):
-# SSH to a target box via the scoring-engine gateway (mirrors create-competition.py).
     key = ctx["ssh_key_path"]
     scoring_user = ctx["vm_username"]
     box_username = ctx.get("box_username", BOX_USERNAME_DEFAULT)

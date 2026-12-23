@@ -1,6 +1,3 @@
-"""Interrupted-clone recovery (winad-testrun rec 3): clone marker, stale-lock unlock, orphan
-zvol GC, and destroy's purge flags. Fake Proxmox API; no network."""
-
 import sys
 import unittest
 from pathlib import Path

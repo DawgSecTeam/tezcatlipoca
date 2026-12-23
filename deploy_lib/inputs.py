@@ -1,5 +1,3 @@
-"""Read the competition's on-disk inputs: engine vmid, Compfile/boxes/users, prior state, injects."""
-
 import sys
 
 from config.comp_validation import validate_comp_dir
@@ -12,8 +10,6 @@ from estate import state as estate_state
 
 
 def resolve_engine_vmid(ctx, comp_dir, from_phase, scoring_vmid):
-    # resolved before the engine lock (keyed on it) and phase 1: state is authoritative on
-    # resume; corrupt state falls back here, load_prior_deploy_state refuses later
     if from_phase > 1:
         try:
             ctx.engine_vmid = int(estate_state.load_flat(comp_dir).get(
@@ -21,9 +17,6 @@ def resolve_engine_vmid(ctx, comp_dir, from_phase, scoring_vmid):
         except (TypeError, ValueError):
             ctx.engine_vmid = SCORING_ENGINE_VMID
     else:
-        # flag wins, then the configured scoring vmid (per-run profiles carry it; live-found
-        # it was once silently ignored and the default 1000 was taken instead —
-        # invisible until a second range on the node collided), then the built-in default.
         if scoring_vmid is not None:
             ctx.engine_vmid = int(scoring_vmid)
         else:
@@ -32,28 +25,11 @@ def resolve_engine_vmid(ctx, comp_dir, from_phase, scoring_vmid):
 
 
 def load_competition_spec(ctx, comp_dir):
-# Load the Compfile, users.json and boxes.json into `ctx`; print the banner.
-#
-#     A missing boxes.json is fatal here: every later step (and every phase) enumerates
-#     boxes. Known-broken templates only warn — the competition may predate the fix, and
-#     the deploy still has to be able to refuse later on its own terms.
     ctx.name, ctx.scenario, ctx.difficulty = load_compfile(comp_dir / "Compfile")
     ctx.box_username, ctx.credlist_usernames = load_users_config(comp_dir)
-    # nakon --jobs pass-through (M1.2): per-machine work is atomic in nakon's runner, so N
-    # machines plant concurrently with each machine's step order (disruptive last) intact.
-    # The ceiling is engine egress/CPU and mirror throughput, not the datastore (no bulk
-    # writes) — start at 4 and judge against the M0.2 timings.
     ctx.nakon_jobs = max(1, compfile_flag(comp_dir / "Compfile", "nakon_jobs", 4))
-    # apt_cache (M1.3): point each box's apt at the engine's apt-cacher-ng mirror cache.
-    # Approved trade-off: through the IP-based proxy, resolv-conf-null-dns no longer breaks
-    # apt (it still breaks every other resolver user on the box); empty-sources/hold
-    # configs break apt either way. Set `apt_cache 0` in the Compfile for full realism.
     ctx.apt_cache = bool(compfile_flag(comp_dir / "Compfile", "apt_cache", 1))
     ctx.comp_name = competition_name(comp_dir)
-    # No estate line in this banner: placement — and with it the endpoint, node, datastore
-    # and template — is only resolved later, so it printed '?' and profile defaults
-    # (endpoint=? node=pve datastore=local-lvm tpl=? engine-mgmt=default). The resolved
-    # "Effective target:" line is printed once placement is applied.
     print(f"\n{'='*60}")
     print(f"  Deploying {ctx.comp_name}")
     print(f"{'='*60}\n")
@@ -62,8 +38,7 @@ def load_competition_spec(ctx, comp_dir):
     if not ctx.boxes:
         print("  ERROR: No boxes.json found. Create a new competition or add boxes.json.")
         sys.exit(1)
-    # Competition-authored inputs are validated as one boundary before any phase touches the
-    # estate (a value here becomes shell text, a guest IP, or a marker path downstream).
+    # Competition-authored inputs are validated as one boundary before any phase touches the estate (a value here becomes shell text, a guest IP, or a marker path downstream).
     validate_comp_dir(comp_dir, ctx.boxes)
 
 
@@ -75,17 +50,7 @@ def load_prior_deploy_state(ctx, comp_dir, from_phase):
 
 
 def load_competition_inputs(ctx, comp_dir):
-# Load injects and the packet-published credentials into `ctx`.
-#
-#     Loaded after the resume guards and before the secrets step: passwords.json outranks
-#     both state and a fresh mint, and the secrets step needs the packet's derived
-#     credlists, so the two inputs are materialised together in one place.
     ctx.injects = load_injects(comp_dir)
-    # Packet-published credentials (compile-packet.py -> passwords.json): when present,
-    # box_password and the credlists are the packet's default credentials verbatim, not
-    # random mints. Teams get them in the packet and rotate at minute zero — that IS the
-    # competition. Also makes redeploy deterministic (no re-minted secret drifting from
-    # the packet).
     ctx.packet_pw = load_packet_passwords(comp_dir)
     if ctx.packet_pw is None:
         import json

@@ -1,5 +1,3 @@
-"""Proxmox web console: mint a VNC ticket per click and relay the websocket."""
-
 import asyncio
 import hashlib
 import json
@@ -13,11 +11,10 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.poolmanager import PoolManager
 
-RELAY_TTL = 30  # seconds between mint and the browser's websocket open
+RELAY_TTL = 30
 
 
 class _FingerprintAdapter(HTTPAdapter):
-    # TLS pinning by peer-cert sha256 — the same shape as infra.client._FingerprintAdapter.
     def __init__(self, fingerprint, **kw):
         self._fingerprint = fingerprint
         super().__init__(**kw)
@@ -28,11 +25,6 @@ class _FingerprintAdapter(HTTPAdapter):
 
 
 def vncproxy_mint(endpoint, token, pve_node, vmid, fingerprint=None, timeout=30):
-    """Mint a PVE noVNC ticket: POST /nodes/<pve_node>/qemu/<vmid>/vncproxy {websocket: 1}.
-
-    Returns {port: int, ticket: str}. Self-contained by necessity: the portal image ships only
-    portal/, and importing `infra` drags the deploy driver into the container.
-    """
     url = f"{endpoint.rstrip('/')}/api2/json/nodes/{pve_node}/qemu/{int(vmid)}/vncproxy"
     with requests.Session() as session:
         if fingerprint:
@@ -73,7 +65,6 @@ def node_host(node):
     return u.hostname, u.port or 8006
 
 
-# blocking — call via to_thread
 def vncproxy(node, vmid, timeout=20):
     try:
         return vncproxy_mint(node["endpoint"], node["token"], node["pve_node"], vmid,
@@ -94,14 +85,12 @@ def upstream_url(node, vmid, port, ticket):
             f"/vncwebsocket?port={int(port)}&vncticket={quote(ticket, safe='')}")
 
 
-MAX_WS_FRAME = 16 * 1024 * 1024  # 16 MiB bounds memory per active VNC relay
+MAX_WS_FRAME = 16 * 1024 * 1024
 
 
 async def _default_connect(url, headers, node):
     from websockets.asyncio.client import connect
 
-    # ping_interval=None: pveproxy never answers pings, and a missed pong tears down a healthy
-    # console mid-session.
     ws = await connect(url, additional_headers=headers, ssl=_ssl_context(),
                        subprotocols=["binary"], max_size=MAX_WS_FRAME, ping_interval=None,
                        open_timeout=15)
@@ -115,7 +104,6 @@ async def _default_connect(url, headers, node):
     return ws
 
 
-# `proxy`/`connect` are injectable so the whole flow runs offline in tests
 class ConsoleBroker:
     def __init__(self, nodes, ttl=RELAY_TTL, proxy=vncproxy, connect=_default_connect,
                  clock=time.monotonic):
@@ -163,7 +151,6 @@ class ConsoleBroker:
             return None
         return entry
 
-    # `client` must already be accepted
     async def relay(self, client, entry):
         node = self.nodes[entry["node"]]
         url = upstream_url(node, entry["vmid"], entry["port"], entry["ticket"])

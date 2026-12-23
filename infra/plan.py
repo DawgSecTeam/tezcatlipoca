@@ -1,5 +1,3 @@
-"""What to check, and where: a PreflightPlan is a list of NodeShares (one for single-node, one per hosting node for multi-node)."""
-
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 
@@ -12,7 +10,7 @@ from common.constants import comp_tag
 class NodeShare:
     name: str
     node: str
-    multi: bool                    # multi-node wording/ordering (one flag, message level only)
+    multi: bool
     slot: int
     is_engine: bool
     teams: dict
@@ -45,11 +43,11 @@ class PreflightPlan:
     shares: list
     our_run_tag: Optional[str] = None
     engine_mgmt_ip: Optional[str] = None
-    placement: Optional[dict] = None   # multi-node only (jump-IP sweep)
-    red01_vmid: int = 0                # the comp's reserved red01 (one stride past the goldens)
-    red01_ip: str = ""                 # '' until deploy-time selection
-    red01_ip_explicit: bool = False    # chosen (operator or proven): unverifiable warns, never refuses
-    resuming: bool = False             # collision gates relax for THIS comp's own leftovers
+    placement: Optional[dict] = None
+    red01_vmid: int = 0
+    red01_ip: str = ""
+    red01_ip_explicit: bool = False
+    resuming: bool = False
 
     @property
     def comp_name(self):
@@ -125,7 +123,6 @@ def multinode_plan(comp_dir, boxes, teams, engine_vmid, placement, engine_mgmt_i
             check_templates=bool(node_teams),
             needs_jump_template=bool(node_teams) and slot > 0,
             jump_template=getattr(rec, "jump_template", ""),
-            # resume: this comp's own leftovers are the create path's to reconcile
             check_collisions=bool(check_free and not unused_satellite),
             check_headroom=bool(check_free and not unused_satellite)))
     red = placement.get("red01") or {}
@@ -133,12 +130,10 @@ def multinode_plan(comp_dir, boxes, teams, engine_vmid, placement, engine_mgmt_i
                          engine_mgmt_ip=engine_mgmt_ip, placement=placement,
                          red01_vmid=red.get("vmid")
                          or red01_ops.red01_vmid_for(comp_dir, engine_vmid, placement),
-                         # A Compfile red01_ip is a pin preflight must still check; it is not
-                         # in the placement until red01 is recorded.
+                         # A Compfile red01_ip is a pin preflight must still check; it is not in the placement until red01 is recorded
                          red01_ip=(red.get("ip")
                                    or red01_ops.red01_ip_for(comp_dir, placement) or ""),
-                         # Only an operator-typed address skips the free-address liveness gate
-                         # (`explicit_ip`), never one this tool auto-selected.
+                         # Only an operator-typed address skips the free-address liveness gate (`explicit_ip`), never one this tool auto-selected
                          red01_ip_explicit=bool(red.get("explicit_ip")
                                                 or red01_ops.red01_ip_is_explicit(comp_dir)),
                          resuming=not check_free)

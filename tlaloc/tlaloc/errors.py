@@ -1,4 +1,4 @@
-"""Shared exception taxonomy (leaf module): GuardrailError halts the run; PolicyError rejects one candidate and the loop continues."""
+"""GuardrailError halts the run; PolicyError rejects one candidate and the loop re-plans."""
 
 
 class TlalocError(Exception):
@@ -10,8 +10,7 @@ class ConfigError(TlalocError):
 
 
 class RosterError(ConfigError):
-    """A comp-authored intel target is outside the gate's scope: refused once at startup,
-    visibly, instead of every cycle raising into a systemd restart loop."""
+    pass
 
 
 class StateError(TlalocError):

@@ -1,10 +1,3 @@
-"""F-079 — placement bookkeeping must use the estate state's one serialized writer.
-
-write_placement used to load the document outside the lock and save it (a lost-update window
-against every other document writer), and read_placement wrote a v1 migration back during a
-read. Writes now go through estate.state.update(); the v1 upgrade is in-memory only.
-"""
-
 import json
 import sys
 import tempfile

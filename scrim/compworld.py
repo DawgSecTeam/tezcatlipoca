@@ -4,8 +4,7 @@ import os
 from scrim import core
 
 
-# The ssh unit is a last resort — stopping it severs the operator's own path to the box —
-# and a non-http pin gets no default port so it cannot take :80 and outrank web.
+# ssh is a last resort (stopping it severs the operator's own path); a non-http pin gets no default port.
 def _box_units(comp, box):
     pins = core.read_comp_json(comp, "box_services.json").get(box, [])
     candidates = []
@@ -31,10 +30,8 @@ def _box_units(comp, box):
     return {"box": box, "units": mapped, "port": port, "display": display}
 
 
+# Windows-IIS boxes have no systemd unit: fire a serviceable box — the scored row proves the path, not the box's name.
 def fire_candidates(comp):
-    """Scored services the fire test can stop, best first. Windows-IIS boxes have no systemd
-    unit, so a comp whose web01 is Windows must fire a serviceable box instead of aborting the
-    run — the scored row is what proves the path, not the box's name."""
     boxes = core.read_comp_json(comp, "box_services.json")
     order = ["web01", *(b for b in boxes if b != "web01")]
     return [c for c in (_box_units(comp, b) for b in order) if c]
@@ -67,7 +64,6 @@ def _verify_flags(comp):
     except OSError:
         src = None
     if src:
-        # Resolve relative packet_source against comp_dir rather than cwd.
         packet = Path(src)
         if not packet.is_absolute() and (comp / src).exists():
             packet = comp / src
@@ -81,7 +77,6 @@ def _verify_flags(comp):
     return flags
 
 
-# Scored service name (box_services.json) -> candidate systemd units, first existing wins.
 _WATCHDOG_UNITS = {
     "nginx": ["nginx"], "apache": ["apache2", "httpd"], "httpd": ["httpd", "apache2"],
     "bind": ["named", "bind9"], "named": ["named", "bind9"],
@@ -92,8 +87,6 @@ _WATCHDOG_UNITS = {
 }
 
 
-# Scoreboard rows are <box>-<Display>: the fire test must watch its own unit's row;
-# "first row starting with web01" is web01-ssh on any comp that has an ssh pin there.
 _WATCHDOG_DISPLAY = {
     "nginx": "http", "apache": "http", "httpd": "http", "iis": "http",
     "bind": "dns", "named": "dns", "mysql": "sql", "mariadb": "sql", "mysqld": "sql",
@@ -104,7 +97,6 @@ _WATCHDOG_DISPLAY = {
 
 
 def comp_arg(comp):
-    """Relative when inside the repo; absolute otherwise — the dashboard workspace sits outside it."""
     try:
         return str(Path(comp).relative_to(core.REPO))
     except ValueError:
@@ -120,12 +112,8 @@ def verify_cmd(comp, creds, *extra):
             *extra, *_verify_flags(comp)]
 
 
+# Password via env, never argv: /proc/<pid>/cmdline would expose it.
 def verify_env(creds):
-    """The verify child's environment, carrying the admin password.
-
-    It used to ride the child argv (--admin-password=…) where /proc/<pid>/cmdline exposes it;
-    verify-competition reads TEZ_VERIFY_ADMIN_PASSWORD instead, which only that child gets.
-    """
     password = creds.get("ADMIN_PW")
     if not password:
         return None

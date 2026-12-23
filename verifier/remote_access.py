@@ -1,6 +1,3 @@
-"""Remote-access gate: the engine's tailnet wiring is live, serving the right subnets, and the
-headscale policy carries this competition's scoped grants."""
-
 import subprocess
 import time
 
@@ -10,8 +7,7 @@ from verifier import context
 from verifier.model import gate_fail, gate_pass, gate_skip
 from estate import config
 
-# tailscaled's rebind re-applies its ruleset and drops this rule; the timer re-adds it every 30s,
-# so give the probe one full timer cycle before believing the rule is gone.
+# tailscaled's rebind re-applies its ruleset and drops this rule; the timer re-adds it every 30s, so give the probe one full timer cycle before believing the rule is gone.
 SNAT_SETTLE_S = 90
 SNAT_RETRY_S = 15
 
@@ -26,7 +22,7 @@ def _identifiers(teams):
 
 
 def check_remote_access(comp_dir, teams, ctx):
-# GateResult. Feature off (or pre-feature comp) skips WITHOUT gating; unreachable headscale is SKIP, never a pass.
+# Feature off skips WITHOUT gating; unreachable headscale is SKIP, never a pass.
     print("\n  (headscale remote access)")
     state = _read_state(comp_dir)
     ra = state.get("remote_access") or {}
@@ -52,8 +48,6 @@ def check_remote_access(comp_dir, teams, ctx):
         return gate_fail("remote_access", "engine not enrolled to the headscale control plane")
     print(f"  PASS  engine enrolled to {server_url}")
 
-    # Sampled past one full re-assert cycle: a single sample caught an unchanged range clean then
-    # failing minutes apart, while a genuinely absent rule stays absent through the whole window.
     snat_probe = "; ".join(
         f"sudo iptables -t nat -S POSTROUTING | grep -q 'd 192.168.{i}.0/24 -j SNAT' && "
         f"echo ok{i} || echo MISSING{i}" for i in identifiers)

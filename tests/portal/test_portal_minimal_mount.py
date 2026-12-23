@@ -1,9 +1,4 @@
-"""F-036: the portal container gets the minimal account file, never the whole event.conf.
-
-Quotient's event.conf also carries the scoring/inject passwords and the box checks, so a portal
-app compromise was a scoreboard-admin upgrade. The portal only authenticates team/admin logins;
-`portal-auth.conf` holds exactly those accounts and is what compose mounts.
-"""
+"""The portal mounts only portal-auth.conf: event.conf also carries scoring/inject passwords."""
 
 import io
 import sys
@@ -41,7 +36,6 @@ class MinimalPortalInputs(unittest.TestCase):
             self.assertEqual(auth.check("team1", "pw1"), ("team", "team1"))
             self.assertEqual(auth.check("admin", "admin-pw"), ("admin", "admin"))
             self.assertIsNone(auth.check("team1", "wrong"))
-            # The automation account is not a portal login and was never shipped.
             self.assertIsNone(auth.check("scoring", "anything"))
 
     def test_compose_mounts_the_minimal_file_not_event_conf(self):

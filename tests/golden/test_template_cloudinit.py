@@ -1,9 +1,3 @@
-"""Template preflight cloud-init gate: a template can be tagged `template` and still
-have no cloud-init drive (.150 vmid 920 is named `base-debian13-cloudinit` and ships
-none), so its linked clones boot with no network or identity and the failure only
-surfaces an hour later at wait_for_boxes_ssh. Linux ostypes require the drive;
-Windows and every other non-Linux ostype are exempt. Offline; fake API."""
-
 import contextlib
 import io
 import sys
@@ -41,8 +35,7 @@ class CloudinitGate(unittest.TestCase):
         return n, out.getvalue()
 
     def test_one_name_two_templates_refuses(self):
-        # .150 lived this: preflight verified base-fedora44 vmid 1016 while the clone
-        # path took the stale drive-less 109 of the same name.
+        # Two same-name templates are ambiguous — the clone path may take the stale drive-less one; refuse.
         with self.assertRaises(SystemExit) as cm:
             preflight_templates.cloudinit_gate(
                 {"base-fedora44": [_vm("base-fedora44", 109), _vm("base-fedora44", 1016)]},
@@ -96,7 +89,6 @@ class TemplateVmid(unittest.TestCase):
         self.assertIsNone(template_vmid({"unrelated": 920}, "unrelated-fix"))
 
     def test_clone_stamps_source_and_parser_reads_it(self):
-        # tonight's failure mode: a golden slot holding a full clone of some OTHER vm
         from infra.ownership import full_clone_data
         from golden.golden_target_ops import golden_source_of
         data = full_clone_data(1430, "golden-web01", "CDE-2026", src=1016)

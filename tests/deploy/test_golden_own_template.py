@@ -1,7 +1,3 @@
-"""A kept golden carries the SLUGGED comp tag ownership_tags writes; the rebuild
-gate's adoption proof compared a raw "comp-CDE-2026" and therefore refused to
-reclaim the competition's own template (live: cde-2026 phase 4, run-46dcedd4)."""
-
 import sys
 import unittest
 from pathlib import Path

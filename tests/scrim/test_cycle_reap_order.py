@@ -1,10 +1,3 @@
-"""A capped cycle must reap opencode's managed server BEFORE draining its pipes.
-
-The `serve --service` grandchild has its own session, so killpg misses it; it also
-holds the cycle's stdout. Draining first blocked until that grandchild's idle timer
-(~16 min per cycle observed live), so blue completed a handful of cycles in a
-2-hour event instead of one per ~6 min. Offline: a fake tree, order asserted."""
-
 import sys
 import unittest
 from pathlib import Path
@@ -23,8 +16,6 @@ class ReapBeforeDrain(unittest.TestCase):
 
 
 class MatcherCoverage(unittest.TestCase):
-    """HOME is not a reliable handle on the managed server (bun rewrites it); the
-    cycle's workdir is, and it is unique per team."""
 
     def test_the_matcher_also_uses_the_cycle_workdir(self):
         src = (_REPO / "scrim" / "blue_agent.py").read_text()

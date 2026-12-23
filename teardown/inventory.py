@@ -1,5 +1,3 @@
-"""Inventory: the ONE classified view of the estate a teardown plans against."""
-
 from common.constants import comp_tag
 from infra.ownership import ownership_verdict, parse_vm_tags
 
@@ -48,7 +46,6 @@ class Inventory:
     def views(self):
         return [self.view(n) for n in self._nodes]
 
-    # nodes that would not list are skipped here; clean checks use listing_failed to refuse a clean verdict
     def owned(self, ownership):
         out = []
         expect = set(ownership.tags)
@@ -60,7 +57,6 @@ class Inventory:
                     out.append((nv.node, v))
         return out
 
-    # regardless of run tag — the accounting view: ours / different-run / no run tag
     def comp_tagged(self, comp_name):
         tag = comp_tag(comp_name)
         out = []
@@ -72,12 +68,10 @@ class Inventory:
                     out.append((nv.node, v))
         return out
 
-    # the clone-marker probe is a config read and only happens for a tagless VM (same as ownership_verdict)
     def classify(self, node, vm, ownership):
         return ownership_verdict(node, vm["vmid"], vm.get("tags"), set(ownership.tags))
 
-    # An interrupted clone of this competition: no tags, but the exact marker in its
-    # description. The marker names the competition, never the run (F-059).
+    # An interrupted clone: no tags, but the exact marker in its description; the marker names the competition, never the run.
     def marker_only(self, ownership):
         from infra.ownership import marker_in_description
         out = []
@@ -96,7 +90,6 @@ class Inventory:
                     out.append((nv.node, v, None))
         return out
 
-    # bridge name -> PVE comment (a bridge's only ownership proof); None when unlistable
     def bridges(self, node):
         try:
             nets = self._api_fn()("GET", f"/nodes/{node}/network")["data"]
@@ -105,6 +98,5 @@ class Inventory:
         return {n["iface"]: str(n.get("comments") or "")
                 for n in nets if n.get("type") == "bridge" and n.get("iface")}
 
-    # a clean verdict is impossible while this is non-empty
     def listing_failed(self):
         return [(nv.node, nv.error) for nv in self.views() if nv.error]

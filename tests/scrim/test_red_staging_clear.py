@@ -1,5 +1,3 @@
-"""Collected red staging (/tmp/ba) is removed on the scrim teardown path (F-058)."""
-
 import sys
 import unittest
 from pathlib import Path

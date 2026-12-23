@@ -1,8 +1,3 @@
-"""Freeze guard: `verify --freeze` refuses a dirty worktree, and the commit it records
-is read at deploy time. The frozen record's `code` must actually be consulted: the drift
-gate keys on per-template input hashes, so without it a commit taken after --freeze would
-run silently on code the freeze never verified. Offline; git state is patched."""
-
 import contextlib
 import io
 import json
@@ -24,7 +19,6 @@ import verifier.model as v_model  # noqa: E402
 
 
 def _complete_results():
-# A freeze-grade set: the opt-in gates must be PRESENT, not just a passing verify's subset.
     return [v_model.gate_pass(name)
             for name in ("services(strict)", "red_identity", "red_teams")]
 
@@ -42,8 +36,6 @@ class _Popen:
     def __init__(self, returncode=0, stdout=""):
         self.returncode = returncode
         self.stdout = stdout
-
-
 
 
 class FreezeRefusesDirtyTree(unittest.TestCase):
@@ -66,8 +58,6 @@ class FreezeRefusesDirtyTree(unittest.TestCase):
         self.assertIsNone(frozen_state(comp))
 
     def test_dirty_non_code_freezes_with_note(self):
-        # A post-run worktree is always dirty from generated state (estate-state.json,
-        # nodes.json, .env backups, comp JSON) — that must not block a freeze.
         tmp, comp = _comp_dir()
         self.addCleanup(tmp.cleanup)
         ok, out = self._freeze(comp, [" M comp/estate-state.json", "?? nodes.json",
@@ -76,7 +66,6 @@ class FreezeRefusesDirtyTree(unittest.TestCase):
         self.assertIn("FROZEN", out)
         self.assertIn("non-code", out)
         self.assertIsNotNone(frozen_state(comp))
-
 
 
 class FrozenCodeDrift(unittest.TestCase):
@@ -101,14 +90,11 @@ class FrozenCodeDrift(unittest.TestCase):
         self.assertIn("DIRTY", msg)
 
 
-
-
 class CodePathDirty(unittest.TestCase):
     def test_code_suffixes_dirty(self):
         for line in [" M deploy.py", "?? newmod.py", "A  x.sh",
                      "R  old.py -> new.py", ' M "weird name.py"']:
             self.assertTrue(template_freeze.code_path_dirty([line]), line)
-
 
 
 class GitCommitInfoScope(unittest.TestCase):
@@ -119,18 +105,10 @@ class GitCommitInfoScope(unittest.TestCase):
             self.assertFalse(template_freeze.git_commit_info()["dirty"])
 
 
-
 class TemplateStampAuthority(unittest.TestCase):
-# The reuse decision reads the template's OWN node stamp, not the per-comp-dir
-# estate-state.json — a fresh worktree and every dashboard workspace lack it, so a
-# decision keyed on the document would rebuild every template a --teams-only teardown had
-# deliberately kept.
-
-
+    # Reuse reads the template's OWN node stamp, not the per-comp-dir estate-state.json — a fresh worktree lacks it.
 
     def test_unstamped_template_is_not_reuse(self):
-        # No `tezcatlipoca-m4 hash=` description reads as None: never reuse what we
-        # cannot attribute to these exact inputs.
         with patch.object(template_freeze, "stored_template_hash", lambda node, vmid: None):
             self.assertFalse(template_freeze.template_stamp_current("node", 7, "h1"))
 

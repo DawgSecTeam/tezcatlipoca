@@ -1,5 +1,3 @@
-"""Regression tests for tlaloc ROE gates and at_min ladder tiers."""
-
 import copy
 
 import pytest
@@ -73,7 +71,6 @@ def test_gate_blocks_critical_path_destructive_commands_and_carriage_returns():
 
 
 def test_stale_scoreboard_counts_are_refused_not_silently_used(tmp_path):
-    """F-043: past STALE_AFTER_SEC the cap picture is unknown, so no counts are returned."""
     from tests.helpers import base_cfg, make_intel
     from tlaloc.sensors import STALE_AFTER_SEC, Sensors
     now = [1000.0]
@@ -85,9 +82,8 @@ def test_stale_scoreboard_counts_are_refused_not_silently_used(tmp_path):
     assert sensors.counts() == {}
 
 
+# A comp-authored ip the gate can never allow must abort once, not raise into a systemd restart loop.
 def test_a_roster_entry_outside_the_gate_is_a_visible_abort(tmp_path):
-    """F-043: a comp-authored box ip the gate can never allow must abort once, not
-    raise out of the first effect into a systemd restart loop."""
     import json as _json
     from tests.helpers import base_cfg
     from tlaloc.errors import RosterError
@@ -97,7 +93,7 @@ def test_a_roster_entry_outside_the_gate_is_a_visible_abort(tmp_path):
     (comp / "teams.json").write_text(_json.dumps({"Blue1": {"identifier": 1}}))
     (comp / "boxes.json").write_text(_json.dumps([
         {"name": "web01", "last_octet": 10},
-        {"name": "bad", "ip": "192.168.1.1"}]))       # a team gateway address
+        {"name": "bad", "ip": "192.168.1.1"}]))
     cfg = base_cfg()
     cfg["run"]["state_dir"] = str(tmp_path / "state")
     with pytest.raises(RosterError) as excinfo:
@@ -105,8 +101,8 @@ def test_a_roster_entry_outside_the_gate_is_a_visible_abort(tmp_path):
     assert "bad" in str(excinfo.value) and "192.168.1.1" in str(excinfo.value)
 
 
+# Exit 3 pairs with the unit's RestartPreventExitStatus=3: visible, not a loop.
 def test_the_cli_maps_a_roster_abort_to_a_non_restarting_exit(monkeypatch):
-    """Exit 3 pairs with the unit's RestartPreventExitStatus=3: visible, not a loop."""
     from tlaloc import cli
     from tlaloc.errors import RosterError
 
@@ -124,9 +120,7 @@ def test_the_unit_does_not_restart_a_roster_abort():
 
 
 def test_a_compfile_cap_of_one_is_a_count_not_a_bool(tmp_path):
-    # _TRUE_FALSE eats "0"/"1" YAML-1.1-style before the int parse; caps are counts, and
-    # validate refused the bool, so every deploy planting `red.caps.max_down 1` died in
-    # c2-prep (badauto-smoke-1box readiness run, 2026-12-16).
+    # _TRUE_FALSE eats "0"/"1" YAML-1.1-style before the int parse; caps are counts, not bools.
     from tlaloc.config import apply_compfile
     (tmp_path / "Compfile").write_text(
         "red.caps.max_down 1\nred.caps.impact_cap_per_team 0\n", encoding="utf-8")

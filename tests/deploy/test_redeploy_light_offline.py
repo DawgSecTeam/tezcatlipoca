@@ -1,7 +1,3 @@
-"""redeploy_light_ops (resync / rollback / reconfigure) and destroy_templates_ops driven with
-fakes. Their bodies were reached by no test after the split, so a renamed import or a changed
-signature in a module they call would only have shown up mid-event."""
-
 import contextlib
 import io
 import json
@@ -71,8 +67,8 @@ class Resync(unittest.TestCase):
             self.assertEqual(state["box_creds"], {"a": "y"})
             self.assertEqual(state["teams"]["team1"]["password"], "tnew")
             self.assertEqual(estate_state.load_flat(comp)["admin_password"], "new")
-            self.assertEqual(lin_calls[0][0], "pve2")       # target's own node
-            self.assertEqual(win_calls[0][0], "pve1")       # falls back to the default node
+            self.assertEqual(lin_calls[0][0], "pve2")
+            self.assertEqual(win_calls[0][0], "pve1")
             self.assertIn("guest agent rc=1", out.getvalue())
 
     def test_requires_box_password(self):
@@ -84,9 +80,6 @@ class Resync(unittest.TestCase):
 
 class Rollback(unittest.TestCase):
     def test_base_rollback_runs_the_shared_post_base_convergence(self):
-        # The convergence itself (predomain -> harden -> domains -> final -> late -> tz-ready)
-        # is exercised in redeploy/test_redeploy_hardening; here we only prove the rollback
-        # path reaches it, in place of the old postclone-then-domains order.
         with patch.object(light, "list_snapshots", return_value={SNAP_BASE, SNAP_READY}), \
                 patch.object(light, "delete_snapshot"), \
                 patch.object(light, "rollback_snapshot"), \

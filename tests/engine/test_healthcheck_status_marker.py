@@ -1,10 +1,3 @@
-"""F-039: the healthcheck records a machine-readable failure marker and it is collected.
-
-The log is append-only and was read by nobody; the STATUS file holds the current run's verdict
-(`OK <ts>` / `FAIL <n> <ts>`), and the collector targets both files so a dead watchdog surfaces
-in the run artifacts.
-"""
-
 import base64
 import re
 import subprocess
@@ -25,7 +18,6 @@ class HealthcheckStatusMarker(unittest.TestCase):
         self.assertIn("STATUS=/var/log/range-healthcheck.status", script)
         self.assertIn("FAILS=0", script)
         self.assertGreaterEqual(script.count('  fail "'), 5)
-        # Only fail() itself appends a FAIL line; a direct echo would never reach the counter.
         direct = [line for line in script.splitlines() if "FAIL" in line and ">>" in line]
         self.assertEqual(len(direct), 1, direct)
         self.assertIn('echo "$(ts) FAIL $1" >> "$LOG"', direct[0])
@@ -52,7 +44,6 @@ class HealthcheckStatusMarker(unittest.TestCase):
         remote = calls[0][-1]
         self.assertIn("/var/log/range-healthcheck.status", remote)
         self.assertIn("PENDING", remote)
-        # The installed script is still the marker-writing one (base64 blob decodes to it).
         blobs = re.findall(r"echo '([A-Za-z0-9+/=]+)' \| base64 -d", remote)
         decoded = [base64.b64decode(blob).decode() for blob in blobs]
         self.assertIn(engine_health_ops.healthcheck_script(), decoded)

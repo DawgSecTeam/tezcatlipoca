@@ -1,13 +1,3 @@
-"""F-080 — a satellite jump must re-assert its firewall, visibly.
-
-Before: the persistence install was swallowed with `|| true` and nothing re-applied the rules,
-so a reboot or a failed apt left the jump with kernel FORWARD ACCEPT — satellite teams mutually
-routable and blue→red unblocked — until a verify-time probe happened to notice.
-
-Debian gets a systemd oneshot + 30 s timer (the engine's range-firewall pattern); Alpine gets
-busybox crond's 1-minute periodic script (no systemd there). A failed install must raise.
-"""
-
 import base64
 import sys
 import unittest
@@ -41,7 +31,6 @@ def _run_configure(os_name, fail_on=""):
 
 
 def _uploaded(cmds, path):
-    """Decode the file configure_jump uploaded to `path` over ssh."""
     import re
     for cmd in cmds:
         if f"tee {path} " in cmd and "base64 -d" in cmd:

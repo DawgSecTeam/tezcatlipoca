@@ -1,8 +1,3 @@
-"""Stream-3 deploy-robustness fixes from the shakedown-5x4 closeout: AD-misconfig
-replay on resume (plants keyed on their own marker, not first promotion), the
-stale scoring-round-loop WARN (+ --fix-round-loop), and the Windows pre-stop
-that keeps a dead-agent DC from hanging the teardown."""
-
 import contextlib
 import importlib.util
 import io
@@ -53,7 +48,6 @@ class AdMisconfigReplay(unittest.TestCase):
             events.append((machine["name"], [c if isinstance(c, str) else c["name"]
                                              for c in configs]))
 
-        # DC probe answer "role|domain": role 0 = WORKGROUP member, 4 = promoted
         dc_probe = "0|WORKGROUP" if not promoted else "4|team105.local"
         with patch.dict(os.environ, {"TEZ_PROXMOX_NODE": "node"}), \
              patch.object(domain_ops, "guest_agent_exec_windows",
@@ -75,7 +69,6 @@ class AdMisconfigReplay(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             events = self._run(tmp, promoted=True)
             dc = [cfgs for name, cfgs in events if name == "dc01-team105"]
-            # no ADDS re-promotion, but the 4 AD misconfigs DO plant
             self.assertEqual(dc, [["Add User Account", "Elevate User Account",
                                    "Disable System Firewall", "Removing all auditing"]])
 
@@ -88,9 +81,7 @@ class AdMisconfigReplay(unittest.TestCase):
 
 class WindowsPreStop(unittest.TestCase):
     def test_hard_stops_every_team_clone(self):
-    # Deliberate operator call: forced stop + remove, no clean shutdowns —
-    #         the pre-stop covers Linux clones too (their ACPI path just burns minutes
-    #         on a disk that is about to be destroyed).
+    # Deliberate operator call: forced stop + remove, no clean shutdowns — ACPI just burns minutes on a disk about to be destroyed.
         calls = []
 
         def fake_api(method, path, **kwargs):
@@ -113,7 +104,6 @@ class WindowsPreStop(unittest.TestCase):
                  {"name": "web01", "template": "base-ubuntu24.04-fix"}],
                 default_node="node")
         stops = sorted(p for m, p in calls if m == "POST" and "/status/stop" in p)
-        # dc01 (windows) AND web01 (linux) — every team clone, foreign VMs untouched
         self.assertEqual(stops, ["/nodes/node/qemu/1400/status/stop",
                                  "/nodes/node/qemu/1402/status/stop"])
         self.assertIn("Pre-stopped team1-dc01", out.getvalue())

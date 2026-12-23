@@ -1,7 +1,3 @@
-"""Packet-profile compilation + the pin semantics it leans on (score-only, credlist
-twins, packet credentials, domain knob, baseline accounts). Offline — no vulndb,
-no Proxmox, no engine."""
-
 import json
 import sys
 import tempfile
@@ -141,7 +137,6 @@ class Compile(unittest.TestCase):
             self.assertTrue(boxes[0]["unmanaged"])
             self.assertNotIn("packet_os", boxes[1])
             services = json.loads((comp_dir / "box_services.json").read_text())
-            # ports ride the pins as explicit overrides — packet fidelity, not defaults
             self.assertEqual(services["ad01"][0],
                              {"name": "ADDS", "display": "ldap", "port": 389})
             self.assertEqual(services["ad01"][1],
@@ -168,7 +163,6 @@ class Compile(unittest.TestCase):
             self.assertIn("score-only tcp", fidelity)
             self.assertIn("domain-credlist twin", fidelity)
             self.assertIn("## Gaps\n\n- The rehearsal excludes the secondary gateway.", fidelity)
-            # secrets are 0600
             for secret in ("passwords.json", "domain_accounts.json", "box_baseline.json"):
                 self.assertEqual((comp_dir / secret).stat().st_mode & 0o777, 0o600, secret)
 
@@ -211,8 +205,6 @@ class ScoreOnlyAndCredlistPins(unittest.TestCase):
                                  "domain.credlist"})
 
     def test_score_only_pin_defaults_its_slice_port_and_needs_nothing_else(self):
-        # Every slice now carries its own defaults, so a display-only score pin is valid;
-        # the port comes from the slice (tcp -> 1, dns -> 53, ...).
         conf = build_event_conf(CTX, {"ad01": [
             {"name": "score/dns", "score_only": True, "display": "ad-dns"}]})
         ad = next(b for b in conf["box"] if b["name"] == "ad01")
@@ -244,17 +236,14 @@ class ScoreOnlyAndCredlistPins(unittest.TestCase):
                                                    box_username="blueteam")
             cfg = json.loads(Path(path).read_text())
             by_machine = {m["name"]: m for m in cfg["machines"]}
-            # fw01 (unmanaged) absent; score-only pin stripped from ad01
             self.assertNotIn("fw01-team120", by_machine)
             ad = by_machine["ad01-team120"]["configurations"]
-            # score-only stripped (no plant) AND ADDS stripped (domain_ops re-injects
-            # it per team with real vars — DOMAIN_INFRA_CONFIGS)
+            # ADDS is stripped here because domain_ops re-injects it per team with real vars
             self.assertEqual(ad, [])
             self.assertEqual(by_machine["web01-team120"]["configurations"], ["IIS FTP"])
             db = by_machine["db01-team120"]["configurations"]
             self.assertEqual([c["name"] if isinstance(c, dict) else c for c in db],
                              ["local-user"])
-            # write-back preserved the score-only pin for push_event_conf
             written = json.loads((d / "box_services.json").read_text())
             self.assertIn("score_only", written["ad01"][1])
 
@@ -293,9 +282,7 @@ class CatalogCheckFilter(unittest.TestCase):
 
 
     def test_fresh_comp_without_pins_is_skipped(self):
-        # Regression: a brand-new competition has no pin files yet (generate_nakon_config
-        # writes them AFTER the gates), and reading them unconditionally crashed every
-        # fresh deploy with FileNotFoundError.
+        # Pin files are written AFTER the gates, so a fresh comp has none yet
         from infra.gates import catalog_check_paths as _catalog_check_paths
         with tempfile.TemporaryDirectory() as tmp:
             svc, vuln, cleanup = _catalog_check_paths(Path(tmp))
@@ -304,13 +291,8 @@ class CatalogCheckFilter(unittest.TestCase):
             self.assertIsNone(cleanup)
 
 
-
-
-
-
 class ScoreOnlyOverrides(unittest.TestCase):
-    # A score-only pin's path/status/scheme are honored by quotient.setup._pin_overrides;
-    # the compiler used to drop them, emitting a check for a different URL.
+    # path/status/scheme overrides are honored by quotient.setup._pin_overrides, not the compiler
     def test_compile_carries_path_scheme_status_into_event_conf(self):
         svc = {"box": "web01", "name": "Native admin", "port": 8443,
                "pin": "score/web", "path": "/healthz", "scheme": "https",

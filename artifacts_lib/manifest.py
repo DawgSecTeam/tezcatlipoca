@@ -1,5 +1,3 @@
-"""test.json: identity, intent, phases and recorded source paths."""
-
 import json
 from pathlib import Path
 
@@ -27,8 +25,7 @@ def save_manifest(test_path, manifest):
 
 def ensure_test(comp_dir, *, kind, run_id=None, key=None, script=None, label=None,
                 teams=None, boxes=None, endpoint=None, node=None, nodes=None, extra=None):
-    # Idempotent: existing truthy values win, and a folder held by another run id is
-    # refused — that is the guard against two worktrees sharing one folder.
+    # idempotent: existing truthy values win, and a folder held by another run id is refused — that is the guard against two worktrees sharing one folder
     comp_dir = Path(comp_dir)
     key = key or test_key(comp_dir, run_id)
     run_id = run_id if run_id is not None else run_id_from_state(comp_dir)
@@ -90,7 +87,6 @@ def ensure_test(comp_dir, *, kind, run_id=None, key=None, script=None, label=Non
 
 
 def record_phase(test_path, phase, *, t0=None, **fields):
-    # Mirrors the harness's run.json `phase`: both the `phases` list and the scalar are written.
     manifest = load_manifest(test_path)
     manifest.setdefault("phases", []).append({"phase": phase, "at": iso(), "t0": t0})
     manifest["phase"] = phase
@@ -110,8 +106,6 @@ def update_manifest(test_path, **fields):
 
 
 def _absolute(value):
-    # Stored absolute: the manifest outlives the writer's process and is read from a
-    # different CWD (teardown from the repo root, harness from its worktree root).
     if value is None:
         return None
     if isinstance(value, (list, tuple)):
@@ -120,8 +114,7 @@ def _absolute(value):
 
 
 def record_paths(test_path, **paths):
-    # Merged, not replaced: the harness knows the run dir and blue workdirs, teardown
-    # learns the engine capture location; neither may erase the other.
+    # merged, not replaced: the harness knows the run dir and blue workdirs, teardown learns the engine capture location; neither may erase the other
     manifest = load_manifest(test_path)
     known = manifest.setdefault("paths", {})
     for field, value in paths.items():
@@ -132,7 +125,6 @@ def record_paths(test_path, **paths):
 
 
 def resolve_recorded(value, comp_dir):
-    # Older/hand-written manifests can hold relative paths: try CWD, then comp_dir.
     if not value:
         return None
     path = Path(value)

@@ -1,5 +1,3 @@
-"""Golden-set build and template conversion: plant once per box type, convert to a template, link-clone teams from it."""
-
 import json
 import time
 from pathlib import Path
@@ -37,8 +35,7 @@ from estate import config
 
 
 def _await_base_volumes(node, vmid, box_name):
-# Only base-<vmid>-disk-N volumes can back a linked clone and the rename is asynchronous: a
-# template=1 VM still on a plain vm- volume fails at the team clone with PVE 500.
+# Only base-<vmid>-disk-N volumes can back a linked clone and the rename is asynchronous: a template=1 VM still on a plain vm- volume fails at the team clone with PVE 500.
     for _ in range(10):
         cfg = proxmox_api("GET", f"/nodes/{node}/qemu/{vmid}/config")["data"]
         volids = [str(v) for k, v in cfg.items()
@@ -57,16 +54,12 @@ def _await_base_volumes(node, vmid, box_name):
 
 def _build_unbooted_goldens(node, cold, templates, comp_dir, own_set, ownership_tag_str,
                            golden_hashes):
-    # Match this competition's golden tag without run_id so drift rebuilds can reclaim kept goldens.
     reclaim_set = ownership_tags(competition_name(comp_dir), None, GOLDEN_TAG)
     for t in cold:
-        # Resolve BEFORE anything is destroyed: an ambiguous source must refuse the
-        # rebuild, not eat the old golden and then fail to name the new one.
+        # Resolve BEFORE anything is destroyed: an ambiguous source must refuse the rebuild, not eat the old golden and then fail to name the new one.
         src = template_vmid(templates, t["box"]["template"])
         if src is None:
             raise RuntimeError(f"no stopped template named '{t['box']['template']}' on the node")
-        # A clone task that outlived its task-wait leaves only the BASE image's inherited tags, which
-        # the strict guard refuses forever — adopt one on our slot with our clone marker.
         try:
             cfg = proxmox_api("GET", f"/nodes/{node}/qemu/{t['vmid']}/config")["data"]
             raw_tags = str(cfg.get("tags") or "")
@@ -98,8 +91,6 @@ def _build_unbooted_goldens(node, cold, templates, comp_dir, own_set, ownership_
 def _clone_missing_goldens(node, missing, templates, comp_dir, ctx, box_password,
                           ownership_tag_str):
     print(f"  Cloning {len(missing)} golden box(es) from base templates...")
-    # The clone takes PVE's per-datastore lock; without the queue concurrent ranges fought and the
-    # loser died with `can't lock file ... got timeout`. Retry covers a foreign holder.
     for t in missing:
         skipped = False
         src = template_vmid(templates, t["box"]["template"])
@@ -113,8 +104,7 @@ def _clone_missing_goldens(node, missing, templates, comp_dir, ctx, box_password
                     if not locked_cfg.get("lock"):
                         skipped = True
                         break
-                    # An interrupted clone (half-copied disk) is never usable — destroy it, but only if the
-                    # description proves it ours.
+                    # An interrupted clone (half-copied disk) is never usable — destroy it, but only if the description proves it ours.
                     if not marker_in_description(locked_cfg.get("description"),
                                                  competition_name(comp_dir)):
                         raise RuntimeError(
@@ -130,7 +120,6 @@ def _clone_missing_goldens(node, missing, templates, comp_dir, ctx, box_password
                     wait_for_proxmox_task(node, upid, timeout=GOLDEN_CLONE_TIMEOUT)
                     break
                 except RuntimeError as e:
-                    # A loser may leave a half-clone with `lock: clone`, reaped by the interrupted-clone branch above.
                     if "lock file" not in str(e) or attempt == 2:
                         raise
                     print(f"    {t['vm_name']}: golden clone hit datastore lock contention — "
@@ -157,8 +146,6 @@ def _convert_goldens(node, targets, ownership_tag_str, golden_hashes):
         # qm template refuses a VM holding snapshots, so delete-then-convert must stay in one worker.
         if SNAP_BASE in list_snapshots(node, t["vmid"]):
             delete_snapshot(node, t["vmid"], SNAP_BASE)
-        # A conversion that loses the datastore lock fails while STILL leaving `template: 1` and the
-        # volume un-renamed, so read the task's own result.
         with storage_queue_lock(node):
             for attempt in range(3):
                 upid = proxmox_api("POST", f"/nodes/{node}/qemu/{t['vmid']}/template")["data"]
@@ -175,7 +162,6 @@ def _convert_goldens(node, targets, ownership_tag_str, golden_hashes):
                     time.sleep(40 * (attempt + 1))
         _await_base_volumes(node, t["vmid"], t["box"]["name"])
         proxmox_api("PUT", f"/nodes/{node}/qemu/{t['vmid']}/config", data={"tags": ownership_tag_str})
-        # The hash lands on the template description AND the comp's state, for the next deploy's reuse.
         if golden_hashes:
             write_template_hash(node, t["vmid"], golden_hashes[t["box"]["name"]],
                                 extra=f"box={t['box']['name']}")
@@ -190,9 +176,7 @@ def _convert_goldens(node, targets, ownership_tag_str, golden_hashes):
 
 
 def set_fedora_selinux_permissive(targets, ctx):
-# Fedora's qemu-guest-agent domain is confined while SELinux enforces (dnf/systemctl denied),
-# so make the golden permissive before it is sealed. The SSH channel lands unconfined, which
-# is also why this runs before the agent-dependent setup. Debian/Ubuntu are left alone.
+# Fedora's qemu-guest-agent is confined under SELinux enforcing (dnf/systemctl denied): make the golden permissive before sealing; the SSH channel lands unconfined, so this runs before agent-dependent setup.
     fedora = [t for t in targets if "fedora" in t["box"]["template"].lower()]
     if not fedora:
         return
@@ -220,7 +204,6 @@ def set_fedora_selinux_permissive(targets, ctx):
 
 
 def windows_plan_features(comp_dir, box_name):
-    """The Windows features a box needs before its plan's IIS/AD steps run."""
     try:
         services = json.loads((Path(comp_dir) / "box_services.json").read_text())
     except (OSError, ValueError):
@@ -251,8 +234,6 @@ def build_golden_set(node, teams, boxes, ctx, comp_dir, engine_vmid, box_passwor
                 json.loads(golden_config_path.read_text())["machines"])
         return _golden_cfg_cache[0]
 
-    # Coverage keys are slot-qualified: every slot's stage config names its golden machine
-    # identically, so one slot's replant would pop another slot's failure.
     def _coverage_machines(box_names):
         suffix = f"-slot{slot}" if slot else ""
         by_box = {m["name"][:-len("-golden")]: m for m in _golden_cfg()}
@@ -283,7 +264,6 @@ def build_golden_set(node, teams, boxes, ctx, comp_dir, engine_vmid, box_passwor
     if len(converted) == len(targets):
         print(f"  Golden set already converted ({len(converted)} template(s)) — skipping "
               f"build (resume; hash gate passed or rebuild already handled upstream)")
-        # Kept templates carry an earlier run's ownership; re-stamp so teardown recognizes them.
         for t in converted:
             retag_ownership(node, t["vmid"], own_set)
         if coverage:
@@ -306,7 +286,6 @@ def build_golden_set(node, teams, boxes, ctx, comp_dir, engine_vmid, box_passwor
     planted = [t for t in planted if t in booted]
     targets_all, targets = targets, booted
 
-    # Reuse an unconverted golden only if it has the right base, bridge placement, and tz-base snapshot; else re-clone.
     for t in list(planted):
         try:
             cfg = proxmox_api("GET", f"/nodes/{node}/qemu/{t['vmid']}/config")["data"]
@@ -326,8 +305,7 @@ def build_golden_set(node, teams, boxes, ctx, comp_dir, engine_vmid, box_passwor
             why = f"no '{SNAP_BASE}' pre-plant point — a build left half-finished"
         if why:
             print(f"  Golden {t['vm_name']} (vmid {t['vmid']}): {why} — re-cloning")
-            # A clone that died before the tag PUT wears the base image's tags, which the strict
-            # guard refuses forever; there the clone marker in its description is the only proof.
+            # A clone that died before the tag PUT wears the base image's tags, which the strict guard refuses forever; the clone marker in its description is the only proof.
             ours = marker_in_description(cfg.get("description"),
                                          competition_name(comp_dir))
             destroy_vm_if_exists(node, t["vmid"],
@@ -335,8 +313,6 @@ def build_golden_set(node, teams, boxes, ctx, comp_dir, engine_vmid, box_passwor
             planted.remove(t)
             missing.append(t)
 
-    # A golden planted on an unchanged hash does not need it redone; trusted only while SNAP_BASE
-    # exists, so a re-cloned golden is not mistaken for a done one.
     checkpoint_record = golden_plant_checkpoints(comp_dir, run_id) if golden_hashes else {}
     checkpointed = set()
     for t in planted:
@@ -368,7 +344,6 @@ def build_golden_set(node, teams, boxes, ctx, comp_dir, engine_vmid, box_passwor
     windows_targets = [t for t in work if is_windows_template(t["box"]["template"])]
 
     def _boot_win(t):
-        # 1800s: a fresh sysprep-specialize first boot can exceed the 900s default on a loaded node.
         bootstrap_windows_box(node, t["vmid"], t["ip"], t["gateway"], "8.8.8.8", box_password,
                               features=windows_plan_features(comp_dir, t["box"]["name"]),
                               timeout=1800)
@@ -379,14 +354,13 @@ def build_golden_set(node, teams, boxes, ctx, comp_dir, engine_vmid, box_passwor
             raise r
 
     wait_for_boxes_ssh(ctx, work, timeout=300)
-    wait_for_cloud_init(ctx, work, timeout=900)  # first boot's unattended-upgrades; see phases/golden.py
+    wait_for_cloud_init(ctx, work, timeout=900)
     set_fedora_selinux_permissive(linux_targets, ctx)
     setup_ubuntu_auth(linux_targets, ctx)
     if linux_targets:
         print("  Expanding guest root filesystems (LVM layouts need pvresize+lvextend)...")
         expand_guest_root_disks(linux_targets, ctx)
 
-    # Nakon authenticates by PASSWORD and an API clone of a base template has none set.
     box_username = ctx.get("box_username", "ubuntu")
     print(f"  Setting box passwords on golden Linux boxes (nakon authenticates as {box_username})...")
 
@@ -419,17 +393,12 @@ def build_golden_set(node, teams, boxes, ctx, comp_dir, engine_vmid, box_passwor
         take_snapshot(node, t["vmid"], SNAP_BASE,
                       description="tezcatlipoca golden: booted, networked, pre-plant")
 
-    # run_concurrent joins the whole pool before returning, so every box's snapshot exists before
-    # the plant; take_snapshot warns instead of raising, so an escaped exception must propagate.
     snap_results = run_concurrent(work, _snap_base, max_workers=4)
     for _t, r in zip(work, snap_results):
         if isinstance(r, Exception):
             raise r
 
-    # With alpine_services, catalog service steps are EXPECTED to fail on Alpine (vulndb scripts are
-    # apt/dnf/yum-only); the plant runs non-strict and the shim owns those services.
     alpine_shim = compfile_flag(comp_dir / "Compfile", "alpine_services")
-    # An empty plan makes nakon report "no output from the remote plan" per machine.
     if not any(m.get("configurations") for m in _golden_cfg()):
         print("  Golden stage carries no plantable configurations — skipping the "
               "nakon plant; converting pristine goldens")
@@ -451,8 +420,7 @@ def build_golden_set(node, teams, boxes, ctx, comp_dir, engine_vmid, box_passwor
                       f"alpine_services shim owns those (apk/OpenRC)")
             else:
                 raise RuntimeError(f"golden plant had {len(result.failed)} FAILED step(s) — strict mode requires green")
-        # Record BEFORE the shim runs: an alpine-tolerated failure is a real gap on the golden disk,
-        # and the record must survive a shim that then fails the deploy.
+        # Record BEFORE the shim runs: an alpine-tolerated failure is a real gap on the golden disk, and the record must survive a shim that then fails the deploy.
         if coverage:
             coverage(_coverage_machines(t["box"]["name"] for t in work), result)
         if alpine_shim:
@@ -476,7 +444,6 @@ def build_golden_set(node, teams, boxes, ctx, comp_dir, engine_vmid, box_passwor
     for t in targets:
         stop_vm(node, t["vmid"])
 
-    # Record per-box before conversion, so a later failure does not throw this box's plant away.
     if golden_hashes:
         for t in work:
             save_template_hashes(comp_dir, golden_planted={
@@ -488,8 +455,7 @@ def build_golden_set(node, teams, boxes, ctx, comp_dir, engine_vmid, box_passwor
     return {t["box"]["name"]: t["vmid"] for t in targets_all}
 
 
-# Destroy AFTER the linked clones, which depend on the template's base disk. The verdict
-# logic itself is shared with the engine template's destroy.
+# Destroy AFTER the linked clones, which depend on the template's base disk.
 _destroy_template = destroy_role_template
 
 

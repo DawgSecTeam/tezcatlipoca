@@ -1,5 +1,3 @@
-"""GCP estate teardown, leftover sweep, and post-teardown verification."""
-
 from concurrent.futures import ThreadPoolExecutor
 
 from common.constants import GOLDEN_TAG
@@ -115,7 +113,6 @@ def destroy_estate(document, *, full=True, nodes=None, keep_red=False, log=print
 
 
 def sweep_tagged_leftovers(nodes, ownership, keep_templates=False, keep_red=False):
-    """The label-scope net: instances carrying the FULL ownership set a crash left unrecorded."""
     creds = compute.session()
     ours = [i for i in compute.instances(creds)
             if naming.owned(i, ownership.comp, ownership.run_id)]
@@ -132,7 +129,6 @@ def sweep_tagged_leftovers(nodes, ownership, keep_templates=False, keep_red=Fals
 
 
 def standing_owned(comp_name, run_id, full=True):
-    """Post-teardown proof for a gcp run: what still carries its ownership labels."""
     creds = compute.session()
     problems = []
 

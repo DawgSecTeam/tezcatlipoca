@@ -1,14 +1,3 @@
-"""The template builders' bootstrap work goes through the Proxmox API, not node shell.
-
-`tools/build-vyos-provision-template.py` fetched its ISO with a node-side `curl` and
-`tools/build-pfsense-provision-template.py` renamed templates with `qm set`; both needed
-`root@<node>` for work the REST API already does (`download-url`, `PUT .../config`).
-What still uses the node hop is the guest bootstrap channel, and these tests pin that
-line: the ISO and the rename must never shell out again.
-
-Offline; the Proxmox API is scripted and no VM is touched.
-"""
-
 import importlib.util
 import os
 import sys
@@ -38,7 +27,6 @@ def _no_shell(*args, **kwargs):
 
 
 class _Api:
-# Scripted proxmox_api: records calls, answers the two read shapes the tools use.
 
     def __init__(self, iso_content=(), config=None):
         self.calls = []

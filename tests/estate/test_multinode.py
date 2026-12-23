@@ -1,9 +1,3 @@
-"""Multi-node placement, jump rules, slot vmid math, and sync planner — offline.
-
-No live Proxmox: probes are stubbed, placement is computed from fake probe dicts,
-and the sync planner's API reads are patched. The single-node invariant (no
-nodes.json -> single-node fallback) is asserted alongside."""
-
 import contextlib
 import io
 import json
@@ -51,8 +45,6 @@ def _probe(name, ok=True, mem_gib=64, templates=(), collisions=(), running=2,
 
 
 def test_an_occupied_engine_slot_does_not_disqualify_a_satellite_node():
-    # Role-aware placement: the node with a foreign engine in its engine band still hosts
-    # teams; the engine simply goes to the other node.
     records = [_rec("n1"), _rec("n2")]
     probes = {"n1": _probe("n1", templates=[b["template"] for b in BOXES],
                            engine_collisions=[1000]),
@@ -92,11 +84,7 @@ class LoadNodesConfigTest(unittest.TestCase):
                 nodes_config.load_nodes_config(path)
 
 
-    # Two nodes on one token var is the scale8 soak's mid-preflight 401:
-    # activate_placement applies one record's token at a time INTO the env var the
-    # record names, so a shared name means the last write is used for every node —
-    # the satellite authenticated with the engine node's token and 401'd. Distinct
-    # node names here, so this failure can only come from the token check.
+    # Two nodes sharing one token_env name would authenticate with the last write's token; the loader must refuse it.
     def test_shared_token_env_rejected(self):
         with tempfile.TemporaryDirectory() as td:
             path = Path(td) / "nodes.json"
@@ -123,9 +111,6 @@ class PlacementComputeTest(unittest.TestCase):
             team_overrides=overrides, engine_override=engine, probes=probes)
 
     def test_capacity_fill_spreads_by_free_mem(self):
-        # team reservations: 3072 MB each. n1 has room for only 2 teams (max_teams),
-        # so teams 3-4 spill to n2 — the engine lands on the node holding most teams
-        # (tie -> more free RAM -> n1).
         records = [_rec("n1", max_teams=2), _rec("n2")]
         placement = self._compute({
             "n1": _probe("n1", mem_gib=100, templates=["ubuntu-fix", "alpine-fix"]),
@@ -140,7 +125,7 @@ class PlacementComputeTest(unittest.TestCase):
 
     def test_missing_template_blocks_node(self):
         placement = self._compute({
-            "n1": _probe("n1", templates=["ubuntu-fix"]),  # alpine-fix missing
+            "n1": _probe("n1", templates=["ubuntu-fix"]),
             "n2": _probe("n2", templates=["ubuntu-fix", "alpine-fix"]),
         })
         self.assertEqual(set(placement["team_nodes"].values()), {"n2"})
@@ -176,8 +161,8 @@ class PlacementComputeTest(unittest.TestCase):
         sats = placement["satellites"]
         self.assertEqual(len(sats), 1)
         self.assertEqual(sats[0]["name"], "n2")
-        self.assertEqual(sats[0]["jump_mgmt_ip"], "10.0.0.239")  # slot 1 default: walks down from .239, clear of red01
-        self.assertTrue(sats[0]["anchor_identifier"])  # first local team's subnet
+        self.assertEqual(sats[0]["jump_mgmt_ip"], "10.0.0.239")
+        self.assertTrue(sats[0]["anchor_identifier"])
 
 
 
@@ -205,15 +190,13 @@ class RedAddressWriteBack(unittest.TestCase):
                 ip, _unchecked = select_red_ip_for(
                     comp, placement, engine_mgmt_ip="10.0.0.250", comp_tags={"tezcatlipoca"})
             stored = estate_state.EstateState.load(comp).data["placement"]["red01"]
-        self.assertEqual(ip, "10.0.0.241")            # .240 is answered, .241 is free
-        self.assertEqual(stored["ip"], "10.0.0.241")  # the address red01 was created at
+        self.assertEqual(ip, "10.0.0.241")
+        self.assertEqual(stored["ip"], "10.0.0.241")
         self.assertFalse(stored["explicit_ip"])
         self.assertEqual(stored["vmid"], 1470)
 
     def test_a_team_block_over_the_placements_own_bands_is_refused(self):
         placement = self._placement()
-        # engine 1300 with one satellite: slot 1's goldens are 1460..1469, so identifier
-        # 126's block (1460..1469) lands exactly on them.
         with self.assertRaises(SystemExit) as cm:
             placement_record.check_team_blocks(placement, {"team1": {"identifier": "126"}})
         self.assertIn("reserved vmids", str(cm.exception))
@@ -237,9 +220,9 @@ class PlacementRecordTest(unittest.TestCase):
             before = path.read_text()
             back = placement_record.read_placement(comp)
             document = estate_state.EstateState.load(comp)
-            self.assertEqual(path.read_text(), before)   # read is not a write
+            self.assertEqual(path.read_text(), before)
         self.assertEqual(back["version"], 2)
-        self.assertEqual(back["red01"]["vmid"], 2222)          # Compfile wins, as the legacy derivation did
+        self.assertEqual(back["red01"]["vmid"], 2222)
         self.assertEqual(back["golden_vmids"], {"n1": list(range(2150, 2160))})
         self.assertEqual(back["engine_template_vmid"], 2140)
         stored = document.data["placement"]
@@ -399,9 +382,6 @@ COMMIT
 
 class EnumerateTargetsTest(unittest.TestCase):
     def test_the_gcp_box_band_starts_one_host_past_the_engine(self):
-        # gcp's fabric owns .1 and the engine takes .2, so the first box cannot keep the
-        # proxmox plan's .2 — GCE refused it as IP_IN_USE_BY_ANOTHER_RESOURCE (scrim-one-gcp
-        # dc01, live 2026-11-29).
         targets = enumerate_targets(TEAMS, BOXES, default_node="z1", platform="gcp")
         self.assertEqual(targets[0]["ip"], f"192.168.{targets[0]['identifier']}.3")
         proxmox = enumerate_targets(TEAMS, BOXES, default_node="n1")
@@ -420,12 +400,7 @@ class EnumerateTargetsTest(unittest.TestCase):
         self.assertEqual(slots["team2"], 1)
 
 
-# Routed red -> satellite teams (a scale soak caught it): red01 sat on its own segment
-# (10.200.0.0/24) with the engine as its gateway, and the jump's FORWARD policy is DROP
-# with accepts only for the engine and team egress, so red's source matched nothing —
-# all 15 cred_sprays + 2 db_attacks against satellite teams failed "unreachable over
-# SSH", 0 footholds, and half the range was never attackable. `TEZ_RED_SEGMENT` adds the
-# path; empty must stay a no-op.
+# Without a red_segment route, red01's segment matches no FORWARD accept (policy DROP) and satellite teams are unreachable from red; empty must stay a no-op.
 class RedSegmentRulesTest(unittest.TestCase):
 
     RED = "10.200.0.0/24"
@@ -441,16 +416,13 @@ class RedSegmentRulesTest(unittest.TestCase):
 
 
     def test_red_is_snat_to_the_team_gateway(self):
-        # Boxes trust SSH only from 192.168.<id>.1, so red must arrive as the gateway
-        # or it gets refused even with the FORWARD accept in place.
         rules = self.rules()
         for t in (103, 104):
             self.assertIn(f"-A POSTROUTING -s {self.RED} -d 192.168.{t}.0/24 "
                           f"-j SNAT --to-source 192.168.{t}.1", rules)
 
     def test_red_snat_precedes_team_egress_masquerade(self):
-        # nat POSTROUTING is first-match: if the team-egress MASQUERADE won, red's own
-        # source would be rewritten twice and arrive as the jump's mgmt address.
+        # nat POSTROUTING is first-match: the red SNAT must precede the team-egress MASQUERADE or red's source is rewritten twice.
         lines = self.rules().splitlines()
         red_snat = lines.index(f"-A POSTROUTING -s {self.RED} -d 192.168.103.0/24 "
                                f"-j SNAT --to-source 192.168.103.1")
@@ -466,24 +438,13 @@ class RedSegmentRulesTest(unittest.TestCase):
 
 
     def test_mss_is_clamped_towards_red_and_the_engine(self):
-        # This VM is the first routed hop between two /24s; without the clamp a path
-        # MTU below 1500 black-holes large replies (the soak's SSH failures rode the
-        # same hop as its successful MySQL probes).
         rules = self.rules()
         for zone in ("10.0.0.0/24", self.RED):
             self.assertIn(f"-A FORWARD -s {zone} -d 192.168.103.0/24 -p tcp "
                           f"--tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu", rules)
 
 
-# The satellite jumps route the one red segment (common.constants): no env knob.
 class ActivationProjectsBackToEnv(unittest.TestCase):
-    """activate_placement moves the process by mutating the CONFIG, not os.environ.
-
-    A teardown caller snapshots os.environ before activation and hands that dict to the steps
-    and to bad-auto's subprocess. Copying os.environ back is now a no-op, which silently sent
-    a multi-node teardown at the profile's host (the wrong-PVE bug). The identity
-    must come from the config.
-    """
 
     def test_proxmox_env_carries_the_activated_identity(self):
         from estate import config
@@ -500,16 +461,12 @@ class ActivationProjectsBackToEnv(unittest.TestCase):
                 env = config.proxmox_env()
             finally:
                 placement_record.deactivate_placement(restore)
-        # The placement's node, not the profile's: this is what a stale os.environ copy got wrong.
         self.assertEqual(env["TEZ_PROXMOX_NODE"], "pve-a")
         self.assertEqual(env["TEZ_PROXMOX_API_TOKEN"], "t1")
 
 
 class MultinodePreflightResumeTest(unittest.TestCase):
     def test_in_path_firewall_refused_on_satellite_teams(self):
-        # The jump VM impersonates 192.168.<id>.1 on each satellite; an in-path
-        # firewall there would fight it for the gateway address. Refusal fires before
-        # any API call, so no stubbing is needed.
         from multinode.nodes_config import PLACEMENT_VERSION
         placement = {
             "version": PLACEMENT_VERSION, "engine_node": "n1", "engine_vmid": 1000,
@@ -541,9 +498,6 @@ class MultinodePreflightResumeTest(unittest.TestCase):
         }
         boxes = [{"name": "web01", "template": "ubuntu-fix", "memory_mb": 512}]
         teams = TEAMS
-        # Colliding VMs on n2 would fatal under check_free=True; must pass on resume.
-        # proxmox_api is stubbed because the template preflight reads each template's
-        # config for the cloud-init gate (test_template_cloudinit covers that gate).
         with patch.dict(os.environ, {"TOK_N1": "t", "TOK_N2": "t"}), \
                 patch.object(placement_record, "record_of", side_effect=lambda pl, n: _rec(n)), \
                 patch.object(placement_record, "teams_on_node",

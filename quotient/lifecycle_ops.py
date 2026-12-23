@@ -1,10 +1,3 @@
-"""Competition lifecycle: start / freeze / resume / end / status, over the Quotient API.
-
-`competition-ops.py` is the CLI over this; `run-schedule.py` calls the same functions, so the
-two drivers cannot disagree about the account they use, what counts as "already in that
-state", or whether injects are created.
-"""
-
 import json
 import sys
 from datetime import datetime, timedelta, timezone
@@ -67,9 +60,7 @@ def utc_now_rfc3339():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-# Anchors inject windows at the recorded T0: `resolve_inject_times` uses the caller's wall
-# clock, so a start re-run after a crash (or a --hold-start deploy that deferred them) would
-# slide every window by the repair delay.
+# Anchors inject windows at the recorded T0: using the caller's wall clock would slide every window by the repair delay on a start re-run after a crash.
 def resolve_inject_times_at(injects, t0):
     try:
         base = datetime.strptime(t0, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
@@ -88,10 +79,7 @@ def resolve_inject_times_at(injects, t0):
     return injects
 
 
-# Releases red for a start/resume; returns 1 if it cannot prove red is attacking. The live
-# unit, not the state flag, decides whether a release is needed (a crash between the start and
-# the flag write leaves the two out of sync), and a deployed-but-stopped red is re-armed even
-# when the flag was lost.
+# The live unit, not the state flag, decides whether a release is needed (a crash between the start and the flag write leaves the two out of sync); returns 1 when red cannot be proven attacking.
 def release_held_red(state, label="START"):
     red_ip = (state.get("red") or {}).get("red_ip")
     armed = bool(state.get("red_loop_held") or state.get("red_deployed"))
@@ -132,7 +120,6 @@ def release_held_red(state, label="START"):
 
 
 def start_engine_clock(comp_dir, engine_ip=None):
-    """Idempotently flip the scoring engine from preflight to scored rounds."""
     return cmd_start(SimpleNamespace(engine_ip=engine_ip, scoring_password=None), comp_dir)
 
 
@@ -158,7 +145,6 @@ def _pause_all_vms(comp_dir):
     return providers.resolve(platform).pause_estate(document)
 
 
-# Holds every red service and returns 0 only when the hold is proven; a failure is an error.
 def _pause_red(comp_dir, state, label="FREEZE"):
     red_ip = (state.get("red") or {}).get("red_ip")
     if not red_ip:
@@ -174,7 +160,6 @@ def _pause_red(comp_dir, state, label="FREEZE"):
     key = str(ssh_key_path())
     rc = 0
     try:
-        # hold_unit verifies the live unit (not the state flag) is down before returning.
         tlaloc_ops.hold_unit(key, red_ip)
         state["red_loop_held"] = True
         state.pop("red_hold_failed", None)
@@ -220,9 +205,6 @@ def cmd_start(args, comp_dir):
     eng = engine_status(session, base_url)
     rc = 0
 
-    # Implants deploy with the event: the deploy left the range prepared but not armed, so
-    # nothing is compromised and no beacon exists until here. Before the clock, so T0 opens
-    # on a range red already owns.
     if state.get("red_staged") and not state.get("red_deployed"):
         from estate.config import ssh_key_path
         from red import tlaloc_ops
@@ -238,13 +220,10 @@ def cmd_start(args, comp_dir):
     if eng.get("competition_started"):
         print("  Competition clock already started.")
         if not state.get("t0"):
-            # The clock started before T0 was recorded (a state from older code): record it
-            # now and reuse it, so a later re-run does not drift the inject windows.
             state["t0"] = utc_now_rfc3339()
             _persist_state(comp_dir, state)
     else:
-        # T0 is the inject anchor; persist it before the clock POST so a crash right after the
-        # POST re-runs `start` against the same T0 instead of sliding every inject window.
+        # T0 is the inject anchor; persist it before the clock POST so a crash right after the POST re-runs start against the same T0 instead of sliding every inject window.
         state["t0"] = utc_now_rfc3339()
         _persist_state(comp_dir, state)
         r = session.post(f"{base_url}/api/competition/start", json={"started": True}, timeout=10)
@@ -256,7 +235,6 @@ def cmd_start(args, comp_dir):
     else:
         r = session.post(f"{base_url}/api/engine/pause", json={"pause": False}, timeout=10)
         if r.status_code >= 400 and engine_status(session, base_url).get("running"):
-            # Engine 400s a stale transition — it unpaused between GET and POST; the re-GET proves the wanted state.
             print("  Engine unpaused concurrently — treating as done.")
         else:
             r.raise_for_status()
@@ -295,7 +273,6 @@ def cmd_start(args, comp_dir):
 def _apply_engine_pause(session, base_url, pause):
     r = session.post(f"{base_url}/api/engine/pause", json={"pause": pause}, timeout=10)
     if r.status_code >= 400:
-        # 400 on a toggle = the engine refusing a stale transition; confirm the state before failing.
         running = bool(engine_status(session, base_url).get("running"))
         if running != (not pause):
             r.raise_for_status()
@@ -314,12 +291,11 @@ def cmd_freeze(args, comp_dir, pause):
     base_url = engine_base(args, comp_dir)
     session = login(base_url, scoring_password(args, state, comp_dir))
     if pause:
-        # Red first, then the engine: a crash window must never leave red attacking a range
-        # that scores nothing, and a failed hold aborts the freeze instead of freezing blind.
+        # Red first, then the engine: a crash window must never leave red attacking a range that scores nothing, and a failed hold aborts the freeze instead of freezing blind.
         recorded = estate_state.state_path(comp_dir).exists()
         red_rc = _pause_red(comp_dir, state, label="FREEZE")
         if recorded:
-            _persist_state(comp_dir, state)  # the hold outcome survives a crash before the pause
+            _persist_state(comp_dir, state)
         if red_rc:
             print("  ERROR: freeze aborted — red could not be held, so the engine was left "
                   "scoring (not frozen). Re-run freeze to retry the hold.")
@@ -345,8 +321,7 @@ def _finish_end(comp_dir, state):
     try:
         _pause_all_vms(comp_dir)
     except (Exception, SystemExit) as e:                     # noqa: BLE001
-        # `ending` lets a re-run finish without logging in to a VM already suspended by the
-        # first attempt. `ended` remains unproven until every owned VM is paused.
+        # `ending` lets a re-run finish without logging in to an already-suspended VM; `ended` stays unproven until every owned VM is paused.
         state["ending"] = True
         state.pop("ended", None)
         state["engine_unpaused"] = False
@@ -367,21 +342,16 @@ def cmd_end(args, comp_dir):
         return _finish_end(comp_dir, state)
     base_url = engine_base(args, comp_dir)
     session = login(base_url, scoring_password(args, state, comp_dir))
-    # Whether the engine was already paused decides what a failed end_event means on a re-run:
-    # Quotient 400s the stale pause POST, which is a completed end, not "still scoring".
     try:
         already_paused = engine_status(session, base_url).get("running") is False
     except requests.RequestException:
-        already_paused = False              # unprovable: any failure below stays fail-closed
-    # Red first: an `end` must never leave red attacking while the clock is frozen, and a
-    # failed hold must block `ended` rather than be a warning. A re-run always retries it.
+        already_paused = False
     red_rc = _pause_red(comp_dir, state, label="END")
-    _persist_state(comp_dir, state)         # the hold outcome survives a crash before the pause
+    _persist_state(comp_dir, state)
     if red_rc:
         print("  ERROR: end aborted — red could not be held, so the engine was left scoring "
               "and `ended` was not recorded. Re-run end to retry the hold.")
         return 1
-    # end_event captures the scoreboard BEFORE pausing — a paused engine still answers the capture APIs.
     rc = end_event(base_url, session, comp_dir)
     if rc != 0:
         if not already_paused:
@@ -389,8 +359,7 @@ def cmd_end(args, comp_dir):
                   "scoreboard capture may be incomplete; `ended` NOT recorded. Re-run end.")
             return 1
         print("  END: the engine was already paused — treating this re-run as the repair.")
-    # The VM pause is a separate retryable step: once the scoring engine itself is suspended,
-    # a re-run must not need its API to finish pausing the rest of the range.
+    # The VM pause is a separate retryable step: once the engine itself is suspended, a re-run must not need its API to finish pausing the range.
     state["ending"] = True
     state["engine_unpaused"] = False
     _persist_state(comp_dir, state)

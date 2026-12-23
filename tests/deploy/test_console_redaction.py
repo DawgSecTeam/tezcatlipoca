@@ -1,10 +1,4 @@
-"""F-056 (engine side): the live banner must redact credentials when captured.
-
-The dashboard persists a run's stdout to run.log and serves it, so a banner that prints every
-team/box/admin password discloses the range. `TEZ_REDACT_CONSOLE` (set by the dashboard for
-captured runs) keeps the operator-facing banner but not the values; unset keeps the old output.
-"""
-
+# The dashboard persists and serves run stdout, so the live banner must redact credential values (TEZ_REDACT_CONSOLE).
 import contextlib
 import io
 import os
@@ -53,7 +47,6 @@ class RedactedBanner(unittest.TestCase):
         text = _summary(TEZ_REDACT_CONSOLE="1")
         for name, value in SECRETS.items():
             self.assertNotIn(value, text, f"{name} password printed under redaction")
-        # The banner is still operator-usable: labels and the saved 0600 file are named.
         self.assertIn("is live", text)
         self.assertIn("credentials.txt, mode 0600", text)
         self.assertIn("Admin login:   admin / <redacted>", text)
@@ -67,7 +60,6 @@ class RedactedBanner(unittest.TestCase):
             self.assertIn(value, text)
 
     def test_empty_value_does_not_enable_redaction(self):
-        # Same convention as the rest of the TEZ_* surface: an empty value is "not set".
         text = _summary(TEZ_REDACT_CONSOLE="")
         self.assertIn(SECRETS["admin"], text)
 

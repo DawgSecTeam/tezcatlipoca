@@ -1,13 +1,3 @@
-"""The LLM endpoint table: a public API is never driven as an operator-side llama.cpp.
-
-The string test (`"openrouter" not in base_url`) treated every non-cloud host — a keyed public
-API included — as operator-side: blue's opencode.jsonc carried the literal string `local` as
-its apiKey (401 on every cycle), red took the slow-local profile, red_tunnel opened a reverse
-forward onto the endpoint's TLS port, a missing key degraded to `local`, and `check_red_llm`
-required exactly HTTP 200 from an unauthenticated probe (401 on a keyed API) so the run aborted
-pre-T0. These tests pin the table's classification instead.
-"""
-
 import json
 import os
 import tempfile
@@ -56,8 +46,6 @@ class ApiKey(unittest.TestCase):
         self.assertIn("{API_KEY_FIELD}", blue_helpers.OPENCODE_PROJECT_CFG)
 
     def test_an_operator_entry_that_declares_a_key_env_reads_it(self):
-        # The local litellm serves qwen behind a key on an operator-side entry; treating
-        # "operator" as "no key" sent the literal "local" bearer on every blue cycle.
         with mock.patch.dict(os.environ, {"TEZ_LITELLM_API_KEY": "sk-local"}, clear=True):
             self.assertEqual(endpoints.api_key(LOCAL_GATEWAY), "sk-local")
             self.assertEqual(endpoints.key_env_name(LOCAL_GATEWAY), "TEZ_LITELLM_API_KEY")
@@ -80,7 +68,6 @@ class ApiKey(unittest.TestCase):
             self.assertEqual(endpoints.key_env_name(LLAMA), "")
 
 
-
 class RedProfileAndTunnel(unittest.TestCase):
 
     def _args(self, **kw):
@@ -93,7 +80,7 @@ class RedProfileAndTunnel(unittest.TestCase):
         llm = red_stage.red_llm_config(self._args())
         self.assertEqual(llm["base_url"], DEEPSEEK)
         self.assertEqual(llm["model"], "deepseek-flash")
-        self.assertFalse(llm["enabled"])  # CLEF decides; no free-form arbiter
+        self.assertFalse(llm["enabled"])
         self.assertEqual(llm["timeout_sec"], 240)
         self.assertEqual(llm["api_key_env"], "TLALOC_LLM_API_KEY")
 
@@ -128,7 +115,6 @@ class RedReachabilityGate(unittest.TestCase):
 
 
 class RedSegmentEgress(unittest.TestCase):
-    """red must be able to dial a public endpoint itself (no tunnel can carry TLS)."""
 
     RED = "10.200.0.0/24"
 
@@ -150,9 +136,7 @@ class RedSegmentEgress(unittest.TestCase):
         self.assertLess(team_snat, wan)
 
 
-
 class BlueModelPreflight(unittest.TestCase):
-    """The gateway's own ids are not the backends' names: a mismatch is an empty room at T0."""
 
     class _Response:
         def __init__(self, ids):

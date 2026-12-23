@@ -1,5 +1,3 @@
-"""Subcommands that change a test folder or talk to the estate: verify, collect, archive."""
-
 import sys
 from pathlib import Path
 
@@ -37,8 +35,6 @@ def cmd_verify(args):
     try:
         sealed = ao.seal_test(path, author=args.author, force=args.force)
     except RuntimeError as e:
-        # seal_test's refusal (unfilled TODOs, missing REPORT.md): the operator fills or waives
-        # with --force; an OSError below is just the filesystem saying no.
         print(f"SEAL REFUSED: {e}", file=sys.stderr)
         return EXIT_FINDINGS
     except OSError as e:
@@ -48,7 +44,6 @@ def cmd_verify(args):
     print(f"  SEALED      : writeup done by {show(sealed.get('author'))} "
           f"(recorded in {ao.MANIFEST_NAME})")
     if sealed.get("archived"):
-        # seal_test auto-refreshes the durable copy when this checkout is a linked worktree
         print(f"  archived    : {sealed['archived']} (the archive no longer holds a skeleton)")
     print(f"  post-seal   : {post.get('checked', 0)} file(s) re-hashed, "
           f"{len(post.get('problems') or [])} problem(s)")
@@ -87,8 +82,6 @@ def cmd_collect(args):
     try:
         collection = ao.collect(path, targets, dry_run=args.dry_run)
     except RuntimeError as e:
-        # route-without-transport is refused as a wiring bug by artifacts_ops, unlike
-        # per-file statuses
         return error(f"collection could not run: {e}", EXIT_FINDINGS)
     except OSError as e:
         return error(f"collection started but could not write into {path}: {e}", EXIT_FINDINGS)

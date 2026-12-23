@@ -1,5 +1,3 @@
-"""Written per-competition inputs: the team roster with its passwords, and the resolved SSH key path."""
-
 import json
 import os
 
@@ -11,10 +9,7 @@ from estate import config
 
 
 def engine_mgmt_ip_from_env(override=None):
-# Static by default: DHCP engines drifted mid-event; empty restores DHCP. The _IS_DEFAULT
-# marker stops this export from satisfying the preflight's "explicitly set" hatch — reading
-# a default as an operator choice killed a deploy. `override` beats env and the node
-# catalog: concurrent ranges on one node cannot share a management address.
+# Static by default: DHCP engines drifted mid-event (empty restores DHCP); the _IS_DEFAULT marker stops this export satisfying preflight's "explicitly set" hatch (reading a default as an operator choice killed a deploy); `override` beats env and the node catalog — concurrent ranges on one node cannot share a management address.
     if override:
         config.active().activate({"engine.mgmt_ip": override})
         return override
@@ -32,13 +27,10 @@ def build_estate_inputs(ctx, comp_dir):
         for team_key, team_data in ctx.teams.items()})
     write_text_atomic(comp_dir / "teams.json", teams_json)
     ctx.ssh_key_abs = str(config.ssh_key_path())
-    # Ensure mgmt_gw is populated even when mgmt_ip is explicit; PVE rejects ipconfig0 with empty gw=.
     if not config.active().engine.mgmt_gw:
         config.active().activate({"engine.mgmt_gw": DEFAULT_ENGINE_MGMT_GW})
-    # A context built by hand (tests, recovery paths) may not carry its comp dir yet.
     ctx.comp_dir = ctx.comp_dir or comp_dir
     document = ctx.document()
-    # teardown/verify/redeploy read host and engine coordinates from this section, not env.
     cfg = config.active()
     platform = getattr(ctx, "platform", "") or "proxmox"
     if platform == "gcp":

@@ -1,5 +1,3 @@
-"""Windows execution idioms — ONE owner."""
-
 import base64
 
 _PS_PREFIX = "powershell -NoProfile -NonInteractive "
@@ -21,8 +19,7 @@ def assert_shippable(line):
 
 
 def wrap(line):
-    # DefaultShell on the base-windows-server template is cmd.exe: the wrap is
-    # double-quoted, so a wrapped line must carry no double quote — ps() otherwise
+    # DefaultShell on the base-windows-server template is cmd.exe: the wrap is double-quoted, so a wrapped line must carry no double quote.
     assert_shippable(line)
     return _PS_PREFIX + f'-Command "{line}"'
 
@@ -33,5 +30,4 @@ def ps(script):
 
 
 def ps_line(line):
-    """Alias for the legacy single-line style; prefer ps()."""
     return wrap(line)

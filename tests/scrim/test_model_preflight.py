@@ -1,10 +1,3 @@
-"""F-076 — the scrim's model preflight must fail closed and probe the RED model too.
-
-Before: an unreadable /models only warned, a 200 with `data: []` passed, and the red model
-was never probed — so an unreachable endpoint or bad red model id staged the whole event and
-only surfaced mid-run. An unverified endpoint is now a refusal.
-"""
-
 import io
 import json
 import sys

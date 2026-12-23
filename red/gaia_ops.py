@@ -1,5 +1,3 @@
-"""Mythic C2 via Gaia — the competition's C2 box, installed before T0."""
-
 import contextlib
 import fcntl
 import os
@@ -11,7 +9,6 @@ from pathlib import Path
 from common.utils import compfile_value, local_python, record_degradation
 
 GAIA_REPO = "https://github.com/winterknight1337/Gaia"
-# A moving branch, not a pin: the step records the resolved revision it validated
 GAIA_REF = "main"
 DEFAULT_GAIA_PATH = "~/gaia"
 
@@ -23,14 +20,11 @@ PASSWORD_ENV = "TLALOC_MYTHIC_PASSWORD"
 # 0600 root; tlaloc.service reads it via EnvironmentFile — no secret in the pushed config
 ENV_FILE = "/etc/tlaloc/c2.env"
 
-INSTALL_TIMEOUT = 5400          # apt + docker + Mythic images: tens of minutes
+INSTALL_TIMEOUT = 5400
 SHORT_TIMEOUT = 300
-# right after install the web UI can be up but not yet serving JSON; a transient
-# non-JSON reply is not a broken C2, so retry before calling it one
 AUTH_ATTEMPTS = 4
 AUTH_RETRY_SECONDS = 30
-# Mythic's nginx starts last and may restart while upstreams settle; connection refusals
-# during that window must not spend the auth retry budget.
+# Mythic's nginx starts last and may restart while upstreams settle; connection refusals during that window must not spend the auth retry budget.
 MYTHIC_CONNECT_GRACE = 900
 MYTHIC_CONNECT_RETRY_SECONDS = 10
 
@@ -42,13 +36,11 @@ def gaia_path():
 
 
 def venv_python(path):
-    """Gaia's pins (mythic SDK, aiohttp) live in its venv, not on the engine interpreter."""
     candidate = Path(path) / ".venv" / "bin" / "python"
     return str(candidate) if candidate.exists() else local_python()
 
 
 def gaia_argv(path, *args):
-    """gaia.py reads its .env relative to CWD, so every caller sets cwd=<checkout>."""
     return [venv_python(path), str(Path(path) / "gaia.py"), *args]
 
 
@@ -64,7 +56,6 @@ def setup_argv(path, requirements=None):
 
 
 def normalize_requirements(path):
-    """Upstream ships requirements.txt as UTF-16, which pip misreads."""
     path = Path(path)
     try:
         raw = path.read_bytes()
@@ -94,7 +85,6 @@ def install_argv(path, server, user, key=None, port=22, updates=True, deps=True,
 
 
 def auth_argv(path, server, user=MYTHIC_ADMIN, port=MYTHIC_WEB_PORT):
-    """-p is a PROMPT: the password arrives on stdin. No -k: in this Gaia it means ssl=False, but Mythic serves TLS."""
     return gaia_argv(path, "auth", "-S", str(server), "-P", str(int(port)),
                      "-u", str(user), "-p")
 
@@ -142,7 +132,6 @@ def parse_admin_password(text):
 
 
 def box_admin_password(box_ip, ssh_user, ssh_key, *, runner=None, timeout=60):
-    """Mythic hashes its password in the DB: a re-run rewrites .env and the handoff file but cannot change an existing user."""
     if not box_ip or not ssh_key:
         return None
     argv = ["ssh", "-i", str(ssh_key), "-o", "StrictHostKeyChecking=no",
@@ -197,7 +186,6 @@ def env_file_body(password, host=None, port=MYTHIC_WEB_PORT, user=AGENT_USER):
 
 
 def callback_port_for(comp_dir, default=None):
-    """The range DNATs port-for-port, so gateway and profile ports must match."""
     comp = Path(comp_dir) / "Compfile"
     explicit = str(compfile_value(comp, "red.c2_callback_port", "") or "").strip()
     if explicit.isdigit():
@@ -219,7 +207,6 @@ def c2_box_for(comp_dir, default_ip=None):
 
 
 def callback_url(host, port=None):
-    """Mythic profiles take the port in its own parameter: never bake it into the host string."""
     host = str(host or "").strip()
     if not host:
         return None
@@ -315,7 +302,6 @@ def gaia_lock_path(box_ip):
 
 @contextlib.contextmanager
 def mythic_lock(box_ip):
-    """Serialize one C2 box's install/configure sequence across processes."""
     path = gaia_lock_path(box_ip)
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "a+") as handle:
@@ -327,8 +313,6 @@ def mythic_lock(box_ip):
 
 
 def _not_serving_yet(proc):
-    """True when auth failed because the C2 API was not listening yet, not because the password
-    was rejected: the stack is coming up, so the retry budget does not apply."""
     text = (getattr(proc, "stderr", "") or "") + (getattr(proc, "stdout", "") or "")
     return ("Cannot connect" in text or "ClientConnectorError" in text
             or "Connection refused" in text)
@@ -383,8 +367,6 @@ def prepare_mythic(comp_dir, *, box_ip, ssh_user, ssh_key, runner=None,
         except OSError:
             file_password = None
 
-        # The handoff file lands on THIS host, so after an install re-run it can be
-        # stale while the box's /opt/Mythic/.env still returns 200 at /auth.
         candidates = []
         if file_password:
             candidates.append(("mythic_admin_creds.txt", file_password))
@@ -397,8 +379,7 @@ def prepare_mythic(comp_dir, *, box_ip, ssh_user, ssh_key, runner=None,
                 "MYTHIC_ADMIN_PASSWORD")
             return result
 
-        # AUTH FIRST: user/operation create ride the API key auth writes into Gaia's
-        # .env; run either earlier and Gaia prints its auth usage and exits non-zero.
+        # AUTH FIRST: user/operation create ride the API key auth writes into Gaia's .env; run either earlier and Gaia prints its auth usage and exits non-zero.
         authed_with = None
         for source, candidate in candidates:
             attempt = 0
@@ -410,8 +391,6 @@ def prepare_mythic(comp_dir, *, box_ip, ssh_user, ssh_key, runner=None,
                     authed_with = (source, candidate)
                     break
                 if _not_serving_yet(proc) and time.time() < grace_until:
-                    # The install returned before :7443 served; wait the stack out rather than
-                    # reading a starting nginx as four rejected passwords.
                     time.sleep(MYTHIC_CONNECT_RETRY_SECONDS)
                     continue
                 attempt += 1
@@ -427,20 +406,16 @@ def prepare_mythic(comp_dir, *, box_ip, ssh_user, ssh_key, runner=None,
             result["admin_password"] = authed_with[1]
             if authed_with[0] != "mythic_admin_creds.txt":
                 result["password_source"] = authed_with[0]
-                # Do not hand the organizer a password the C2 rejects.
                 if rewrite_admin_password(creds, authed_with[1]) and log:
                     log(f"  mythic      : admin password came from {authed_with[0]} — "
                         f"mythic_admin_creds.txt corrected")
 
-        # Re-running `user create` for an account that already exists is not an
-        # error, so the return code is not checked here.
         proc = runner(user_argv(path, [agent_user]), cwd=cwd, timeout=SHORT_TIMEOUT,
                       input="")
         result["reached"].append("user")
         result["gaia_output"]["user"] = _tail(proc, 300)
         agent_password = _password_from_creds(getattr(proc, "stdout", ""), agent_user)
-        # Gaia rotates this password every run, so no password = failed step; c2-prep
-        # and the agent authenticate with it — an admin stand-in 403s at /auth.
+        # Gaia rotates this password every run, so no password = failed step; c2-prep and the agent authenticate with it — an admin stand-in 403s at /auth.
         if not agent_password:
             result["degradations"].append(
                 f"gaia user create returned no password for {agent_user}: {_tail(proc)}")
@@ -452,7 +427,6 @@ def prepare_mythic(comp_dir, *, box_ip, ssh_user, ssh_key, runner=None,
         if getattr(proc, "returncode", 1) != 0:
             result["degradations"].append(f"gaia operation create: {_tail(proc)}")
 
-        # An operator outside its operation gets a Hasura schema without the action fields.
         proc = runner(assign_argv(path, name, [agent_user]), cwd=cwd,
                       timeout=SHORT_TIMEOUT)
         result["reached"].append("assign")
@@ -465,7 +439,6 @@ def prepare_mythic(comp_dir, *, box_ip, ssh_user, ssh_key, runner=None,
     result["c2"] = tlaloc_c2_block(comp_dir, server=box_ip, operation=name,
                                    callback_host=callback_host,
                                    callback_port=callback_port, user=agent_user)
-    # the agent posts /auth with its OWN account's password, else the admin's (never logged)
     result["env"] = env_file_body(agent_password or result.get("admin_password"), host=box_ip,
                                  user=agent_user)
     result["environment"] = _environment(sshd=True, mythic=True)
@@ -505,7 +478,6 @@ def degrade(result, where):
 
 
 def apply_c2_to_config(config_path, c2_block):
-    """The deploy renders the config first and pushes later, so the Mythic step must merge into that same file."""
     import yaml
     path = Path(config_path)
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
@@ -556,7 +528,6 @@ def _in_path_firewall(comp_dir):
         boxes = json.loads((Path(comp_dir) / "boxes.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
-    # boxes.json is a list of box records; accept the older name-keyed object too.
     if isinstance(boxes, dict):
         boxes = boxes.values()
     return any(box.get("in_path") for box in boxes if isinstance(box, dict))

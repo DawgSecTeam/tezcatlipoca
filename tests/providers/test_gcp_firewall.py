@@ -1,5 +1,3 @@
-"""GCP firewall rules are port-scoped for teams and the ops ingress cannot be world-open."""
-
 import sys
 import unittest
 from pathlib import Path

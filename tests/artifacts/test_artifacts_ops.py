@@ -1,10 +1,3 @@
-"""Per-run test artifacts (artifacts_lib/artifacts_ops.py): the collector that runs at teardown.
-
-The collector's whole job is to be honest about absence, so most of these tests pin which
-status a missing thing gets and that a re-run does not destroy what the first run proved.
-Offline; the transport is injected.
-"""
-
 import json
 import os
 from types import SimpleNamespace
@@ -20,8 +13,6 @@ sys.path.insert(0, str(_REPO))
 from artifacts_lib import artifacts_ops as ao
 from estate import state as estate_state
 
-# the red artifacts are pulled from the sudo-staged copies (/tmp/ba): the originals are
-# 0600 root, and one unreadable file must not mark the whole target unreachable
 RED_REPORT = "/tmp/ba/report.md"
 
 
@@ -195,7 +186,6 @@ class TestCollect(unittest.TestCase):
 
 
     def test_unreachable_target_is_not_probed_for_every_remaining_file(self):
-    # A dead red01 must not cost four more connection timeouts inside a teardown.
         collection = ao.collect(self.path, self.targets,
                                 transport=fake_transport({}, unreachable=True))
         statuses = [i["status"] for i in collection["targets"][0]["files"]]
@@ -212,8 +202,6 @@ class TestWarningsAndStubs(unittest.TestCase):
 
 
     def test_a_synthesized_blue_narrative_reaches_the_canonical_document(self):
-        # Blue is present but every cycle timed out, so blue wrote no REPORT.md; the harness's
-        # narrative must still land as BLUE-TEAM.md and clear the missing-canonical guard.
         from scrim import blue_agent
         ao.update_manifest(self.path, agents={"red": {"present": False},
                                               "blue": {"present": True, "teams": 1}})
@@ -236,8 +224,6 @@ class TestWarningsAndStubs(unittest.TestCase):
 
 
     def test_an_uncollected_report_is_not_called_absent(self):
-    # The source is still out there: saying "absent" would claim a box nobody asked. The
-    #         stub must name the command that fixes it.
         ao.update_manifest(self.path, agents={"red": {"present": False},
                                               "blue": {"present": True, "teams": 1}})
         workdir = Path(self.tmp.name) / "blue-team1"
@@ -250,8 +236,6 @@ class TestWarningsAndStubs(unittest.TestCase):
         self.assertIn("test-artifacts.py collect", text)
 
     def test_a_wholesale_target_failure_is_not_reported_as_absent(self):
-    # red01 with no recorded address is never probed, so no per-file record exists —
-    #         calling that "absent" would claim a box that was never asked.
         ao.update_manifest(self.path, agents={"red": {"present": True, "ssh": {}},
                                               "blue": {"present": False}})
         targets = [{"name": "red01", "route": "scp-jump", "kind": "remote", "ssh": {},
@@ -285,8 +269,6 @@ class TestReportAndSeal(unittest.TestCase):
         self.assertEqual(report.read_text(), "# my careful write-up\n")
 
     def test_a_report_filed_after_collection_reads_as_present(self):
-    # red_link files a late report into the folder after the collector wrote collection.json;
-    #         asking the collection alone told the operator "RED-TEAM.md (absent)" beside afile
         ao.update_manifest(self.path, agents={"red": {"present": True},
                                               "blue": {"present": False}})
         (self.path / "RED-TEAM.md").write_text("# red after-action\n")
@@ -318,9 +300,6 @@ class TestIndexAndArchive(unittest.TestCase):
 
 
 class TestTeardownEntryPoint(unittest.TestCase):
-    # collect_for_teardown is the call destroy-competition.py makes; it must leave a
-    #     complete folder even when the harness that normally fills it never ran.
-
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -372,8 +351,7 @@ class TestTeardownEntryPoint(unittest.TestCase):
                             for t in collection["targets"] for i in t["files"]))
 
     def test_a_failed_transfer_is_retried_once(self):
-        # `failed` means the source answered and the transfer broke: transient, and the destroy
-        # that follows would make a second attempt impossible.
+        # The destroy that follows makes a second attempt impossible, so a transient transfer break is retried once.
         real = ao.default_transport()
         attempts = []
 
@@ -394,7 +372,5 @@ class TestTeardownEntryPoint(unittest.TestCase):
 
 
 
-# The route pair retries once on a network-side flap (the red01 pull died on a
-# seconds-long no-route flap on the ENGINE's jump address and the report was lost).
 if __name__ == "__main__":
     unittest.main()

@@ -1,11 +1,3 @@
-"""GCP preflight: every refusal that runs before any cloud mutation.
-
-Order mirrors the proxmox gates: the platform matrix (lineups gcp cannot host yet
-refuse at submit time, not mid-deploy), image-map resolution for every box type and
-both engine/red01 bases, the leftover-range label sweep, the engine NIC ceiling,
-quota headroom, and the headscale contract.
-"""
-
 from providers.gcp import compute, instance_ops, network_ops
 from providers.gcp.naming import LABEL_ROLE, LABEL_RUN
 from providers.gcp.client import gapi
@@ -87,11 +79,9 @@ def _image_map_gate(creds, ctx):
 
 
 def _leftover_gate(creds, ctx, from_phase=1):
-    """Refuse live range replacement and names occupied by resources without ownership."""
     from common.constants import GOLDEN_TAG
     from providers.gcp import naming
-    # The gates run BEFORE the secrets mint mints/reuses the run id, so the identity comes
-    # from the same source the mint reads: the state document's persisted run id.
+    # The gates run BEFORE the secrets mint mints/reuses the run id, so the identity comes from the same source the mint reads: the state document's persisted run id
     run_id = (ctx.previous_state or {}).get("run_id") or getattr(ctx, "run_id", "")
     mine_hex = naming.run_hex(run_id)
     my_prefix = naming.prefix(ctx.comp_name, run_id) if mine_hex else ""
@@ -161,20 +151,14 @@ def _quota_gate(creds, ctx):
 
     teams = len(ctx.teams)
     goldens = len(ctx.boxes)
-    # The transient engine-template build VM is counted too: the bake holds its
-    # 4 CPUs / 40 GB / ephemeral address while the engine and red01 stand.
     cpus = sum(box["cpu"] for box in ctx.boxes) * teams \
         + (goldens + 3 + (1 if stages_red(ctx.comp_dir) else 0)) * 4
     disk_gb = sum(box.get("disk_gb") or 10 for box in ctx.boxes) * teams \
         + sum(box.get("disk_gb") or 10 for box in ctx.boxes) + 40 * (goldens + 3)
-    machine_images = (2 * teams * goldens               # tz-base + tz-ready per box
-                      + goldens                          # golden build pre-plant marks
-                      + 2)                               # seed slack
-    # Every instance here is e2-custom (instance_ops.machine_type), so E2_CPUS — the FAMILY
-    # quota — is what create actually bills against; the regional CPUS gate alone let a
-    # range pass preflight and then die at the first create. Peak concurrency: the team set
-    # beside the 4-vCPU engine and 4-vCPU red01; goldens bake one at a time beside the
-    # engine, and a resumed engine-template bake adds one 4-vCPU build VM.
+    machine_images = (2 * teams * goldens
+                      + goldens
+                      + 2)
+    # Every instance here is e2-custom, so E2_CPUS — the FAMILY quota — is what create actually bills against; the regional CPUS gate alone let a range pass preflight and then die at the first create
     peak_cpus = 4 + sum(box["cpu"] for box in ctx.boxes) * teams \
         + (4 if stages_red(ctx.comp_dir) else 0)
     peak_cpus = max(peak_cpus, 4 + max([4, *(box["cpu"] for box in ctx.boxes)]))
@@ -182,10 +166,10 @@ def _quota_gate(creds, ctx):
         (region_quota, "CPUS", cpus),
         (region_quota, "E2_CPUS", peak_cpus),
         (region_quota, "DISKS_TOTAL_GB", disk_gb),
-        (region_quota, "IN_USE_ADDRESSES", 3),          # engine + red01 + the build VM
-        (global_quota, "NETWORKS", 1),                   # the per-run VPC
+        (region_quota, "IN_USE_ADDRESSES", 3),
+        (global_quota, "NETWORKS", 1),
         (global_quota, "MACHINE_IMAGES", machine_images),
-        (global_quota, "IMAGES", goldens + 2),           # goldens + engine template + slack
+        (global_quota, "IMAGES", goldens + 2),
     )
     problems = []
     for table, metric, needed in checks:
@@ -207,13 +191,12 @@ def _quota_gate(creds, ctx):
 
 
 def _headscale_gate(ctx):
-    """Same contract as the proxmox gate: remote access ships with every deploy."""
     from common.utils import compfile_flag
     import subprocess
     if not compfile_flag(ctx.comp_dir / "Compfile", "remote_access", 1):
         return
     from net import remote_access_ops
-    remote_access_ops._headscale_env()  # SystemExit naming the missing vars
+    remote_access_ops._headscale_env()
     try:
         reachable = remote_access_ops.hs_cli("health", timeout=30,
                                              check=False).returncode == 0

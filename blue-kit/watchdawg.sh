@@ -6,15 +6,12 @@ printf "▐▙█▟▌▐▌ ▐▌ █ ▝▚▄▄▖▐▌ ▐▌▐▙▄�
 printf "                           Version 1.1.1   \n\n";
 
 if [ "$1" != "" ] && [ "$2" != "" ]; then
-   # directory to backup copies of files (strip trailing slash so $BACKUP_DIR$line is canonical)
    BACKUP_DIR="${1%/}"
-   # input file which contains dirs and files to watch
    INPUT=$2
 else
    printf "no arguments. \ninput backup directory and input file"
    exit
 fi
-
 
 
 mkdir -p "$BACKUP_DIR"
@@ -25,20 +22,14 @@ touch "$LOG_DIR/wd.log"
 chattr +a /var/log/.wd/
 
 
-# Directory entries get recursively expanded into a separate watchlist file
-# (kept alongside $INPUT, e.g. /etc/kernel/watchlist), never back into $INPUT
-# itself. Previously new entries were appended to $INPUT while it was still
-# being read, which permanently grew /etc/kernel/sources on every restart.
+# directory entries get recursively expanded into a separate watchlist file (kept alongside $INPUT), never back into $INPUT itself — appending to it while reading permanently grew the sources file on every restart
 WATCHLIST="$(dirname "$INPUT")/watchlist"
 : > "$WATCHLIST"
 
-# Read files and folders to watch
 while IFS= read -r line; do
    if [ -d "$line" ]; then
-      # handle folders: recurse with find into the watchlist file
       find "$line" -type f >> "$WATCHLIST"
    elif [ -f "$line" ]; then
-      # handle files
       printf "adding file to watchlist: %s\n" "$line"
       echo "$line" >> "$WATCHLIST"
       cp -p --parents "$line" "$BACKUP_DIR"
@@ -47,7 +38,6 @@ while IFS= read -r line; do
    fi
 done < "$INPUT"
 
-# Seed the backup dir with the initial contents of every expanded file
 while IFS= read -r line; do
    [ -f "$line" ] || continue
    [ -f "$BACKUP_DIR$line" ] || cp -p --parents "$line" "$BACKUP_DIR"
@@ -75,7 +65,3 @@ while true; do
 done
 
 
-# v1.0.0 -> watch files and output changes to log
-# v1.1.0 -> add support for watching directories
-# v1.1.1 -> mark only .wd dir as append only instead of /var/log
-# v1.1.2 -> expand directories into a separate watchlist file instead of the sources file

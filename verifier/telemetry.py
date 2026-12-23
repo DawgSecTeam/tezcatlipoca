@@ -1,20 +1,4 @@
-"""Pre-T0 proof that declared feeds are actually indexing in each team's own tools.
-
-A comp declares what must be flowing in telemetry.json; each entry asks the team's own box
-to query its local ingest API (REST oneshot) over a freshness window and read a count field
-back. No telemetry.json = nothing declared = informational skip.
-
-Schema (competitions/<comp>/telemetry.json) — credentials here must be TEAM-KNOWN
-packet-grade values; this file rides in the competition repo:
-
-  {"expected": [
-     {"box": "splunk01", "label": "windows_evtlog fresh",
-      "url": "https://localhost:8089/services/search/jobs/oneshot",
-      "auth_user": "admin", "auth_password": "changeme123!",
-      "params": {"search": "search index=windows_evtlog | stats count as n",
-                 "earliest_time": "-15m", "output_mode": "json"},
-      "count_field": "n", "min_count": 1}]}
-"""
+"""Pre-T0 proof that declared feeds are indexing; expectations live in competitions/<comp>/telemetry.json (credentials must be team-known packet-grade values)."""
 
 import json
 import shlex
@@ -36,8 +20,7 @@ def load_expectations(comp_dir):
     return data.get("expected") or []
 
 
-# the curl one-liner executed ON the team's box (as the box user — splunk REST is the
-# door; the filesystem under /opt/splunk is root-owned by design)
+# the curl one-liner executed ON the team's box (as the box user — splunk REST is the door; the filesystem under /opt/splunk is root-owned by design)
 def probe_cmd(e):
     argv = ["curl", "-sk", "-m", "25",
             "-u", f"{e.get('auth_user', 'admin')}:{e.get('auth_password', '')}"]
@@ -55,14 +38,11 @@ def _count_in(body, field):
     return int(float(results[0].get(field, 0)))
 
 
-RETRIES = 1        # one re-probe before a miss becomes a gate FAIL
+RETRIES = 1
 RETRY_WAIT_S = 90  # slow-ingest grace: a forwarder mid-flush needs a beat to land events
 
 
 def _probe_once(ctx, ip, e):
-    """(ok, note) — ok False always carries a human-readable note (ssh error, unreadable
-    answer, or the count that came back below min); the retry loop treats every miss the
-    same: one grace re-probe, then FAIL."""
     try:
         proc = context.ssh_via_gateway(ctx, ip, probe_cmd(e), timeout=45)
     except CheckError as e2:
@@ -79,10 +59,7 @@ def check_telemetry(ctx, comp_dir, teams, boxes):
     if not expected:
         return gate_skip("telemetry", "no telemetry.json — the comp declares no ingest "
                          "expectations", gating=False)
-    # `boxes` arrives as the GENERATED machine list (names like splunk01-team134 with a
-    # concrete `ip`), not boxes.json — the old octet-only path never resolved on a live
-    # run (b2d: telemetry FAIL 6/0 box/identifier unresolved on a fully-wired range).
-    # Map (box, team-ident) → machine ip; {name, last_octet} fixtures fall back to octets.
+    # boxes arrives as the GENERATED machine list (names like splunk01-team134 with a concrete ip), not boxes.json; map (box, team-ident) -> machine ip, with {name, last_octet} fixtures falling back to octets.
     ip_by_boxteam = {}
     for b in boxes:
         name, ip = b.get("name", ""), b.get("ip", "")
@@ -108,8 +85,6 @@ def check_telemetry(ctx, comp_dir, teams, boxes):
                 if ok:
                     break
                 if attempt < RETRIES:
-                    # any miss gets ONE grace re-probe — the slow-ingest race the plan
-                    # calls out (a forwarder mid-flush lands events seconds later)
                     time.sleep(RETRY_WAIT_S)
                 else:
                     failures.append(f"{label} ({note})")

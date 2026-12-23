@@ -1,5 +1,3 @@
-"""Focused regression tests for Stage 2 (P1, P3, P5, P10) bug & perf fixes."""
-
 import subprocess
 import sys
 import types

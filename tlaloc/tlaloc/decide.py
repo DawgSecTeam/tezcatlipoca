@@ -1,5 +1,3 @@
-"""The decision layer: clef answers typed questions; everything else is a bounded fallback."""
-
 import json
 import os
 import re
@@ -9,7 +7,6 @@ from dataclasses import dataclass, field
 from .errors import ClefError, LLMError, PolicyError
 from .state import digest as digest_mod
 
-# Each question replaces a named heuristic (below); that is its admission test.
 CATALOG = {
     "next_effect": {"type": "choice", "replaces": "3 override gates + fallback ladder"},
     "pressure_count": {"type": "score", "replaces": "press_impacts_per_cycle heuristics"},
@@ -21,15 +18,11 @@ CATALOG = {
 }
 
 DEFAULT_THETA = 0.60
-# Caps digest cost even when the endpoint's batch is bigger.
 DIGEST_BUDGET_CEILING = 8192
 INTENTS = ("takedown", "recon", "persistence", "benign")
 
 
 class ClefClient:
-    """POST /v1/systemone — typed questions in, probabilities out. requests is
-    lazy: a bare red01 may not have it."""
-
     def __init__(self, cfg, poster=None, now=None):
         clef = cfg.get("clef") or {}
         self.enabled = bool(clef.get("enabled", True))
@@ -41,8 +34,6 @@ class ClefClient:
         self.max_request_tokens = int(clef.get("max_request_tokens", 16384))
         self.tokens_per_char = float(clef.get("tokens_per_char",
                                               digest_mod.TOKENS_PER_CHAR))
-        # A "too large" rejection reports the endpoint's real token count; keep
-        # the ratio it implies so that size is never sent again.
         self.learned_ratio = None
         self._poster = poster
         self._now = now or time.time
@@ -74,19 +65,17 @@ class ClefClient:
         if not self.available():
             raise ClefError("clef unavailable (disabled, unconfigured, or cooling "
                             f"down until {self.disabled_until:.0f})")
-        # `model` is what the club gateway routes on; llama.cpp ignores the field.
         body = {"model": self.model, "state": state, "questions": questions}
         ratio = max(self.tokens_per_char, self.learned_ratio or 0.0)
         estimate = tokens_needed(state, questions, ratio=ratio)
         if estimate > self.max_request_tokens:
-            # caller bug, and the endpoint 500s anyway: refuse before sending
             raise ClefError(f"request is ~{int(estimate)} tokens at "
                             f"{ratio:.2f} tokens/char, over the "
                             f"{self.max_request_tokens}-token batch budget — the "
                             "digest/question bundle must be trimmed upstream")
         try:
             payload = self._post(body)
-        except Exception as exc:                     # requests/urllib/JSON errors
+        except Exception as exc:
             self._note_failure(exc)
             text = str(exc)
             real = _too_large_tokens(text)
@@ -127,8 +116,6 @@ def _too_large_tokens(text):
 
 
 class StubClef:
-    """Recorded responder for the replay tests and --dry-run smoke chains."""
-
     def __init__(self, answers=None, responder=None):
         self.answers = dict(answers or {})
         self.responder = responder
@@ -154,8 +141,6 @@ def _type_of(question):
 
 
 def top_probability(answer):
-    """The gate's number. noul answers carry no probabilities map — checking the
-    map first reads every yes/no as 0.0-confidence."""
     if answer.get("type") == "noul" or ("noul" in answer and not answer.get("probabilities")):
         yes = float(answer.get("noul", 0.0) or 0.0)
         return max(yes, 1.0 - yes)
@@ -212,7 +197,7 @@ class Decision:
     probabilities: dict = field(default_factory=dict)
     top_prob: float = 0.0
     theta: float = DEFAULT_THETA
-    source: str = "deterministic"      # clef | llm_arbiter | deterministic
+    source: str = "deterministic"
     chosen: dict = None
     bundle: dict = None
     note: str = None
@@ -245,7 +230,6 @@ class Decider:
             return DEFAULT_THETA
 
     def high_stakes(self, candidates, chosen_id=None):
-        """Configured effect list OR explicit flag — hand-built candidates included."""
         effects = tuple((self.cfg.get("clef") or {}).get("high_stakes_effects")
                         or ("takedown", "lockout", "rotate_credlist"))
         def risky(candidate):
@@ -267,14 +251,10 @@ class Decider:
         ceiling = int((self.cfg.get("clef") or {}).get("max_request_tokens", 16384))
         ratio = self.ratio()
         digest = questions = meta = None
-        # (compact?, shrink) cheapest first: drop bundle quality only when the batch demands it
         attempts = [(False, 0), (True, 0), (True, 60), (True, 120)]
         if extra_shrink:
             attempts = [(True, extra_shrink + shrink) for _, shrink in attempts]
         for compact, shrink in attempts:
-            # compact also trims the option list: option text eats a small batch
-            # include_pressure=False: the loop asks pressure_count as its own
-            # tiny call; bundling it would spend the batch twice.
             questions, meta = self.policy.question_bundle(
                 None, candidates, ctx, cycle=cycle, compact=compact,
                 max_options=(3 if extra_shrink else 4) if compact else 8,
@@ -282,8 +262,6 @@ class Decider:
                 include_blue_check=include_blue_check, include_pressure=False,
                 action_noul=True)
             overhead = tokens_needed({}, questions, ratio=ratio) + 24
-            # a digest is a decision input, not a data dump; the low floor lets
-            # a small batch shrink it until a compact attempt fits
             budget = int(min(max(80, ceiling - overhead - shrink),
                              DIGEST_BUDGET_CEILING))
             digest = self.policy.clef_state(ctx, recent=recent, compact=compact)
@@ -293,9 +271,7 @@ class Decider:
                                   tokens=tokens_needed(digest, questions, ratio=ratio),
                                   ceiling=ceiling, tokens_per_char=round(ratio, 3))
                 return digest, questions, meta
-        # Nothing fit: return the smallest bundle; the client's over-budget
-        # refusal then degrades the chain deterministically — never a silent
-        # truncated send.
+        # Nothing fit: return the smallest bundle; the over-budget refusal then degrades the chain deterministically — never a silent truncated send.
         if isinstance(digest, dict):
             digest["_over_budget"] = True
         self.log.emit("clef_bundle_over_budget", cycle=cycle,
@@ -307,7 +283,6 @@ class Decider:
 
     def _ask(self, cycle, digest, questions, bundle, *, ctx=None, candidates=None,
              recent=None, include_escalation=False, include_blue_check=False):
-        """Ask clef; on an over-budget rejection recompute once and retry — never a loop."""
         out = {"digest": digest, "questions": questions, "bundle": bundle,
                "payload": None, "error": None}
         try:
@@ -333,7 +308,6 @@ class Decider:
 
     def next_effect(self, cycle, digest, candidates, *, ctx=None, recent=None,
                     include_escalation=False, include_blue_check=False):
-        """Pick one candidate from the bounded list; new shape is per-action noul."""
         if not candidates:
             return self._log(cycle, Decision("next_effect", "hold",
                                              source="deterministic",
@@ -433,7 +407,6 @@ class Decider:
         return next((c for c in candidates if c["id"] == cid), None)
 
     def _legacy_choice(self, cycle, bundle, candidates, answers, meta, theta):
-        """Old recorded choice bundles remain replayable; live bundles use action_noul_v1."""
         answer = answers.get("next_effect") or {}
         probs = _probabilities(answer)
         prob = top_probability(answer)
@@ -469,7 +442,6 @@ class Decider:
             meta={**meta, "shape": "choice_legacy"}))
 
     def arbitrate(self, candidates, bundle, reason):
-        """One bounded LLM call: choose from the candidate list, or decline."""
         if self.llm is None or not getattr(self.llm, "enabled", False):
             return None
         options = [{"id": c["id"], "effect": c["effect"], "reason": c["reason"],
@@ -488,14 +460,9 @@ class Decider:
             return None
         return chosen, (reply.get("why") or "")[:200]
 
-    # -- the smaller questions ----------------------------------------------
-
     def pressure_count(self, digest, *, default=None, cycle=None):
-        """How many extra takedowns this cycle (a `score` answer)."""
         budget = int((self.policy.red.get("budget") or {}).get("extra_pressure_max", 1))
         if default is None:
-            # An uncertain score must not become maximum pressure; baseline low-confidence
-            # cycles fired the cap 73% of the time.
             default = 0
         questions = {"pressure_count": {
             "type": "score",
@@ -547,7 +514,6 @@ class Decider:
                                          prob, theta, "clef"))
 
     def access_method(self, digest, ip, methods, *, default="ssh", cycle=None):
-        """CLEF picks the live access path after a transport failure."""
         choices = {m: ("SSH password auth worked before and is still available"
                        if m == "ssh" else
                        "Live C2 callback; tasking does not use SSH")
@@ -599,8 +565,7 @@ class Decider:
         decision = self._ask_choice("command_intent", digest, questions, default=base)
         intent = decision.answer
         if intent == "benign" and base in ("takedown", "persistence"):
-            # the conservative union: the deterministic read wins when it sees
-            # impact the model does not
+            # the conservative union: the deterministic read wins when it sees impact the model does not
             decision.note = (decision.note or "") + " (kept deterministic " \
                 f"{base!r}: model said benign)"
             intent = base
@@ -608,7 +573,6 @@ class Decider:
         return decision
 
     def step_verified(self, digest, command, rc, output, *, default=None):
-        """Whether an improvised one-shot actually did what it was for."""
         if default is None:
             default = rc == 0
         questions = {"step_verified": {
@@ -653,7 +617,6 @@ class Decider:
         return Decision(question, value, {"no": 1 - yes, "yes": yes}, prob, theta, "clef")
 
     def _log(self, cycle, decision):
-        """Log one decision's whole chain and return it."""
         if cycle is not None:
             record = decision.as_log()
             self.log.decision(cycle=cycle, question=record["question"],
@@ -673,8 +636,6 @@ class Decider:
             self.log.emit("decision_result", cycle=cycle, executed=executed)
 
 
-# Word-boundary, not substring ("id" matched inside "hidden"); check order is
-# the conservative one: impact first.
 IMPACT_RE = re.compile(
     r"\b(stop|disable|mask|kill|lock|flush|sabotage|drain|deny|block|down)\b"
     r"|systemctl\s+(stop|mask|disable)|/active:no|-Recurse\b", re.IGNORECASE)

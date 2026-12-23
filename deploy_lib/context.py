@@ -1,5 +1,3 @@
-"""DeployContext: the one object the eight phases share (built once by prepare())."""
-
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
@@ -9,13 +7,9 @@ from estate import state as estate_state
 
 
 def persist_state(ctx):
-    # Holds the only copy of the generated passwords: a torn write bricks resume
-    # and redeploy. The module-level seam is deliberate — tests stub persistence through it.
+    # Holds the only copy of the generated passwords: a torn write bricks resume and redeploy (module-level seam deliberate — tests stub persistence through it).
     if ctx.comp_dir is None:
         return
-    # One locked load -> absorb -> save, and always against the file: `templates`, `roster`,
-    # `placement`, `red` and the resource inventory are written straight to it by their owning
-    # modules, so a cached document here would overwrite them with a stale copy.
     estate_state.update(ctx.comp_dir, lambda document: document.absorb(ctx.state))
 
 
@@ -42,8 +36,6 @@ class DeployContext:
     teams: dict = field(default_factory=dict)
     number_of_teams: int = 0
     admin_password: str = ""
-    # second admin for automation only: Quotient allows one session per ACCOUNT, so a
-    # scoring watchdog can't evict the operator's admin cookie (see build_event_conf)
     scoring_password: str = ""
     postgres_password: str = ""
     redis_password: str = ""
@@ -65,7 +57,6 @@ class DeployContext:
     final_config_path: Optional[Path] = None
     late_config_path: Optional[Path] = None
     golden_inputs: dict = field(default_factory=dict)
-    # MAC of each engine NIC after net0, in create order: the netplan pins interfaces by it.
     engine_nic_macs: list = field(default_factory=list)
     golden_hashes: dict = field(default_factory=dict)
     ssh_key_abs: str = ""
@@ -77,13 +68,11 @@ class DeployContext:
     scoring_user: str = ""
     scoring_ip: str = ""
     ssh_key: Optional[Path] = None
-    # run_id is stamped on everything this run creates; reclaim_run_id (the PRIOR state's
-    # id) is the only id authorized to destroy a pre-existing VM. A resume reuses the prior id.
+    # run_id is stamped on everything this run creates; reclaim_run_id (the PRIOR state's id) is the only id authorized to destroy a pre-existing VM — a resume reuses the prior id.
     run_id: str = ""
     reclaim_run_id: str = ""
 
     def document(self):
-        """A fresh handle on the state document: load, mutate, save. Never cached."""
         if self.comp_dir is None:
             return None
         self.state_path = estate_state.state_path(self.comp_dir)
@@ -93,7 +82,6 @@ class DeployContext:
         persist_state(self)
 
     def checkpoint(self, n):
-        # Record phase n as completed — the resume guard's only source of truth.
         self.state["last_phase"] = n
         self.save_state()
 
@@ -104,8 +92,7 @@ class DeployContext:
 
     @property
     def reclaim_tags(self):
-        # proves ownership of a PRE-EXISTING VM (rebuild gates, phase 1 marker check): a
-        # same-comp VM lacking the prior run's tag belongs to another worktree and is refused
+        # proves ownership of a PRE-EXISTING VM (rebuild gates, phase 1 marker check): a same-comp VM lacking the prior run's tag belongs to another worktree and is refused
         return ownership_tags(self.comp_name, self.reclaim_run_id or self.run_id)
 
     @property

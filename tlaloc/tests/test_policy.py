@@ -1,5 +1,3 @@
-"""Policy: the ROE bounds as behaviour, and the candidate list as arithmetic."""
-
 import json
 import shutil
 
@@ -19,7 +17,6 @@ def policy_for(tmp_path, *cfgs, hours=0.0, comp_dir=FIXTURE, **cfg_over):
     # A live event always has scoreboard counts; the caps are unenforceable without them.
     policy.update_counts({t["team"]: (5, 0) for t in ctx.intel.teams()})
     ctx.policy = policy
-    # put the event clock where the test wants it
     ctx.world.ensure_event_start()
     ctx.world.meta["event_start"] -= hours * 3600
     ctx.world.save()
@@ -51,7 +48,7 @@ def test_observe_tier_unlocks_a_first_stop_after_two_minutes(tmp_path):
 def test_ladder_pause_after_restore_holds_the_clock(tmp_path):
     ctx, policy = policy_for(tmp_path)
     duration = ctx.cfg["red"]["duration_min"]
-    ctx.world.meta["event_start"] = policy._now() - 0.25 * duration * 60  # easy tier
+    ctx.world.meta["event_start"] = policy._now() - 0.25 * duration * 60
     assert policy.ladder()["name"] == "easy"
     ctx.world.add_blue_event("Blue1", "Web")
     tier = policy.ladder()
@@ -60,12 +57,11 @@ def test_ladder_pause_after_restore_holds_the_clock(tmp_path):
 
 def test_impact_grace_opens_after_the_opening_window(tmp_path):
     ctx, policy = policy_for(tmp_path)
-    assert policy.impact_started() is False              # observe tier
+    assert policy.impact_started() is False
     assert policy.can_impact("Blue1")[0] is False
     duration = ctx.cfg["red"]["duration_min"]
     ctx.world.meta["event_start"] = policy._now() - 0.25 * duration * 60
     assert policy.impact_started() is True
-    # team-level service counts no longer gate an impact
     policy.update_counts({"Blue1": (1, 50)})
     assert policy.can_impact("Blue1")[0] is True
 
@@ -101,8 +97,6 @@ def test_lockout_window_only_near_the_end(tmp_path):
 
 
 def test_a_locked_out_box_is_not_offered_a_second_lockout(tmp_path):
-    """The effect is done once its accounts are disabled; re-offering it spent a cycle
-    on an SSH call that red's own lock had already closed (live: reset by peer)."""
     ctx, policy = policy_for(tmp_path)
     duration = ctx.cfg["red"]["duration_min"]
     ctx.world.meta["event_start"] = policy._now() - (duration - 1) * 60
@@ -141,7 +135,6 @@ def test_candidates_are_deterministic_and_bounded(tmp_path):
     ids = [c["id"] for c in first]
     assert ids == [c["id"] for c in policy.candidates(ctx)]
     assert all({"id", "effect", "params", "score", "reason"} <= set(c) for c in first)
-    # obeys the ladder: no takedown mechanism above the tier
     for candidate in first:
         if candidate["effect"] == "takedown":
             assert candidate["params"]["mode"] in policy.allowed_impact_modes()
@@ -157,8 +150,7 @@ def test_pressure_targets_exclude_ssh_by_default(tmp_path):
 
 
 def test_pressure_never_offers_ssh_even_when_takedown_is_opted_in(tmp_path):
-    # The effect still honours allow_ssh, but candidate generation never spends
-    # a cycle on red's own access path.
+    # The effect honours allow_ssh, but candidate generation never spends a cycle on red's own access path.
     ctx, policy = policy_for(tmp_path, hours=0.25)
     ctx.cfg["effects"]["allow_ssh_takedown"] = True
     ctx.world.add_foothold("192.168.1.10", "ubuntu", "boxpw-1", "root",
@@ -174,7 +166,6 @@ def test_candidates_prefer_evicted_boxes_and_replants(tmp_path):
                            escalation="sudo")
     candidates = {c["id"]: c for c in policy.candidates(ctx)}
     assert any(c["effect"] == "reestablish" for c in candidates.values())
-    # a dead artifact on a rooted box becomes a re-plant candidate
     ctx.world.add_artifact("192.168.1.10", "persist-cron", "cron (/etc/cron.d/x)",
                            check_cmd="test -f /etc/cron.d/x")
     from tlaloc.state.world import artifact_key
@@ -183,10 +174,8 @@ def test_candidates_prefer_evicted_boxes_and_replants(tmp_path):
     assert candidates and "re-plant" in candidates[0]["reason"]
 
 
+# One broken mechanism must not eat the window: a failing target sinks below fresh ones, then disappears.
 def test_a_failed_takedown_is_demoted_then_dropped(tmp_path):
-    """One broken mechanism must not eat the window: the deterministic pick is
-    candidates[0], so a target that keeps failing has to sink below fresh ones —
-    and disappear once the effect's own guard would refuse it."""
     ctx, policy = policy_for(tmp_path, hours=0.25)
     ip = "192.168.1.10"
     ctx.world.add_foothold(ip, "ubuntu", "boxpw-1", "root", escalation="sudo")
@@ -227,17 +216,14 @@ def test_question_bundle_is_bounded_and_typed(tmp_path):
                                              include_blue_check=True,
                                              action_noul=True)
     assert questions["A"]["type"] == "noul"
-    assert len(questions) <= 12                                  # 8 actions + hold + extras
+    assert len(questions) <= 12
     assert questions["pressure_count"]["type"] == "score"
     assert questions["escalate_now"]["type"] == "noul"
     assert questions["blue_hunting"]["type"] == "noul"
     assert set(meta["options"]) >= {"hold"}
-    # every criterion key is a real candidate id (nothing invented)
     for key, cid in meta["option_keys"].items():
         assert cid in meta["options"]
-    # Every question at once must fit the endpoint's batch on its own: that
-    # batch is 16k, so the full bundle is the normal path and the
-    # decider's compaction cascade is the fallback, not the default.
+    # The full bundle must fit the 16k batch on its own; the compaction cascade is the fallback, not the default.
     from tlaloc.decide import Decider, StubClef, tokens_needed
     assert tokens_needed(digest, questions) <= ctx.cfg["clef"]["max_request_tokens"]
     decider = Decider(ctx.cfg, ctx.world, ctx.log, clef=StubClef(), policy=policy)
@@ -246,9 +232,8 @@ def test_question_bundle_is_bounded_and_typed(tmp_path):
     assert tokens_needed(sized_digest, sized) <= ctx.cfg["clef"]["max_request_tokens"]
 
 
+# A partial deployment must not produce candidates the loop cannot execute.
 def test_candidates_never_offer_an_effect_the_deployment_lacks(tmp_path):
-    """A phased build (or a partial deployment) must not produce candidates the
-    loop cannot execute: the offer list is filtered against the live registry."""
     from tlaloc import effects as effects_mod
     ctx, policy = policy_for(tmp_path)
     full = {c["effect"] for c in policy.candidates(ctx)}
@@ -270,7 +255,7 @@ def test_focus_team_rotates_through_the_bag(tmp_path):
     seen = []
     for _ in range(4):
         seen.append(policy.focus_team())
-        ctx.world.meta["focus_since"] = 0        # force the clock to rotate
+        ctx.world.meta["focus_since"] = 0
         ctx.world.save()
     assert set(seen) == {"Blue1", "Blue2"}
     assert seen[0] != seen[1], "the bag must not repeat the same team twice running"
@@ -289,8 +274,8 @@ def test_sensors_restore_detection(tmp_path):
     assert diff_restores({"Blue1": {"Web": False}}, {"Blue1": {}}) == []
 
 
+# Owner directive: only the target service's own uptime gates a takedown.
 def test_team_level_caps_no_longer_gate_a_takedown(tmp_path):
-    """Owner directive: only the target service's own uptime gates a takedown."""
     ctx, policy = policy_for(tmp_path)
     ctx.cfg["red"]["caps"]["max_down"] = 1
     ctx.cfg["red"]["caps"]["min_standing"] = 5
@@ -301,7 +286,6 @@ def test_team_level_caps_no_longer_gate_a_takedown(tmp_path):
 
 
 def test_a_live_callback_is_found_by_box_id_not_by_ip(tmp_path):
-    """The world's c2 map is keyed <box>-<team>; asking by IP said "no channel"."""
     ctx, policy = policy_for(tmp_path)
     box = next(iter(ctx.intel.boxes()))
     box_id = f"{box['box']}-{box['identifier']}"
@@ -310,8 +294,8 @@ def test_a_live_callback_is_found_by_box_id_not_by_ip(tmp_path):
     assert policy.world.callback_age(policy._box_id_for_ip(box["ip"])) is not None
 
 
+# Our own access path: the effect refuses it, so it must not be a candidate.
 def test_ssh_is_never_offered_as_a_pressure_target(tmp_path):
-    """Our own access path: the effect refuses it, so it must not be a candidate."""
     ctx, policy = policy_for(tmp_path)
     for box in ctx.intel.boxes():
         names = [s["name"] for s in
@@ -321,22 +305,21 @@ def test_ssh_is_never_offered_as_a_pressure_target(tmp_path):
 
 
 def test_failure_counts_age_out(tmp_path):
-    """A counter from an old, fixed condition must not ban a box forever."""
     ctx, policy = policy_for(tmp_path)
     ip = "192.168.1.10"
     for _ in range(3):
         ctx.world.tally_failure("takedown", ip)
     assert ctx.world.failure_count("takedown", ip) == 3
     assert ctx.world.failure_count("takedown", ip, within_min=0) == 0
+
+
 def test_pressure_skips_a_scored_service_the_scoreboard_has_down(tmp_path):
-    """`web01-http` DOWN must mean nginx is not offered again (the engine names
-    scores `<box>-<short>`; intel names the package)."""
     comp = tmp_path / "comp"
     shutil.copytree(FIXTURE, comp)
     cfg = json.loads((comp / "nakon-config.json").read_text())
     for machine in cfg["machines"]:
         if machine["hostname"] == "web01":
-            machine.pop("configurations", None)      # fall back to the scored pins
+            machine.pop("configurations", None)
     (comp / "nakon-config.json").write_text(json.dumps(cfg))
     ctx, policy = policy_for(tmp_path / "state", hours=1.0, comp_dir=str(comp),
                              sensors=FakeSensors({"Blue1": {"web01-http": False}}))
@@ -350,7 +333,6 @@ def test_pressure_skips_a_scored_service_the_scoreboard_has_down(tmp_path):
 
 
 def test_pressure_only_offers_names_the_scoreboard_scores(tmp_path):
-    """Misconfig slugs that merely contain a service word are not units to stop."""
     comp = tmp_path / "comp"
     shutil.copytree(FIXTURE, comp)
     cfg = json.loads((comp / "nakon-config.json").read_text())
@@ -361,8 +343,6 @@ def test_pressure_only_offers_names_the_scoreboard_scores(tmp_path):
     ctx, policy = policy_for(tmp_path / "state", hours=1.0, comp_dir=str(comp),
                              sensors=FakeSensors({"Blue1": {"web01-http": True,
                                                             "web01-ssh": True}}))
-    # A live scoreboard means the caps are enforceable; the loop polls counts each
-    # cycle, a bare Policy must be seeded the same way.
     policy.update_counts({"Blue1": (5, 0)})
     ctx.world.add_foothold("192.168.1.10", "ubuntu", "boxpw-1", "root",
                            escalation="sudo")
@@ -373,8 +353,6 @@ def test_pressure_only_offers_names_the_scoreboard_scores(tmp_path):
 
 
 def test_a_blocked_port_is_not_offered_a_second_block(tmp_path):
-    """One block per port is the whole effect; re-offering it spent 14 cycles re-blocking
-    ftp:21 on cde-2026 while the other scored services stayed up."""
     ctx, policy = policy_for(tmp_path)
     duration = ctx.cfg["red"]["duration_min"]
     ctx.world.meta["event_start"] = policy._now() - (duration - 20) * 60
@@ -390,9 +368,8 @@ def test_a_blocked_port_is_not_offered_a_second_block(tmp_path):
     assert ports[0] not in again
 
 
+# Intel names (apache/httpd/mariadb) must alias to the scoreboard's keys (http/sql).
 def test_a_scored_http_matches_an_apache_intel_name():
-    """cde-2026's web01 says `apache` while the scoreboard scores `http`; the alias map
-    only bridged http->nginx, so web01 was never a takedown target in any cde run."""
     from tlaloc.policy import _scored_key, _service_key
 
     assert _service_key("apache") == _scored_key("http")
@@ -400,9 +377,8 @@ def test_a_scored_http_matches_an_apache_intel_name():
     assert _service_key("mariadb") == _scored_key("sql")
 
 
+# A transport failure is box-wide: repeated port failures suppress the whole box.
 def test_two_block_port_failures_suppress_the_whole_box(tmp_path):
-    """A transport failure is box-wide; ad01's DC refuses SSH and red re-failed it on three
-    ports (six cycles) before this cap."""
     ctx, policy = policy_for(tmp_path)
     duration = ctx.cfg["red"]["duration_min"]
     ctx.world.meta["event_start"] = policy._now() - (duration - 20) * 60
@@ -420,8 +396,6 @@ def test_two_block_port_failures_suppress_the_whole_box(tmp_path):
 
 
 def test_a_dead_c2_implant_is_not_a_persist_family(tmp_path):
-    """The re-plant names the dead artifact's kind as a persist family; `c2-implant` is not
-    one, so the effect refused eight times in cde-2026. The channel repair covers it."""
     ctx, policy = policy_for(tmp_path)
     ip = "192.168.1.10"
     ctx.world.add_foothold(ip, "ubuntu", "boxpw-1", "root", escalation="sudo")
@@ -446,8 +420,6 @@ def test_an_unused_tactic_is_worth_a_cycle(tmp_path):
 
 
 def test_a_box_that_cannot_rotate_credentials_stops_bidding_for_it(tmp_path):
-    """Live twice: 33 and 35 consecutive picks on a box whose credlist users do not
-    exist. Once the effect says the box has none, the candidate is gone."""
     ctx, policy = policy_for(tmp_path, hours=8.0)
     ip = "192.168.1.20"
     ctx.world.add_foothold(ip, "Administrator", "boxpw-1", "root", windows=True)
@@ -458,7 +430,6 @@ def test_a_box_that_cannot_rotate_credentials_stops_bidding_for_it(tmp_path):
 
 
 def test_a_failed_rotation_decays_and_is_dropped_after_two(tmp_path):
-    """Same rule as takedown/block_port: one failure demotes, two take it off the list."""
     ctx, policy = policy_for(tmp_path, hours=8.0)
     ip = "192.168.1.10"
     ctx.world.add_foothold(ip, "ubuntu", "boxpw-1", "root", escalation="sudo")
@@ -476,9 +447,8 @@ def test_a_failed_rotation_decays_and_is_dropped_after_two(tmp_path):
     assert score() is None
 
 
+# A dead artifact key that a re-plant replaced must stop bidding.
 def test_a_re_plant_retires_the_dead_instance_it_replaced(tmp_path):
-    """Live: persist:192.168.152.3 re-bid eight times in ten minutes, every attempt ok.
-    A dead artifact key that a re-plant replaced must stop bidding the re-plant."""
     from tlaloc.state.world import artifact_key
     ctx, policy = policy_for(tmp_path, hours=8.0)
     ip = "192.168.1.10"
@@ -488,7 +458,6 @@ def test_a_re_plant_retires_the_dead_instance_it_replaced(tmp_path):
     dead = {artifact_key(ctx.world.artifacts(ip)[0])}
     ctx.world.set_dead_artifacts(dead)
     assert any(c["effect"] == "persist" for c in policy.candidates(ctx))
-    # the re-plant lands a fresh instance: the old key is retired with it
     ctx.world.add_artifact(ip, "persist-systemd_unit",
                            "unit (sshd-alt.service) enabled")
     assert not ctx.world.dead_artifacts()
@@ -496,8 +465,6 @@ def test_a_re_plant_retires_the_dead_instance_it_replaced(tmp_path):
 
 
 def test_exhausted_replant_does_not_starve_takedown(tmp_path):
-    """When persist fails twice on a box with a dead artifact, re-plant is dropped and
-    scored-service takedown must still be bid instead of silencing the box forever."""
     from tlaloc.state.world import artifact_key
     ctx, policy = policy_for(tmp_path, hours=8.0)
     ip = "192.168.1.10"
@@ -513,8 +480,6 @@ def test_exhausted_replant_does_not_starve_takedown(tmp_path):
 
 
 def _restored_service_ready(tmp_path):
-    """One box carrying a scored service AND non-scored catalog names, already hit
-    once, then restored by blue — the shape that stalled run-75c5f934."""
     comp = tmp_path / "comp"
     shutil.copytree(FIXTURE, comp)
     cfg = json.loads((comp / "nakon-config.json").read_text())
@@ -543,8 +508,6 @@ def test_a_restored_scored_service_is_offered_again(tmp_path):
 
 
 def test_repeated_restores_keep_offering_the_rehit(tmp_path):
-    """Not a single-use bid: after the second kill and the second restore the same
-    service is offered again, so the restore/re-kill loop keeps running."""
     ctx, policy, ip = _restored_service_ready(tmp_path)
     ctx.world.add_impact(ip, "nginx", "stop")
     ctx.world.add_blue_event("Blue1", "web01-http", ip=ip)
@@ -587,8 +550,7 @@ def test_takedown_waits_three_rounds_after_reds_own_kill(tmp_path):
     ctx.world.add_foothold(ip, "ubuntu", "boxpw-1", "root", escalation="sudo")
     ctx.world.add_impact(ip, "nginx", "stop")
     ctx.world.add_blue_event("Blue1", "web01-http", ip=ip)
-    # the scoreboard never saw a down round (restore was fast), so only red's own
-    # kill record can enforce the wait
+    # the scoreboard never saw a down round, so only red's own kill record can enforce the wait
     rounds = [(now - 60 * i, True) for i in range(10)]
     policy.sensors = FakeSensors({"Blue1": {"web01-http": True}},
                                  service_rounds={"Blue1": {"web01-http": rounds}})

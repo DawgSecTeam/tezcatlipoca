@@ -1,15 +1,3 @@
-"""Tolerated-failure ledger.
-
-The deploy deliberately continues past some failed prerequisites — each site has its own
-reason. The problem was that the fact existed only as a WARNING line in a scrollback:
-"apt prep failed", "DNS fix failed", "box never settled". That is how a range comes up
-looking green with every service down, and why nakon's silent install failures had no
-named cause. Each one lands in the state document as `degradations`, gets one summary
-at the end of the deploy, and verify reads it back.
-
-Offline throughout.
-"""
-
 import contextlib
 import io
 import sys
@@ -40,7 +28,7 @@ class Ledger(unittest.TestCase):
         by_what = {item["what"]: item for item in summary}
         self.assertEqual(by_what["apt prep failed"]["count"], 2)
         self.assertEqual(by_what["DNS fix failed"]["count"], 1)
-        self.assertEqual(len(utils.degradations()), 3)   # raw entries are not collapsed
+        self.assertEqual(len(utils.degradations()), 3)
 
 
 
@@ -54,19 +42,17 @@ class DeployPersists(unittest.TestCase):
         return types.SimpleNamespace(state={}, comp_name="probe", comp_dir=comp_dir)
 
     def test_a_clean_run_records_an_empty_ledger(self):
-    # Verify must be able to tell "clean" from "never ran". A live
-    #         run left the key absent and verify reported it as a pre-ledger state file.
+    # Verify must tell "clean" from "never ran": an absent key is not a pre-ledger state file.
         with tempfile.TemporaryDirectory() as d:
             ctx = self._ctx(Path(d))
             with contextlib.redirect_stdout(io.StringIO()) as out:
                 dl_failure.record_degradations(ctx)
         self.assertEqual(ctx.state["degradations"], [])
-        self.assertNotIn("tolerated", out.getvalue())   # nothing to print
+        self.assertNotIn("tolerated", out.getvalue())
 
 
 
 class TheSiteActuallyRecords(unittest.TestCase):
-# The wiring is the point: the ledger is worthless if no site feeds it.
 
     def setUp(self):
         utils.clear_degradations()

@@ -1,5 +1,3 @@
-"""--packet fidelity gates: published credentials match credentials.txt; out-of-scope accounts exist."""
-
 import shlex
 import subprocess
 
@@ -11,8 +9,6 @@ from verifier.model import CheckError, gate_fail, gate_pass, gate_skip
 
 
 def check_packet_creds(comp_dir, profile):
-# --packet gate: every published default credential pair must match credentials.txt exactly —
-#     in a packet-driven competition the packet IS the credential distribution.
     creds = profile.get("credentials") or {}
     credlists = creds.get("credlists") or {}
     expected_pw = creds.get("box_password")
@@ -47,14 +43,11 @@ def check_packet_creds(comp_dir, profile):
 
 
 def check_packet_accounts(ctx, profile, boxes):
-# --packet gate: out-of-scope decoy accounts (scorebot/blackteam/red_scoring) must exist on
-#     every team's first Linux box (probing only the first team's let a broken team pass);
-#     unprovable (SSH dead) is a SKIP, not a pass — and a SKIP if ANY team stayed unprobed.
+# Out-of-scope decoy accounts must exist on EVERY team's first Linux box; unprovable (SSH dead) is a SKIP, not a pass — a SKIP if ANY team stayed unprobed.
     users = list((profile.get("credentials") or {}).get("out_of_scope") or [])
     if not users:
         return gate_pass("packet_accounts", "packet declares no out-of-scope accounts")
-    # The packet compiler validates this charset; verify loads the profile with load_profile
-    # only, so re-check it before a username becomes `id -u <user>` command text.
+    # The packet compiler validates this charset; verify loads the profile with load_profile only, so re-check it before a username becomes `id -u <user>` command text.
     invalid = [u for u in users if not isinstance(u, str) or not valid_unix_username(u)]
     if invalid:
         print(f"  FAIL  packet out_of_scope username(s) {invalid!r} are not unix "

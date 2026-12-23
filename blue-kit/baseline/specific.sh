@@ -8,7 +8,6 @@ BLUE="${C}[1;34m"
 LG="${C}[1;37m"
 NC="${C}[0m"
 
-# Enable logging
 if [ -z "$BASELINE_LOGGING" ]; then
    printf "Logging to /var/tmp/.log/baseline-specific.sh\n"
    LOGFILE="/var/tmp/.log/baseline-specific.sh"
@@ -23,13 +22,7 @@ printf "▐▛▀▚▖▐▛▀▜▌ ▝▀▚▖▐▛▀▀▘▐▌     █
 printf "▐▙▄▞▘▐▌ ▐▌▗▄▄▞▘▐▙▄▄▖▐▙▄▄▖▗▄█▄▖▐▌  ▐▌▐▙▄▄▖    ▗▄▄▞▘▐▌   ▐▙▄▄▖▝▚▄▄▖▗▄█▄▖▐▌   ▗▄█▄▖▝▚▄▄▖\n\n";
 printf " ====================================================================== v0.1.2 ===== \n\n";
 
-# Changelog
-# v0.1.1 - add sudoers check
-#        - fixed mismatched directories
-# v0.1.2 - updated dirs to match new backup.sh system
-#        - add logging
 
-# bring in the gnu diff binary for side-by-side on alpine
 cp /var/tmp/binaries/diff /usr/bin/diff
 
 printf "\nStarting specific baseline\n\n"

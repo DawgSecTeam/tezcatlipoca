@@ -1,13 +1,3 @@
-"""competition-ops.py: the post-deploy lifecycle driver.
-
-Offline: the HTTP layer is a fake session; the filesystem is a tmpdir comp dir.
-What is pinned: start flips the clock + engine and creates the DEFERRED injects as
-the `scoring` account (never `admin` — automation uses its own least-privilege
-identity; same-account eviction did not reproduce); freeze/resume treat
-the engine's stale-transition 400 as "already in state"; end records `ended` only on
-a clean capture+pause; every action logs in as `scoring`.
-"""
-
 import importlib.util
 import json
 import sys
@@ -24,15 +14,13 @@ import requests  # noqa: E402
 
 from estate import state as estate_state  # noqa: E402
 
-# The driver lives in quotient/lifecycle_ops.py (run-schedule.py shares it); the
-# hyphenated file is only its CLI.
+# The driver lives in quotient/lifecycle_ops.py; the hyphenated file is only its CLI.
 from quotient import lifecycle_ops as ops  # noqa: E402
 
 BASE = "http://10.0.0.9"
 
 
 class EngineBaseFromTheDocument(unittest.TestCase):
-    """The engine IP comes from the state document unless --engine-ip overrides it."""
 
     def test_the_recorded_engine_ip_wins_over_the_flag(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -134,7 +122,6 @@ class Start(unittest.TestCase):
 
 
     def test_engine_unpaused_concurrently_is_not_a_failure(self):
-        # The engine 400s the stale pause POST, then the re-GET proves it is running.
         fake = FakeSession(engine={"competition_started": True, "running": False})
         fake.post_status["pause"] = 400
         with tempfile.TemporaryDirectory() as d:
@@ -151,8 +138,6 @@ class Start(unittest.TestCase):
 class FreezeResume(unittest.TestCase):
 
     def test_resume_reports_a_real_400_as_failure(self):
-    # A 403 with the engine NOT already in the requested state is a real failure,
-    #         not a stale transition.
         fake = FakeSession(engine={"running": False})
         fake.post_status["pause"] = 403
         with tempfile.TemporaryDirectory() as d:

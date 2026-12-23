@@ -1,5 +1,3 @@
-"""Read-only subcommands: list, show, plan."""
-
 import json
 import sys
 from pathlib import Path
@@ -59,11 +57,6 @@ def cmd_list(args):
 
 
 def _document_rows(test_path, collection):
-# The three canonical documents: presence, sha256 from collection.json, and its provenance.
-#
-# A document with no collection entry was written locally — REPORT.md by its author, the two
-# side documents by `write_stub` when collection could not obtain them — so the line says that
-# rather than implying a provenance that does not exist.
     derived = {entry.get("path"): entry for entry in collection.get("derived", [])}
     rows = []
     for name in (*ao.SIDES.values(), ao.REPORT_NAME):
@@ -90,10 +83,7 @@ def _document_rows(test_path, collection):
 
 
 def _local_note(name, path):
-# What a document with no collection entry is: a stub (with its own status) or authored.
-#
-# Only the frontmatter `status:` line is read here — contents are evidence, and this command
-# prints hashes and paths, never what a report says.
+# only the frontmatter status: line is read here — contents are evidence, and this command prints hashes and paths, never what a report says
     match = STUB_STATUS_RE.search(path.read_text(errors="ignore"))
     if match:
         return f"locally written stub: {match.group(1)}"
@@ -101,7 +91,6 @@ def _local_note(name, path):
 
 
 def _print_collection(collection, indent="  "):
-# Per-target and per-file statuses in full: this is the 'why is it missing?' answer.
     if not collection:
         print(f"{indent}no {ao.COLLECTION_NAME} — nothing was collected for this run "
               "(`collect` or teardown writes it)")
@@ -119,9 +108,6 @@ def _print_collection(collection, indent="  "):
         for err in target.get("errors", []):
             print(f"{indent}      error: {err}")
         for item in files:
-            # A collection record carries the label of what was wanted in `want`; the remote
-            # path itself is not on the record, so neither the plan's helper nor the remote key
-            # is the right source here.
             label = item.get("want") or display_label(item)
             line = f"{indent}      {show(label)} -> {show(item.get('status'))}"
             if item.get("bytes") is not None:
@@ -147,8 +133,6 @@ def cmd_show(args):
     try:
         check = ao.verify_test(path)
     except OSError as e:
-        # show is the read surface: an unreadable artifact is a finding to print, never a
-        # traceback that hides the identity and statuses the operator came for.
         check = {"ok": False, "checked": 0, "problems": [f"could not re-hash: {e}"], "todos": 0,
                  "writeup": (manifest.get("writeup") or {}).get("status")}
     warnings = ao.warn_summary(collection, manifest)
@@ -210,9 +194,6 @@ def cmd_show(args):
     print("\n(show is the read surface and exits 0 once it has printed — "
           "run `verify` for the findings-driven exit code)")
     return EXIT_OK
-
-
-# ── plan ───────────────────────────────────────────────────────────────────────────────
 
 
 def cmd_plan(args):

@@ -1,6 +1,3 @@
-"""Interactive competition prompts: box lineup, login/credlist usernames, deploy confirmation."""
-
-
 from common.constants import MAX_BOXES_PER_TEAM
 from infra.client import proxmox_api_for
 from common.utils import (BOX_USERNAME_DEFAULT, CREDLIST_USERNAMES_DEFAULT, is_legacy_account_name,

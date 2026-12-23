@@ -1,8 +1,4 @@
-"""The GCP cloud-config user-data is a serialized document, not interpolated YAML.
-
-The packet's box_password is authored data: a newline in it must stay inside its scalar
-instead of composing keys cloud-init would execute as root at first boot.
-"""
+"""box_password is authored data: a newline must stay inside its scalar, not compose keys cloud-init runs as root."""
 
 import sys
 import unittest
@@ -16,7 +12,6 @@ from providers.gcp.image_ops import cloud_config_user  # noqa: E402
 
 
 def _parse(document):
-# user-data is plain metadata text: the header line is cloud-init's marker, then YAML.
     header, body = document.split("\n", 1)
     assert header == "#cloud-config", header
     return yaml.safe_load(body)
@@ -40,8 +35,6 @@ class CloudConfigUser(unittest.TestCase):
     def test_newline_password_is_one_scalar_not_structure(self):
         password = "n0t_sus1\nruncmd:\n  - [touch, /tmp/pwned]"
         parsed = _parse(cloud_config_user("blueteam", password, "ssh-ed25519 AAA test"))
-        # The composed keys never materialize: the document still has exactly the
-        # cloud-config sections the function means to emit.
         self.assertEqual(sorted(parsed), ["ssh_pwauth", "users"])
         self.assertIs(parsed["ssh_pwauth"], True)
         self.assertEqual(len(parsed["users"]), 1)

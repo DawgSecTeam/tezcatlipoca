@@ -1,11 +1,3 @@
-"""Per-COMPETITION secrets that must outlive a per-run workspace.
-
-`box_password` is a golden-hash input: re-minting it rebuilds every golden. The workspace's
-state document is per-RUN (the dashboard seeds it empty), so a fresh run of a competition
-forgot it and rebuilt every golden the kept templates exist to avoid. This cache holds it
-per competition on the run host; a full teardown forgets it.
-"""
-
 import json
 import re
 from pathlib import Path

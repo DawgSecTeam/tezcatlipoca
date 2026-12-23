@@ -1,5 +1,3 @@
-"""Between-phase engine-context read, and the end-of-deploy credentials/summary output."""
-
 import os
 import time
 from pathlib import Path
@@ -10,8 +8,6 @@ from deploy_lib.phases._estate import engine_context
 
 
 def connect_estate(ctx):
-    # Between phases 2 and 3, outside every from_phase guard: a --from-phase 3+ resume never creates
-    # the engine. The sequencer leaves current_phase unset here so a failure reports the requested phase.
     if not ctx.tf_ctx:
         ctx.tf_ctx = engine_context(ctx)
     ctx.ssh_key = Path(ctx.tf_ctx["ssh_key_path"])
@@ -66,10 +62,7 @@ def write_credentials_file(ctx):
 
 
 def print_live_summary(ctx):
-    # the only place the generated secrets are printed
-    # The dashboard persists this stdout to run.log and serves it; TEZ_REDACT_CONSOLE makes it
-    # keep the operator-facing banner without the credential values (F-056). credentials.txt
-    # remains the 0600 place an operator reads them from.
+    # The dashboard persists this stdout to run.log and serves it; TEZ_REDACT_CONSOLE keeps the operator-facing banner without the credential values — credentials.txt remains the 0600 place an operator reads them from.
     redact = bool(os.environ.get("TEZ_REDACT_CONSOLE"))
 
     def secret(value):
@@ -92,8 +85,6 @@ def print_live_summary(ctx):
         print(f"Scoring login: scoring / {secret(ctx.scoring_password)}   (automation; "
               f"separate session from admin)")
     if ctx.inject_password:
-        # the count is local either way; "loaded" was a claim about the engine the deploy never
-        # checked, and on a held start it was false — seed.py defers create_injects to `start`
         print(f"Inject login:  inject / {secret(ctx.inject_password)}   ({len(ctx.injects)} "
               f"inject(s) {'created at start' if ctx.state.get('hold_start') else 'loaded'})")
     print("\nTeam logins:")
@@ -107,8 +98,6 @@ def print_live_summary(ctx):
 
 
 def finish_deploy(ctx):
-    # the last thing deploy() does
-    # The slots are real VMs from here on, so the collision gate covers them by itself.
     from infra import reservations
     reservations.release(ctx.comp_dir)
     write_credentials_file(ctx)

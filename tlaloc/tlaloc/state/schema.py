@@ -1,21 +1,11 @@
-"""State primitives: timestamps, atomic writes, the schema version.
-
-world.json is written 0600 (it holds credentials by design), atomically
-(mkstemp + chmod + replace) and behind an flock. A lesson from the earlier agent:
-the director's stale in-memory copy clobbered an operator re-seed's artifact
-records — a bare atomic write is not enough with two writers; the flock +
-reload-then-mutate-then-save contract is the whole concurrency story, there is
-deliberately NO merge.
-"""
+"""State primitives: timestamps, atomic writes, schema version. world.json is written 0600 (holds credentials by design), atomically and behind an flock; reload-then-mutate-then-save, deliberately NO merge."""
 
 import calendar
 import os
 import tempfile
 import time
 
-# Bump ONLY with a deliberate schema change; an existing world.json with a
-# different version is refused (fresh state dir per comp — the earlier agent's
-# --reset-event cross-event leak has no place to happen).
+# Bump ONLY with a deliberate schema change; a different-version world.json is refused (fresh state dir per comp).
 SCHEMA = 2
 
 
@@ -24,7 +14,6 @@ def now_iso():
 
 
 def parse_ts(ts):
-    """Epoch seconds for a now_iso() timestamp; 0 (ancient) on garbage."""
     try:
         return calendar.timegm(time.strptime(ts, "%Y-%m-%dT%H:%M:%S"))
     except (TypeError, ValueError):

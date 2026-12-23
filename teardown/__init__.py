@@ -1,5 +1,3 @@
-"""The teardown object model (docs/internals.md#teardown)."""
-
 from teardown.engine import CleanReport, TeardownEngine  # noqa: F401
 from teardown.inventory import Inventory  # noqa: F401
 from teardown.machinery import (TEARDOWN_WORKERS, load_ownership,  # noqa: F401

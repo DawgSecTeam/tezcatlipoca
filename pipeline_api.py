@@ -1,5 +1,3 @@
-"""Stable import surface for the hyphenated entry-point scripts."""
-
 from common.constants import PER_MACHINE_NAKON_BUDGET
 from guests.domain_ops import deploy_domain_configs
 from engine.engine_health_ops import ensure_nat_forwarding

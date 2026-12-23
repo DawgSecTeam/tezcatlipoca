@@ -32,13 +32,6 @@ from common.utils import valid_comp_name
 
 
 def hold_sleep_off():
-    """Hold the operator's machine awake for the run, re-exec'ing once under the blocker.
-
-    An idle suspend freezes the harness mid-stage and the box's ssh dies under it: run29's
-    two-hour c2-prep was reported failed 16 minutes after the command had finished, because
-    the operator's laptop slept (KDE PowerDevil) and red01 reset the dead channel. Every
-    child inherits the inhibitor, so one re-exec covers the whole stage sequence.
-    """
     if os.environ.get("TEZ_SLEEP_HELD") or not shutil.which("systemd-inhibit"):
         return
     probe = ["systemd-inhibit", "--what=sleep", "--mode=block", "--who=tezcatlipoca",
@@ -54,12 +47,9 @@ def hold_sleep_off():
 def main():
     # evidence files, jars and logs must be private regardless of the operator's umask
     os.umask(0o077)
-    # the harness's IN-PROCESS paths (teardown runner, compworld) read config from this env, not the deploy child's
     from dotenv import load_dotenv
     load_dotenv(core.REPO / ".env")
-    # active() snapshots the environment on first use, and importing the modules above can
-    # already have done so — a later load cannot patch that snapshot (run-e1d455bf-run8: a
-    # --skip-deploy run died at red staging with "config 'proxmox.endpoint' is not set").
+    # active() snapshots env on first use; reset() after load_dotenv or the snapshot stays stale.
     from estate import config as estate_config
     estate_config.reset()
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -89,8 +79,6 @@ def main():
     p.add_argument("--from-template", default=None)
     p.add_argument("--teams", type=int, default=2)
     p.add_argument("--duration-min", type=int, default=90)
-    # A real incident cycle costs 20-30 min on the club's endpoint (docs/rehearsal-gates.md), so
-    # the 600 s knob cuts every cycle before it can log, restore or submit. Per-run override.
     p.add_argument("--blue-concurrency", dest="blue_concurrency", type=int, default=None,
                    help="how many blue cycles may run at once against one endpoint+model "
                         "(a backend serving N sessions concurrently wants N; default 1 "
@@ -114,7 +102,6 @@ def main():
                    help="separate LLM base URL for team2's blue (default: same as --blue-base-url)")
     p.add_argument("--blue2-model", default=None,
                    help="model for team2's blue when --blue2-base-url is set")
-    # default None lets the resolver consult the comp's own reservation (Compfile red01_ip)
     p.add_argument("--red-ip", default=None,
                    help="red01 IP on the cluster; empty resolves the comp's own reservation "
                         "(Compfile red01_ip), else selects one from the red band")
@@ -151,9 +138,6 @@ def main():
                         "use for known-benign drift, never as a habit")
     args = p.parse_args()
     args.blue_base_url = args.blue_base_url or args.llm_base_url
-    # The standing value lives in the engine env the dashboard copies into every worktree
-    # (.env), so a backend's session count is config, not a flag on each submit — and it
-    # works without restarting the dashboard to forward the argument.
     args.blue_concurrency = int(args.blue_concurrency
                                 or os.environ.get("TEZ_BLUE_CONCURRENCY") or 1)
 
@@ -164,10 +148,8 @@ def main():
     comp = resolve_comp_dir(args.competition, args.comp_dir)
     if args.resume_event:
         if not comp.is_dir():
-            # resolve_run_dir creates the comp dir — a typo must not mint one for a run that cannot exist
             sys.exit(f"no such competition: {comp}")
         lock_ops.acquire_scrim_lock(comp)
-        # the run dir recorded in test.json is authoritative — a resume never forks the evidence
         run_dir, test_dir = test_folder.resolve_run_dir(comp, args)
         log(f"test folder: {test_dir}")
         manifest = run_manifest.load_manifest(run_dir)
@@ -191,8 +173,6 @@ def main():
         refusal = run_manifest.resume_refusal(remaining, force=args.force_resume)
         if refusal:
             sys.exit(refusal)
-        # The state says live when the driver died mid-event; the run-dir T0 is what proves
-        # this resume belongs to THAT T0 (a foreign live event's is different).
         lock_ops.refuse_live_event(comp, allow=args.allow_live_range, run_t0=t0)
         lock_ops.acquire_range_engine_lock(comp)
         log(f"RESUME: re-entering stage_run at T+{int((time.time() - t0) / 60)}min "
@@ -214,11 +194,9 @@ def main():
     if not (comp / "Compfile").exists():
         sys.exit(f"no such competition: {comp}")
     lock_ops.acquire_scrim_lock(comp)
-    # A scrim of a range whose state records a live/ended event is the F-075 destructive case.
     lock_ops.refuse_live_event(comp, allow=args.allow_live_range)
     if args.skip_deploy:
-        # No deploy child runs, so this scrim takes the engine lock itself; a full deploy's
-        # create-competition child takes it and a parent holding it would refuse the child.
+        # No deploy child runs here, so this scrim takes the engine lock itself (a parent holding it would refuse the child).
         lock_ops.acquire_range_engine_lock(comp)
 
     run_dir, test_dir = test_folder.resolve_run_dir(comp, args)
@@ -226,7 +204,6 @@ def main():
     args.run_dir = str(run_dir)
     log(f"run dir: {run_dir}")
     log(f"test folder: {test_dir}")
-    # stage_author predates the run dir; re-record so the dashboard's stage list opens with `author`
     if args.new:
         run_manifest.record_phase(run_dir, args, "author")
 
@@ -245,12 +222,8 @@ def main():
         log("packet.md missing — generating")
         procs.run([core.local_python(), "generate-packet.py", str(comp)], cwd=core.REPO, timeout=120)
 
-    # The pre-T0 fire test must see a quiet range: a freshly deployed range's phase 7 starts
-    # the red loop, and a reused one (--skip-deploy) is still attacking. stage_red restarts
-    # it at T0.
+    # The pre-T0 fire test needs a quiet range; stage_red restarts red at T0.
     red_link.stop_red_director(args)
-    # A4: the comp's forwarder wiring (if it ships telemetry.ensure.sh) runs HERE — red is
-    # stopped, and the pre-T0 telemetry gate measures the result before committing the event.
     telemetry_ensure.run_if_declared(args, comp)
     run_manifest.record_phase(run_dir, args, "verify")
     fire_test.stage_verify(args, comp, creds)
@@ -259,16 +232,11 @@ def main():
     blue_agent.stage_blues(args, comp, run_dir, creds, time.time())
 
     red_setup_started = time.time()
-    # marker BEFORE stage_red: red01 deploys take tens of minutes; a death in there must leave a resume marker
     run_manifest.record_phase(run_dir, args, "red")
     red_stage.stage_red(args, comp, creds, run_dir)
-    # The platform's operator agent (workdir + access) stages beside tlaloc; its
-    # feed thread starts with the event, like the blue ones.
     args.red_c3rberus = red_c3rberus.stage_operator(args, comp, run_dir)
-    # Start red at T0 so its opening cycle doesn't hit services before blue's first turn.
     red_link.start_red_director(args)
     t0 = time.time()
-    # Start the scoring engine clock at T0 (preflight checks don't record rounds).
     if start_engine_clock(comp, getattr(args, "engine_ip", None)):
         raise RuntimeError("the scoring engine's clock did not start — nothing would score")
     write_state(run_dir / "T0.txt", {"t0": t0, "duration_min": args.duration_min})

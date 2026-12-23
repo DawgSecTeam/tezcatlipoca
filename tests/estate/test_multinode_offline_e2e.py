@@ -1,10 +1,3 @@
-"""Multi-node pipeline, offline and integrated: a synthetic 3-node nodes.json through
-resolve_placement (real probes against a fake Proxmox), the REAL multinode preflight over the
-same fake, build_estate_inputs' satellite inputs, and the jump ruleset for every satellite.
-
-The unit tests in test_multinode.py stub each layer separately; this one wires them together
-the way a deploy does, so a facade/module-qualification slip between layers shows up here."""
-
 import json
 import os
 import sys
@@ -58,7 +51,6 @@ def _templates(node, base=True):
     return out
 
 
-# endpoint -> VM list; answers just the paths the probe/preflight/jump code reads
 class FakeProxmox:
 
     def __init__(self, vms_by_endpoint):
@@ -116,19 +108,16 @@ class MultinodeOfflineE2E(unittest.TestCase):
         self.assertTrue(placement_record.read_placement(self.comp),
                         "the placement record is in the document")
         self.assertEqual(engine.name, placement["engine_node"])
-        # n1 is capped at 2 teams, so a 5-team comp must use satellites
         used = set(placement["team_nodes"].values())
         self.assertGreaterEqual(len(used), 3)
         sat_slots = sorted(s for s in placement["slots"].values() if s)
         self.assertEqual(sat_slots, [1, 2])
 
-        # resolve again: the document's placement is authoritative, no new probe traffic
         n_calls = len(self.fake.calls)
         again, _ = self._resolve()
         self.assertEqual(again["team_nodes"], placement["team_nodes"])
         self.assertEqual(len(self.fake.calls), n_calls)
 
-        # the real multi-node preflight over the same fake estate
         placement_record.activate_placement(placement)
         self.addCleanup(placement_record.deactivate_placement, {})
         with patch.object(client, "proxmox_api_for", self.fake), \
@@ -139,27 +128,23 @@ class MultinodeOfflineE2E(unittest.TestCase):
                                               engine_mgmt_ip="10.0.0.250", check_free=True,
                                               our_run_tag=None))
 
-        # the estate path reads the placement directly: slot 0's teams are the engine's NICs
         ctx = DeployContext(name="mn", box_username="ubuntu", comp_name="mn", boxes=BOXES,
                             teams=TEAMS, box_password="bp", state={}, run_id="run-0badf00d",
                             engine_vmid=1000, placement=placement)
-        ctx.engine_mgmt_ip = estate_inputs.engine_mgmt_ip_from_env()  # as prepare() does
+        ctx.engine_mgmt_ip = estate_inputs.engine_mgmt_ip_from_env()
         estate_inputs.build_estate_inputs(ctx, self.comp)
         slot0 = {t["identifier"] for k, t in TEAMS.items()
                  if placement["team_slots"][k] == 0}
         self.assertEqual(set(slot_team_identifiers(ctx)), slot0)
         self.assertEqual(ctx.engine_mgmt_ip, "10.0.0.250")
-        # The routes are computed at engine-network time; every satellite team subnet must
-        # be reachable through its jump.
         from multinode.placement_record import satellite_routes_for
         routes = {r["subnet"] for r in satellite_routes_for(placement)}
         for sat in placement["satellites"]:
             for key in sat["teams"]:
                 self.assertIn(f"192.168.{TEAMS[key]['identifier']}.0/24", routes)
         mode = estate_state.state_path(self.comp).stat().st_mode & 0o777
-        self.assertEqual(mode, 0o600)  # holds tokens + passwords
+        self.assertEqual(mode, 0o600)
 
-        # jump rulesets for each satellite only cover that satellite's teams
         checked = 0
         for sat in placement["satellites"]:
             idents = [TEAMS[k]["identifier"] for k in sat["teams"]]

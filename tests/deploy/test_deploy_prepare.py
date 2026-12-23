@@ -1,5 +1,3 @@
-"""Offline unit tests for prepare()'s extracted steps (each step fills the DeployContext it is given)."""
-
 import hashlib
 import json
 import os
@@ -45,8 +43,6 @@ def _prior(comp_dir, **overrides):
 
 
 class EngineVmidResolution(unittest.TestCase):
-# The first step: the vmid everything else (the lock, phase-1 destroy) keys on.
-
     def test_fresh_run_takes_the_scoring_vmid_flag(self):
         with tempfile.TemporaryDirectory() as d:
             ctx = DeployContext()
@@ -55,7 +51,6 @@ class EngineVmidResolution(unittest.TestCase):
 
 
     def test_fresh_run_without_a_flag_takes_the_env_vmid(self):
-        # TEZ_SCORING_VMID ships in every env variant and used to be silently ignored
         with tempfile.TemporaryDirectory() as d:
             with patch.dict(os.environ, {"TEZ_SCORING_VMID": "777"}):
                 ctx = DeployContext()
@@ -63,7 +58,6 @@ class EngineVmidResolution(unittest.TestCase):
         self.assertEqual(ctx.engine_vmid, 777)
 
     def test_a_non_numeric_env_vmid_refuses_by_name(self):
-        # Silently taking the default makes a wrong scoring vmid invisible
         with tempfile.TemporaryDirectory() as d:
             with patch.dict(os.environ, {"TEZ_SCORING_VMID": "not-a-number"}):
                 ctx = DeployContext()
@@ -73,8 +67,7 @@ class EngineVmidResolution(unittest.TestCase):
         self.assertIn("must be a number", str(raised.exception))
 
     def test_resume_reads_the_vmid_from_state_not_the_flag(self):
-        # On resume the document is authoritative: the engine that exists at that vmid is
-        # the one the lock and phase-1 destroy must address, whatever the flag says.
+        # On resume the state document is authoritative: the lock and phase-1 destroy must address the engine that exists, whatever the flag says.
         with tempfile.TemporaryDirectory() as d:
             comp_dir = Path(d)
             estate_state.write_flat(comp_dir, {"scoring_vm_id": 4321})
@@ -84,15 +77,12 @@ class EngineVmidResolution(unittest.TestCase):
 
 
 def _load_and_gate(ctx, comp_dir, from_phase, force):
-# What prepare() does with the prior state: load it, then run the resume gates.
     dl_inputs.load_prior_deploy_state(ctx, comp_dir, from_phase)
     dl_gates.check_resume_gates(comp_dir, ctx.state_path, ctx.previous_state,
                                 from_phase, force=force)
 
 
 class PriorStateGuards(unittest.TestCase):
-# The state read + the two refusals, plus the guard_resume_from_phase wiring.
-
     def _comp_dir(self, tmp, state=None):
         comp_dir = Path(tmp)
         if state is not None:
@@ -108,7 +98,6 @@ class PriorStateGuards(unittest.TestCase):
 
 
     def test_pipeline_v2_state_is_refused(self):
-        # A state from another pipeline version numbers its phases differently.
         with tempfile.TemporaryDirectory() as d:
             comp_dir = self._comp_dir(d, {"pipeline_version": 2, "last_phase": 3})
             ctx = _prior(comp_dir)
@@ -118,8 +107,6 @@ class PriorStateGuards(unittest.TestCase):
         self.assertIn("different things", str(raised.exception))
 
     def test_a_fresh_deploy_refuses_a_foreign_pipeline_state(self):
-        # from_phase<=1 used to skip the version check and adopt the document's run id and
-        # structured sections, so a stale workspace silently inherited another pipeline's range.
         with tempfile.TemporaryDirectory() as d:
             comp_dir = self._comp_dir(d, {"pipeline_version": 999, "last_phase": 4})
             ctx = _prior(comp_dir)
@@ -135,8 +122,6 @@ class PriorStateGuards(unittest.TestCase):
             _load_and_gate(_prior(comp_dir), comp_dir, 1, False)
 
     def test_a_fresh_retry_of_an_uncheckpointed_document_is_allowed(self):
-        # This pipeline stamps the version with its first checkpoint, so a run that died in
-        # prepare leaves an unversioned doc: retrying it fresh must not be called foreign.
         with tempfile.TemporaryDirectory() as d:
             comp_dir = self._comp_dir(d, {"last_phase": 0})
             _load_and_gate(_prior(comp_dir), comp_dir, 1, False)
@@ -149,8 +134,6 @@ class PriorStateGuards(unittest.TestCase):
 
 
 class PlacementAndLock(unittest.TestCase):
-# Placement precedes the endpoint-keyed lock, and the lock uses the resolved vmid.
-
     def _run(self, engine_vmid, resolve_return, record=None):
         order = record if record is not None else []
         ctx = _ctx(state_path=Path("/nonexistent/state.json"), previous_state={},
@@ -170,8 +153,6 @@ class PlacementAndLock(unittest.TestCase):
         self.assertEqual(placement, {"team_slots": {"team1": 0}})
 
     def test_the_engine_record_is_an_input_to_the_one_mgmt_ip_resolution(self):
-        # the record used to overwrite the resolved value AFTER prepare, silently beating
-        # --engine-mgmt-ip; it is now one input to the single resolution, and the flag wins
         from deploy_lib.prepare import _resolve_engine_mgmt_ip
         from multinode.nodes_config import NodeRecord
         record = NodeRecord(name="n1", endpoint="https://n1.lab:8006", node="pve1",
@@ -192,9 +173,6 @@ class PlacementAndLock(unittest.TestCase):
 
 
 class EngineMgmtIpAutoSelection(unittest.TestCase):
-# The engine's management address is selected only on a fresh deploy where neither the
-#     flag, the placement, nor the profile chose one — and never from an incomplete scan.
-
     ENV = {"TEZ_SSH_PRIVATE_KEY_PATH": "/tmp/key", "TEZ_PROXMOX_NODE": "pve",
            "TEZ_PROXMOX_ENDPOINT": "https://new:8006/"}
 
@@ -260,9 +238,6 @@ class EngineMgmtIpAutoSelection(unittest.TestCase):
         select.assert_not_called()
 
     def test_a_resume_uses_the_prior_states_engine_ip_not_the_default(self):
-        # A single-node range has no placement engine record; the state document is the
-        # only record. Resuming on the default retargeted the engine at .250 (the VM was
-        # built at .243) and every phase-3 SSH died against a host that does not exist.
         from deploy_lib.prepare import _resolve_engine_mgmt_ip
         with tempfile.TemporaryDirectory() as d:
             ctx = _ctx(comp_dir=Path(d), engine_vmid=1234,
@@ -277,10 +252,6 @@ class EngineMgmtIpAutoSelection(unittest.TestCase):
         select.assert_not_called()
 
     def test_the_engine_identity_survives_a_later_phase_save(self):
-        # persist_state absorbs ctx.state with replace=True. build_estate_inputs wrote the
-        # document but not ctx.state, so the next phase save deleted engine_mgmt_ip (and
-        # endpoint/node/datastore) from the identity — the 2026-11-12 run's state had only
-        # comp_name/run_id/scoring_vm_id/platform left.
         from deploy_lib.context import persist_state
         with tempfile.TemporaryDirectory() as d:
             comp_dir = Path(d)
@@ -299,8 +270,6 @@ class EngineMgmtIpAutoSelection(unittest.TestCase):
 
 
 class EstateInputs(unittest.TestCase):
-# The document build, the stale-state guard and the engine mgmt IP/gw defaults.
-
     ENV = {"TEZ_SSH_PRIVATE_KEY_PATH": "/tmp/key", "TEZ_PROXMOX_NODE": "pve",
            "TEZ_PROXMOX_ENDPOINT": "https://new:8006/"}
 
@@ -311,8 +280,6 @@ class EstateInputs(unittest.TestCase):
         with patch.dict(os.environ, env if env is not None else self.ENV, clear=True):
             ctx.engine_mgmt_ip = dl_estate_inputs.engine_mgmt_ip_from_env()
             dl_estate_inputs.build_estate_inputs(ctx, comp_dir)
-            # os.environ is restored when patch.dict exits, so snapshot the two engine
-            # vars here
             env_view = {"engine_mgmt_ip": config.active().engine.mgmt_ip,
                         "engine_mgmt_gw": config.active().engine.mgmt_gw,
                         "marked_default":
@@ -321,7 +288,6 @@ class EstateInputs(unittest.TestCase):
 
 
     def _stale_gate(self, previous_state, engine_vmid=1000, from_phase=1):
-    # gates.check_stale_estate_state refuses a document recorded against another host.
         with tempfile.TemporaryDirectory() as d:
             with patch.dict(os.environ, self.ENV, clear=True):
                 dl_gates.check_stale_estate_state(Path(d), "probe", previous_state,
@@ -338,10 +304,6 @@ class EstateInputs(unittest.TestCase):
         self.assertIn("1090", str(raised.exception))
 
     def test_pre_split_state_without_platform_is_judged_as_proxmox(self):
-        # A doc with no identity.platform is proxmox by the pre-split fallback; a gcp://
-        # deployed_endpoint on such a doc reads as a host mismatch and refuses. Fixed
-        # docs always carry platform (the mint skeleton keeps it), so this is only the
-        # pre-split document's documented behavior.
         with self.assertRaises(SystemExit) as raised:
             self._stale_gate({"deployed_endpoint": "gcp://proj/zone", "scoring_vm_id": 1000})
         self.assertIn("this run targets https://new:8006", str(raised.exception))
@@ -363,7 +325,6 @@ class EstateInputs(unittest.TestCase):
         env = dict(self.ENV, TEZ_ENGINE_MGMT_IP="10.0.0.5")
         with patch.dict(os.environ, env, clear=True):
             ip = dl_estate_inputs.engine_mgmt_ip_from_env("10.0.0.77")
-            # downstream (the engine-template build VM's ipconfig0) reads the config
             resolved = config.active().engine.mgmt_ip
             marked_default = "TEZ_ENGINE_MGMT_IP_IS_DEFAULT" in os.environ
         self.assertEqual(ip, "10.0.0.77")
@@ -373,7 +334,6 @@ class EstateInputs(unittest.TestCase):
 
 class TargetSplit(unittest.TestCase):
     def test_unmanaged_boxes_stay_in_all_targets_but_leave_the_work_lists(self):
-        # the real shape enumerate_targets returns — the roster mirror needs all of it
         targets = [
             {"vmid": 1, "vm_name": "team1-web01", "ip": "192.168.101.2", "node": "pve",
              "slot": 0, "box_name": "web01", "team_key": "team1",
@@ -403,11 +363,8 @@ class TargetSplit(unittest.TestCase):
         p_persist.assert_called_once()
 
 
+# The gcp engine's address is the ephemeral public IP phase 2 records; the Proxmox TEZ_ENGINE_MGMT_IP must never supply it.
 class GcpEngineMgmtIp(unittest.TestCase):
-# The gcp engine's address is the ephemeral public IP phase 2 records; the Proxmox
-# TEZ_ENGINE_MGMT_IP must never supply it (a resume clobbered it and every box wait
-# proxied to 10.0.0.252, live 2026-11-28).
-
     def test_a_gcp_resume_uses_the_recorded_public_ip_not_the_proxmox_env(self):
         from deploy_lib import prepare as dl_prepare
         ctx = _ctx(platform="gcp", previous_state={"engine_mgmt_ip": "35.224.158.143"})
@@ -435,9 +392,6 @@ class GcpEngineMgmtIp(unittest.TestCase):
 
 
 class GcpBaseIdentity(unittest.TestCase):
-# A gcp profile has no template vmids: the golden hash must key on the resolved image,
-# or every gcp deploy dials a Proxmox endpoint that does not exist in its profile.
-
     def test_gcp_hashes_the_resolved_image_and_never_reads_template_vmids(self):
         with tempfile.TemporaryDirectory() as d:
             comp_dir = Path(d)

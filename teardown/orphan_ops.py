@@ -1,5 +1,3 @@
-"""Reclaim an orphaned run: the VMs a discarded comp dir left behind."""
-
 import os
 
 import requests
@@ -14,8 +12,7 @@ RETIRE_PATH = "/api/ranges/retire"
 
 
 def refuse_when_state_exists(comp, run_tag):
-# orphan mode is for a run whose comp dir is gone; a dir that still holds the run id — in ANY
-# comps root this checkout can see, not only the invoking one — is the sanctioned path
+# A dir that still holds the run id — in ANY comps root this checkout can see — is the sanctioned path, not orphan mode.
     from common.comp_paths import visible_comps_roots
     from estate import state as estate_state
     for root in visible_comps_roots():
@@ -31,8 +28,7 @@ def refuse_when_state_exists(comp, run_tag):
 
 
 def refuse_frozen_reclaim(comp, run_tag, *, allow_templates=False, end_of_competition=False):
-# A FROZEN record survives only in a state document: find one anywhere visible and refuse an
-# orphan reclaim of it — the templates it protects are the verified artifacts the event runs on.
+# Find a FROZEN record anywhere visible and refuse the orphan reclaim — the templates it protects are the verified artifacts the event runs on.
     if end_of_competition:
         return
     from common.comp_paths import visible_comps_roots
@@ -50,8 +46,6 @@ def refuse_frozen_reclaim(comp, run_tag, *, allow_templates=False, end_of_compet
                 continue
             name = flat.get("comp_name") or candidate.name
             same_run = flat.get("run_id") == run_tag
-            # a frozen record is competition-wide, never run-scoped: it has no run id itself,
-            # so destroying this competition's templates on behalf of any run would cross it
             if not (same_run or (allow_templates and name == comp)):
                 continue
             raise Refusal(
@@ -68,11 +62,8 @@ def refuse_frozen_reclaim(comp, run_tag, *, allow_templates=False, end_of_compet
 
 
 def dashboard_handoff():
-# Dashboard address + bearer, inherited from the parent; a manual host has none and that must not fail the reclaim.
-    # Deliberately NO .env fallback: a stray file would let a reclaim retire a range on
-    # whatever dashboard it names. The handoff exists only in the parent's environment.
+    # Deliberately NO .env fallback: a stray file would let a reclaim retire a range on whatever dashboard it names.
     host = os.environ.get("TEZ_DASHBOARD_HOST", "")
-    # The service BINDS 0.0.0.0, which is a wildcard, not a connect address.
     host = "127.0.0.1" if host in ("0.0.0.0", "::") else host
     tokens = os.environ.get("TEZ_DASHBOARD_TOKENS", "")
     token = next((p.split("=", 1)[1].strip() for p in tokens.split(",") if "=" in p), "")
@@ -88,7 +79,6 @@ def _retire_call(run_tag):
 
 
 def retire_range(run_tag, *, log=print):
-# A reclaim is not a run, so the dashboard store is only updated here; reporting must never fail the reclaim.
     base, token = dashboard_handoff()
     if not (base and token):
         log("  dashboard    : no handoff (TEZ_DASHBOARD_HOST/TEZ_DASHBOARD_TOKENS) — the board "
@@ -117,7 +107,6 @@ def retire_range(run_tag, *, log=print):
 
 def reclaim(comp, run_tag, *, node, nodes=None, allow_templates=False,
             end_of_competition=False, log=print):
-# Destroys VMs carrying {tezcatlipoca, comp-<comp>, <run_tag>}; `remaining` non-empty means the reclaim did not finish.
     refuse_frozen_reclaim(comp, run_tag, allow_templates=allow_templates,
                           end_of_competition=end_of_competition)
     ownership = Ownership(comp, run_tag)
@@ -129,8 +118,7 @@ def reclaim(comp, run_tag, *, node, nodes=None, allow_templates=False,
         except Exception as e:                               # noqa: BLE001 - reported below
             log(f"  WARNING: could not list VMs on {n}: {e}")
     destroyed, kept, notes = [], [], []
-    # Non-templates FIRST: a linked clone's base volume still in use makes the template's
-    # destroy fail, and vmid order puts a golden (1xxx) before its team boxes (12xx+).
+    # Non-templates FIRST: a linked clone's base volume still in use makes the template's destroy fail.
     ordered = sorted(vms, key=lambda v: (bool(parse_vm_tags(v.get("tags")) & set(TEMPLATE_ROLES)),
                                          v["vmid"]))
     for vm in ordered:
@@ -182,7 +170,6 @@ def reclaim(comp, run_tag, *, node, nodes=None, allow_templates=False,
 
 
 def reclaim_gcp(comp, run_tag, *, allow_templates=False, end_of_competition=False, log=print):
-    """Reclaim an orphaned GCP run by label/prefix proof (`tz-comp`, `tz-run`)."""
     refuse_frozen_reclaim(comp, run_tag, allow_templates=allow_templates,
                           end_of_competition=end_of_competition)
     from common.constants import GOLDEN_TAG
