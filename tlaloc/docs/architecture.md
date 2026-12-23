@@ -6,7 +6,7 @@ tezcatlipoca (engine + dashboard + competitions repo): plan ── deploy ──
 │  phase 8: deploy implants (the seed) + start the loop (red01)
 │  └─ restore table + evidence; tlaloc report/verdict pulled from red01
 │  Compfile: red.{assume_breach, depth, duration_min, ladder, caps, windows, budget, clef_url, c2_*}
-├── nakon (facts) · Sliver C2 (default; legacy Mythic) · clef-flash (POST /v1/systemone)
+├── nakon (facts) · Sliver C2 (default; legacy Mythic) · decision model (POST /v1/systemone)
 ```
 
 No engine selector, no fallback. Deploy sequence: [deploy.md](deploy.md).

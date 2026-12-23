@@ -48,7 +48,9 @@ class Base(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, True)
         home = mock.patch.dict(os.environ, {"HOME": str(self.tmp / "home"),
-                                            "OPENROUTER_API_KEY": "fake-key-not-real"})
+                                            "OPENROUTER_API_KEY": "fake-key-not-real",
+                                            "TEZ_SCRIM_BLUE_MODEL": "m",
+                                            "TEZ_SCRIM_RED_MODEL": "m"})
         home.start()
         self.addCleanup(home.stop)
         self.root = self.tmp / "repo"

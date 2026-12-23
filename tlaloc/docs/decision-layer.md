@@ -1,6 +1,7 @@
 # The decision layer
 
-clef-flash (SystemOne-compatible, `POST /v1/systemone`) answers **typed questions with probabilities**
+The decision model — named by `clef.model` in the pushed config, never a literal in the agent
+(SystemOne-compatible, `POST /v1/systemone`) — answers **typed questions with probabilities**
 in one forward pass; they are not guaranteed calibrated. It is the only non-deterministic input to a
 cycle and can only choose between what `policy.candidates()` produced. Cycle: [architecture.md](architecture.md).
 

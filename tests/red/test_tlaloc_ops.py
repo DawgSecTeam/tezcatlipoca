@@ -135,12 +135,13 @@ class ConfigAndCommandTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             comp = compfile(tmp)
             cfg = to.tlaloc_config(comp, comp_id="demo", engine_ip="10.0.0.92",
-                                   clef_url="http://10.0.0.5:8080")
+                                   clef_url="http://10.0.0.5:8080", clef_model="m1")
         self.assertEqual(cfg["run"]["comp"], "demo")
         self.assertEqual(cfg["run"]["comp_dir"], to.INTEL_DIR)
         self.assertEqual(cfg["run"]["state_dir"], to.STATE_DIR)
         self.assertEqual(cfg["sensors"]["quotient_url"], "http://10.0.0.92")
         self.assertEqual(cfg["clef"]["base_url"], "http://10.0.0.5:8080")
+        self.assertEqual(cfg["clef"]["model"], "m1")
 
     def test_the_state_is_keyed_by_the_competition_not_the_workspace_dir(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -231,7 +232,7 @@ class FakeCtx:
 
 
 class PlantTests(unittest.TestCase):
-    CLEF = "red.clef_url http://10.0.0.9:8080\n"
+    CLEF = "red.clef_url http://10.0.0.9:8080\nred.clef_model test-model\n"
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -276,7 +277,7 @@ class PlantTests(unittest.TestCase):
 
     def test_assume_breach_off_skips_the_seed_and_manifest(self):
         self.comp = compfile(self.tmp.name + "off", "red.assume_breach off\nred.c2 off\n"
-                                    "red.clef_url http://clef.test\n")
+                                    "red.clef_url http://clef.test\nred.clef_model test-model\n")
         self.ctx = FakeCtx(self.comp)
         self._patch()
         out = to.plant_assume_breach(self.ctx, ssh_key="/k", runner=self.runner)
@@ -319,6 +320,16 @@ class PlantTests(unittest.TestCase):
             with self.assertRaises(RuntimeError) as cm:
                 to.plant_assume_breach(ctx, ssh_key="/k", runner=self.runner)
         self.assertIn("decision-model endpoint", str(cm.exception))
+
+    def test_a_missing_decision_model_name_fails_the_deploy(self):
+        comp = compfile(self.tmp.name + "nomodel",
+                        "red.assume_breach light\nred.clef_url http://clef.test\n")
+        ctx = FakeCtx(comp)
+        with mock.patch.dict(os.environ, {}, clear=False) as env:
+            env.pop("TEZ_CLEF_MODEL", None)
+            with self.assertRaises(RuntimeError) as cm:
+                to.plant_assume_breach(ctx, ssh_key="/k", runner=self.runner)
+        self.assertIn("decision-model name", str(cm.exception))
 
     def test_a_failed_provision_fails_the_deploy(self):
         self._patch(deploy={"side_effect": RuntimeError("boom")})
@@ -416,7 +427,8 @@ class PlantTests(unittest.TestCase):
 
     def test_a_reused_matrix_still_brings_the_listeners_up(self):
         self._patch()
-        self.comp = compfile(self.tmp.name + "slv", "red.clef_url http://10.0.0.9:8080\n")
+        self.comp = compfile(self.tmp.name + "slv",
+                             "red.clef_url http://10.0.0.9:8080\nred.clef_model test-model\n")
         self.ctx = FakeCtx(self.comp)
         manifest = self.comp / "red" / "manifest.json"
         manifest.parent.mkdir(parents=True, exist_ok=True)

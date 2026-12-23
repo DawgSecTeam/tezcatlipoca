@@ -85,8 +85,10 @@ def main():
                         "serialises them, which is what a llama.cpp slot needs)")
     p.add_argument("--cycle-timeout", dest="cycle_timeout", type=int, default=None,
                    help="seconds per blue cycle (default: knobs.cycle_timeout, 600)")
-    p.add_argument("--blue-model", default="k2", help="gateway model for blue agents")
-    p.add_argument("--red-model", default="k2", help="gateway model for red")
+    p.add_argument("--blue-model", default=os.environ.get("TEZ_SCRIM_BLUE_MODEL"),
+                   help="gateway model for blue agents (default $TEZ_SCRIM_BLUE_MODEL)")
+    p.add_argument("--red-model", default=os.environ.get("TEZ_SCRIM_RED_MODEL"),
+                   help="gateway model for red (default $TEZ_SCRIM_RED_MODEL)")
     p.add_argument("--enable-red-llm", action="store_true",
                    help="allow the local red LLM to author commands; clef stays the "
                         "decision layer and the deterministic policy remains the fallback")
@@ -140,6 +142,12 @@ def main():
     args.blue_base_url = args.blue_base_url or args.llm_base_url
     args.blue_concurrency = int(args.blue_concurrency
                                 or os.environ.get("TEZ_BLUE_CONCURRENCY") or 1)
+    if not args.blue_model:
+        sys.exit("--blue-model not set — export TEZ_SCRIM_BLUE_MODEL or pass the flag "
+                 "(model names come from the environment, never from code)")
+    if not args.red_model:
+        sys.exit("--red-model not set — export TEZ_SCRIM_RED_MODEL or pass the flag "
+                 "(model names come from the environment, never from code)")
 
     for nm in (args.competition, args.new):
         if nm and not valid_comp_name(nm):
