@@ -44,7 +44,7 @@ def gateway_proxy(ctx):
     # The outer ssh percent-expands ProxyCommand before the shell sees it and OpenSSH 10 makes an unknown escape fatal, so %C is doubled to hand the inner ssh a literal %C.
     opts = " ".join(shlex.quote(part) for part in engine_ssh_opts(ctx)).replace("%", "%%")
     return (f"ssh -i {shlex.quote(str(ctx['ssh_key_path']))} {opts} -W %h:%p "
-            f"{ctx['vm_username']}@{ctx['scoring_engine_ip']}")
+            f"{shlex.quote(str(ctx['vm_username']))}@{shlex.quote(str(ctx['scoring_engine_ip']))}")
 
 
 def box_ssh_opts(proxy, *, extra_opts=()):

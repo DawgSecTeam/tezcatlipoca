@@ -604,7 +604,9 @@ FW_INSPECT_CMD = {"pfsense": "pfctl -sr", "vyos": "show firewall"}
 
 
 def _route_probe(ssh_ctx, tid):
-    r = ssh_on_gateway(ssh_ctx, f"ip route get 192.168.{tid}.1", timeout=15)
+    if not (str(tid).isdigit() and 1 <= int(tid) <= 254):
+        raise ValueError(f"invalid team identifier for route probe: {tid!r}")
+    r = ssh_on_gateway(ssh_ctx, f"ip route get 192.168.{int(tid)}.1", timeout=15)
     out = (r.stdout or "").strip()
     if f"via 172.31.{tid}.2" in out:
         return True, out

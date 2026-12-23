@@ -244,7 +244,7 @@ def access_state(tf_ctx):
 
 _CHECK_SCRIPT = r'''
 import base64, json, os, socket, sys, threading, urllib.error, urllib.request
-A = json.loads(base64.b64decode(sys.argv[1]))
+A = json.loads(base64.b64decode(sys.stdin.read()))
 PORT = A["port"]
 BASE = f"http://127.0.0.1:{PORT}"
 out = []
@@ -403,7 +403,7 @@ def check_portal(run_engine, comp_name, teams, admin_password, portal_config, co
                    concurrency)).encode()).decode()
     script = base64.b64encode(_CHECK_SCRIPT.encode()).decode()
     rc, out = run_engine(f"echo {script} | base64 -d > /tmp/tez-portal-check.py && "
-                         f"python3 /tmp/tez-portal-check.py {args}; "
+                         f"echo {args} | python3 /tmp/tez-portal-check.py; "
                          f"rc=$?; rm -f /tmp/tez-portal-check.py; exit $rc")
     last = (out or "").strip().splitlines()[-1:] or [""]
     try:

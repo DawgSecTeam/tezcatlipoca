@@ -53,3 +53,14 @@ class EventConfAuth:
         if role is None or not ok:
             return None
         return role, str(username)
+
+    def has_account(self, username, role):
+        """Whether the account exists with the given role, without checking the password.
+
+        Used to re-validate existing sessions when the account file changes — a removed
+        or role-changed account must revoke sessions that were issued before the change.
+        """
+        with self._lock:
+            self._load()
+            entry = self._accounts.get(str(username))
+            return entry is not None and entry[0] == role
