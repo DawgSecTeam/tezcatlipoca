@@ -15,8 +15,7 @@ def check_datastore_headroom(node, datastore, boxes, num_teams, label="", node_n
     if free is None:
         raise SystemExit(
             f"  ERROR: cannot read free space on datastore '{datastore}' — "
-            f"headroom cannot be verified. Fix the storage status endpoint, "
-            f"or set TEZ_SKIP_HEADROOM=1 to explicitly override."
+            f"headroom cannot be verified. Fix the storage status endpoint."
             + (f" (preflight{label})" if label else ""))
     free_gb = free / 1024 ** 3
     team_gb = num_teams * sum(b.get("disk_gb") or 40 for b in boxes)

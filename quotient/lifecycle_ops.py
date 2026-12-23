@@ -213,7 +213,9 @@ def _cmd_start_locked(args, comp_dir):
     try:
         return _cmd_start_body(args, comp_dir, state, base_url, password, session)
     finally:
-        session.close()
+        close = getattr(session, "close", None)
+        if close:
+            close()
 
 
 def _cmd_start_body(args, comp_dir, state, base_url, password, session):
