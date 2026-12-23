@@ -246,10 +246,13 @@ class NestedWaitIsBounded(unittest.TestCase):
             raise RuntimeError(
                 f"guest-agent exec pid=1 on vmid 221 did not finish within {timeout}s")
 
+        # _cycle_vm is a Proxmox-API estate op; this test covers the wait bounds, so the
+        # exhaustion cycle's stop/start is stubbed (the cycle path postdates this test).
         with patch.object(windows_ops, "time", clock), \
                 patch.object(windows_ops, "_wait_for_windows_setup_complete", return_value=True), \
                 patch.object(windows_ops, "guest_agent_exec_windows", side_effect=fake_exec), \
-                patch.object(windows_ops, "wait_for_guest_agent", return_value=True):
+                patch.object(windows_ops, "wait_for_guest_agent", return_value=True), \
+                patch.object(windows_ops, "_cycle_vm"):
             with self.assertRaises(RuntimeError) as caught:
                 windows_ops.bootstrap_windows_box("pve", 221, "192.168.125.3",
                                                   "192.168.125.1", "192.168.125.2", "pw",

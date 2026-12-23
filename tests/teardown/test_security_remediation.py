@@ -352,7 +352,8 @@ class VisibleCompsRoots(unittest.TestCase):
             main = Path(td) / "main"
             (main / "competitions").mkdir(parents=True)
             with mock.patch("common.comp_paths.comps_root", return_value=local), \
-                    mock.patch("common.comp_paths._main_worktree", return_value=main):
+                    mock.patch("common.comp_paths._main_worktree", return_value=main), \
+                    mock.patch("common.comp_paths.REPO_ROOT", Path(td) / "repo"):
                 roots = visible_comps_roots()
         self.assertEqual(roots, [local, main / "competitions"])
 
