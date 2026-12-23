@@ -19,10 +19,22 @@ def run_terminal_teardown(comp_dir, teams, boxes, name, *, env=None, full=True,
     competition = competition_name(comp_dir)
     frozen = frozen_state(comp_dir)
 
+    # Take the scoring-engine lock so a terminal teardown cannot run concurrently
+    # with a redeploy against the same engine (same lock redeploy-competition takes).
+    from nakonops.nakon_lock_ops import acquire_engine_lock
+    from estate import state as estate_state
+    _deployed = estate_state.load_flat(comp_dir)
+    _engine_vmid = int(_deployed.get("scoring_vm_id") or 0)
+    if _engine_vmid:
+        acquire_engine_lock(_engine_vmid)
+
     import providers
     is_gcp = providers.platform_from_state(comp_dir) == providers.GCP
     placement = None if is_gcp else read_placement(comp_dir)
     default_node = "" if is_gcp else config.active().proxmox.node
+    # Honour a node override in the caller-supplied env, not just ambient config
+    if env is not None and not is_gcp:
+        default_node = env.get("TEZ_PROXMOX_NODE") or default_node
     placement_nodes = [] if is_gcp else [default_node]
     if placement:
         placement_nodes = [engine_record(placement).node] + [
@@ -84,4 +96,7 @@ def record_evidence_done(comp_dir, test_dir=None, red_vmid=None):
     if not done:
         return
     _, ownership = load_ownership(comp_dir)     # Refusal: same verdict the runner would give
-    save_teardown_journal(comp_dir, {"run_id": ownership.run_id, "done": done})
+    from teardown.engine import load_teardown_journal
+    existing = load_teardown_journal(comp_dir)
+    merged_done = {**(existing.get("done") or {}), **done}
+    save_teardown_journal(comp_dir, {"run_id": ownership.run_id, "done": merged_done})
