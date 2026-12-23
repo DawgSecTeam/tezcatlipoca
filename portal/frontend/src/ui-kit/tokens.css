@@ -7,18 +7,18 @@
 @custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
 
 :root {
-  --bg: #f4f5f7;          /* page canvas */
-  --surface: #ffffff;     /* elevated cards, panels, modals, nav */
-  --sunken: #eceef2;      /* inputs, inset wells, table headers */
+  --bg: #f4f5f7;
+  --surface: #ffffff;
+  --sunken: #eceef2;
   --fg: #14171c;
   --muted: #525965;
   --faint: #676f7d;       /* >= 4.7:1 on --surface and --bg */
-  --edge: #e2e5eb;        /* standard subtle surface border */
-  --line: #e4e7ec;        /* internal dividers */
-  --accent: #0d7a6f;      /* jade */
+  --edge: #e2e5eb;
+  --line: #e4e7ec;
+  --accent: #0d7a6f;
   --accent-soft: #e3f4f1;
   --accent-fg: #ffffff;
-  --warn: #b45309;        /* amber for pending / held / check */
+  --warn: #b45309;
   --warn-soft: #fef3c7;
   --danger: #c4281c;
   --danger-soft: #fde8e7;
@@ -151,7 +151,6 @@ body { transition: background-color .15s, color .15s; }
 
 * { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 
-/* Unified Markdown rendering (editor preview, artifact preview, and student packet). */
 .prose-tez { @apply space-y-4 break-words text-sm leading-relaxed text-fg; }
 .prose-tez h1 { @apply text-balance font-display text-2xl font-semibold tracking-tight sm:text-3xl; }
 .prose-tez h2 { @apply mt-7 border-t border-line pt-4 font-display text-xl font-semibold sm:text-2xl; }

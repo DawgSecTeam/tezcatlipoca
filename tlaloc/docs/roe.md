@@ -33,11 +33,10 @@ overrides per key): `assume_breach`, `depth`, `duration_min` (the event clock), 
 - **The unrecoverable family** (`block_port`, `rotate_credlist`, `lockout`) is gated by
   `policy.unrecoverable_unlocked()`: an `unrecoverable` tier, the second half
   (`progress >= 0.5`), or a final window (`endgame_teardown`/`burn_down`).
-- **Caps are legacy config**: `max_down`, `min_standing`, `impact_cap_per_team` and `grace_min`
-  are still accepted and validated (the deploy refuses an OMITTED `max_down` /
-  `impact_cap_per_team`) so existing Compfiles load, but only `grace_min` — the opening discovery
-  window when the ladder is off — has policy effect; the per-service rule above replaced the
-  team-level gates.
+- **Caps are down to one key**: `grace_min` — the opening discovery window when the ladder is
+  off — is the only `caps` key left. `max_down`, `min_standing` and `impact_cap_per_team` were
+  removed (unenforced since `ec3f639`; the per-service rule above replaced the team-level gates),
+  and the deploy now REFUSES a Compfile that still carries them — delete them.
 - **Windows** are minutes before the end: `endgame_teardown` = the final window (pacing gates
   SUSPENDED — every mechanism legal, faster cadence); `burn_down` = the destructive sweep
   (default 10 min — every up scored service and scored port attempted with the strongest

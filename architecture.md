@@ -55,7 +55,7 @@ This document is the **normative contract** future runs, features, and audits ch
 ## 4. Adversary (`tlaloc` / `c3rberus`) & Scrim Contract
 
 1. **Deterministic Execution Gate**: Every red effect passes through a deterministic, non-LLM gate enforcing kill-switch absence, strict team-box IP targeting (excluding engine gateway, network, and broadcast addresses), OS-specific destructive-command linting, and retry ceilings.
-2. **ROE & Availability Floors**: Escalation ladders honor both percentage (`at_pct`) and elapsed-minute (`at_min`) thresholds in monotonic order. Per-team `(up, down)` service counts update in-flight after every landed impact so neither single-cycle chains nor multi-cycle loops ever violate `min_standing`, `max_down`, or `impact_cap_per_team`.
+2. **ROE & Availability Floors**: Escalation ladders honor both percentage (`at_pct`) and elapsed-minute (`at_min`) thresholds in monotonic order. Availability is gated per target service — the scoreboard must show it UP for at least 3 consecutive rounds (`MIN_UP_ROUNDS`) and red must not have taken it down inside its last 3 rounds — with `caps.grace_min` as the opening discovery window when the ladder is off; the legacy team-level caps (`min_standing`, `max_down`, `impact_cap_per_team`) were removed (unenforced since `ec3f639`) and are now refused at deploy time.
 3. **Scrim Validity (`run-agent-scrim.py`)**: Preflight validates every distinct `(endpoint, model)` pair for red and blue agents. Scrim reports lead with blue presence and red-blue interaction counts; a run without live blue agent activity is graded as a failed scrim regardless of red execution metrics.
 
 ---

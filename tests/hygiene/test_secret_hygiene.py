@@ -23,6 +23,8 @@ INTERNAL_ENV = {
     "TEZ_BLUE_CONCURRENCY": "scrim/cli.py default for --blue-concurrency (worktree .env)",
     "TEZ_BLUE_SANDBOX": "scrim/blue_agent.py opt-out: '0' runs a cycle unsandboxed",
     "TEZ_SLEEP_HELD": "scrim/cli.py hold_sleep_off re-exec guard (same process)",
+    "TEZ_BOX_CLOUD_INIT_TIMEOUT": "guests/box_settle_ops.py:75 direct env read (module constant)",
+    "TEZ_TLALOC_DURATION_MIN": "red/tlaloc_config.py:75 duration override; scrim/staging.py:128 writer",
     "XDG_STATE_HOME": "infra/reservations.py ledger location default",
     "BENCH_CAP": ".night4/cycle_bench.py cycle timeout",
     "TEZ_TEST_OFFLINE": "tests/conftest.py -> driver .env guard",

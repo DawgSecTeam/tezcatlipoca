@@ -114,10 +114,10 @@ def test_pattern_sets_are_non_empty_and_named():
 
 def test_defaults_are_never_aliased():
     cfg_a = config_mod.load_config()
-    cfg_a["red"]["caps"]["max_down"] = 99
+    cfg_a["red"]["caps"]["grace_min"] = 99
     cfg_b = config_mod.load_config()
-    assert cfg_b["red"]["caps"]["max_down"] == \
-        config_mod.DEFAULTS["red"]["caps"]["max_down"]
+    assert cfg_b["red"]["caps"]["grace_min"] == \
+        config_mod.DEFAULTS["red"]["caps"]["grace_min"]
 
 
 def test_explicit_missing_config_is_a_hard_error():
@@ -130,13 +130,13 @@ def test_compfile_red_block_is_the_authority(tmp_path):
     comp.mkdir()
     (comp / "Compfile").write_text(
         "comp demo\nteams 2\nred.assume_breach light\nred.depth 2\n"
-        "red.duration_min 60\nred.caps.max_down 3\n")
+        "red.duration_min 60\nred.caps.grace_min 3\n")
     cfg = config_mod.load_config()
     cfg = config_mod.apply_compfile(cfg, comp)
     assert cfg["red"]["assume_breach"] == "light"
     assert cfg["red"]["depth"] == 2
     assert cfg["red"]["duration_min"] == 60
-    assert cfg["red"]["caps"]["max_down"] == 3
+    assert cfg["red"]["caps"]["grace_min"] == 3
 
 
 def test_compfile_yaml_pointer(tmp_path):

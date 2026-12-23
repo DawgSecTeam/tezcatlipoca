@@ -141,20 +141,12 @@ def validate_red_block(block):
             problems.append({"field": f"red.ladder.tiers[{name}]",
                              "problem": f"unknown mechanism(s) {unknown}"})
     caps = block.get("caps") or {}
-    if caps and int(caps.get("min_standing", 1)) < 1:
-        problems.append({"field": "red.caps.min_standing",
-                         "problem": "must be >= 1 (the pin needs one reachable service)"})
-    # 0 means NO limit; an omitted cap silently ships an uncapped red, so the comp must state both — only an explicit 0 opts into unlimited.
-    if mode != "off":
-        for field in ("max_down", "impact_cap_per_team"):
-            value = caps.get(field)
-            if value is None:
-                problems.append({"field": f"red.caps.{field}",
-                                 "problem": "must be set explicitly — 0 opts into NO "
-                                            "limit; an omitted cap is refused"})
-            elif isinstance(value, bool) or not isinstance(value, int) or value < 0:
-                problems.append({"field": f"red.caps.{field}",
-                                 "problem": "must be an integer >= 0 (0 = no limit)"})
+    for field in ("max_down", "min_standing", "impact_cap_per_team"):
+        if field in caps:
+            problems.append({"field": f"red.caps.{field}",
+                             "problem": "was removed (legacy, unenforced since ec3f639) — "
+                                        "the per-service 3-round uptime gate replaces it; "
+                                        "delete it from the Compfile"})
     engine = str(block.get("c2_engine") or "sliver").strip().lower()
     if engine not in ("sliver", "mythic"):
         problems.append({"field": "red.c2_engine",
