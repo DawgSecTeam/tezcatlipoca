@@ -13,11 +13,11 @@ def check_datastore_headroom(node, datastore, boxes, num_teams, label="", node_n
     # The storage LIST zeroes/omits free on some pools; the per-store STATUS avail is the authoritative number
     free = proxmox_api("GET", f"/nodes/{node}/storage/{datastore}/status")["data"].get("avail")
     if free is None:
-        print(f"  WARNING: could not read free space on datastore '{datastore}' — "
-              f"headroom unchecked" if not label else
-              f"  Preflight{label}: WARNING could not read free space on "
-              f"'{datastore}' — headroom unchecked")
-        return
+        raise SystemExit(
+            f"  ERROR: cannot read free space on datastore '{datastore}' — "
+            f"headroom cannot be verified. Fix the storage status endpoint, "
+            f"or set TEZ_SKIP_HEADROOM=1 to explicitly override."
+            + (f" (preflight{label})" if label else ""))
     free_gb = free / 1024 ** 3
     team_gb = num_teams * sum(b.get("disk_gb") or 40 for b in boxes)
     # Full-clone artifacts on the SAME datastore that are not thin (one golden per box type, the engine template, the engine, red01); omitting them let a small range pass the gate and fill the pool mid-deploy

@@ -71,24 +71,27 @@ def load_nodes_config(path=None):
         _require(isinstance(raw, dict), f"nodes[{i}] must be an object")
         for key in ("name", "endpoint", "node", "datastore", "token_env"):
             _require(raw.get(key), f"nodes[{i}] is missing required field '{key}'")
-        rec = NodeRecord(
-            name=str(raw["name"]),
-            endpoint=str(raw["endpoint"]).rstrip("/"),
-            node=str(raw["node"]),
-            datastore=str(raw["datastore"]),
-            token_env=str(raw["token_env"]),
-            engine_base_vmid=int(raw.get("engine_base_vmid") or 0),
-            engine_mgmt_ip=str(raw.get("engine_mgmt_ip") or ""),
-            engine_mgmt_gw=str(raw.get("engine_mgmt_gw") or ""),
-            jump_mgmt_ip=str(raw.get("jump_mgmt_ip") or ""),
-            mgmt_bridge=str(raw.get("mgmt_bridge") or ""),
-            ssh_host=str(raw.get("ssh_host") or ""),
-            jump_template=str(raw.get("jump_template") or ""),
-            # `or` would turn an explicit 0 into the default: 0 teams is how an engine-only node is declared
-            weight=float(raw["weight"]) if raw.get("weight") is not None else 1.0,
-            max_teams=int(raw["max_teams"]) if raw.get("max_teams") is not None else 8,
-            tls_fingerprint=str(raw.get("tls_fingerprint") or ""),
-        )
+        try:
+            rec = NodeRecord(
+                name=str(raw["name"]),
+                endpoint=str(raw["endpoint"]).rstrip("/"),
+                node=str(raw["node"]),
+                datastore=str(raw["datastore"]),
+                token_env=str(raw["token_env"]),
+                engine_base_vmid=int(raw.get("engine_base_vmid") or 0),
+                engine_mgmt_ip=str(raw.get("engine_mgmt_ip") or ""),
+                engine_mgmt_gw=str(raw.get("engine_mgmt_gw") or ""),
+                jump_mgmt_ip=str(raw.get("jump_mgmt_ip") or ""),
+                mgmt_bridge=str(raw.get("mgmt_bridge") or ""),
+                ssh_host=str(raw.get("ssh_host") or ""),
+                jump_template=str(raw.get("jump_template") or ""),
+                # `or` would turn an explicit 0 into the default: 0 teams is how an engine-only node is declared
+                weight=float(raw["weight"]) if raw.get("weight") is not None else 1.0,
+                max_teams=int(raw["max_teams"]) if raw.get("max_teams") is not None else 8,
+                tls_fingerprint=str(raw.get("tls_fingerprint") or ""),
+            )
+        except (ValueError, TypeError) as e:
+            raise SystemExit(f"  ERROR: nodes.json nodes[{i}] ({raw.get('name', '?')}): {e}")
         _require(rec.weight > 0, f"node '{rec.name}': weight must be > 0")
         _require(rec.max_teams >= 0, f"node '{rec.name}': max_teams must be >= 0")
         _require(rec.endpoint.startswith(("http://", "https://")),
@@ -108,7 +111,10 @@ def load_nodes_config(path=None):
             + ". Each node needs its OWN env var (e.g. TEZ_PROXMOX_API_TOKEN_150 / "
               "_193), so every host's route carries its own token. "
               "See docs/multi-node.md.")
-    return records, dict(data.get("balancing") or {})
+    balancing = data.get("balancing")
+    if balancing is not None and not isinstance(balancing, dict):
+        raise SystemExit("  ERROR: nodes.json 'balancing' must be an object")
+    return records, dict(balancing or {})
 
 
 

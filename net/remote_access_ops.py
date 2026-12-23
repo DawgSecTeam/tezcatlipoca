@@ -588,7 +588,9 @@ def setup_remote_access(ctx):
 def teardown_remote_access(comp_dir, state=None):
     if state is None:
         state = estate_state.load_flat(comp_dir)
-    ra = (state or {}).get("remote_access") or {}
+    ra = (state or {}).get("remote_access")
+    if not isinstance(ra, dict):
+        ra = {}
     if not ra.get("enabled"):
         return []
     policy_key = ra.get("policy_key")
