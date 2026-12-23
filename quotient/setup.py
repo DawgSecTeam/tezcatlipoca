@@ -354,12 +354,12 @@ def create_injects(host: str, admin_password: str, injects: list, username: str 
             ("close-time",  (None, inj["close_time"])),
         ]
         open_handles = []
-        for fpath in inj.get("files", []):
-            p = Path(fpath)
-            fh = p.open("rb")
-            open_handles.append(fh)
-            parts.append(("files", (p.name, fh)))
         try:
+            for fpath in inj.get("files", []):
+                p = Path(fpath)
+                fh = p.open("rb")
+                open_handles.append(fh)
+                parts.append(("files", (p.name, fh)))
             r = session.post(f"{host}/api/injects/create", files=parts)
         finally:
             for fh in open_handles:

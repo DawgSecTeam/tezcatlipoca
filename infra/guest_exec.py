@@ -92,6 +92,13 @@ def guest_agent_write_file(node, vmid, path, content):
                else f": > {quoted}")
     rc, _out, err = guest_agent_exec_root(node, vmid, command, timeout=300)
     if rc != 0:
+        # Best-effort cleanup of chunk files left behind by the failed reassembly
+        if parts:
+            cleanup = f"rm -f {' '.join(shlex.quote(p) for p in parts)}"
+            try:
+                guest_agent_exec_root(node, vmid, cleanup, timeout=30)
+            except Exception:
+                pass
         raise RuntimeError(f"could not reassemble {path} in vmid {vmid} from "
                            f"{len(parts)} chunks: rc={rc} {err.strip()[:200]}")
 
