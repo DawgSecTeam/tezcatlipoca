@@ -47,7 +47,7 @@ import urllib.request
 engine = os.environ["ENGINE_IP"]
 team = os.environ["MY_TEAM"]
 # scrim.env always exports JAR; the fallback mirrors the driver's run-dir jar location
-# (.jars/<account>.jar) instead of the old predictable /tmp/jar.<team> path.
+# (.jars/<account>.jar).
 jar = os.environ.get("JAR") or os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".jars", f"{team}.jar")
 qlogin = os.path.join(os.path.dirname(os.path.abspath(__file__)), "qlogin")

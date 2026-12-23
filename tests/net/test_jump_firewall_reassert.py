@@ -56,7 +56,7 @@ class DebianJumpReasserts(unittest.TestCase):
         self.assertIn("iptables-restore", script)
         self.assertIn("rp_filter=2", script)
 
-    def test_the_persistence_install_is_no_longer_swallowed(self):
+    def test_the_persistence_install_is_not_swallowed(self):
         joined = "\n".join(self.cmds)
         self.assertNotIn("iptables-persistent >/dev/null 2>&1 || true", joined)
         self.assertNotIn("netfilter-persistent >/dev/null 2>&1 || true", joined)
@@ -83,7 +83,7 @@ class AlpineJumpReasserts(unittest.TestCase):
         self.assertIn("crond", joined)
         self.assertTrue(any("rc-service crond" in c for c in self.cmds))
 
-    def test_the_iptables_service_enable_is_no_longer_swallowed(self):
+    def test_the_iptables_service_enable_is_not_swallowed(self):
         self.assertNotIn("rc-update add iptables default || true", "\n".join(self.cmds))
 
     def test_a_failed_periodic_install_is_visible(self):

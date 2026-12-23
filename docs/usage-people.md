@@ -98,7 +98,7 @@ planting) and `tz-ready` (phase 8, a built but **uncompromised** range); red01 a
 
 | Symptom | Cause / fix |
 |---|---|
-| Phase 7 errors `team_beacons is not supported` | An older Compfile still sets `team_beacons`; remove the line |
+| Phase 7 errors `team_beacons is not supported` | The Compfile sets the unsupported `team_beacons` flag; remove the line |
 | `apt-get` fails on a fresh clone | Racing `unattended-upgrades` for the dpkg lock; the deploy retries (`guests/box_settle_ops.py`) — rerun the phase if it loses |
 | Everything down after an engine reboot | Docker rebuilt `FORWARD`; `sudo systemctl restart range-firewall.service` (normally automatic) |
 | Quotient panics on credlist | A check references a credlist that wasn't staged; the per-box `<box>.credlist` files are pushed with `event.conf` — check `config/credlists/` on the engine |

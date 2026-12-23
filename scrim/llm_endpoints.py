@@ -4,7 +4,6 @@ from urllib.parse import urlparse
 
 PUBLIC = "public"
 OPERATOR = "operator"
-OPERATOR_KEY_ENV = "TEZ_SCRIM_API_KEY"
 
 # One env var covers every unknown base_url; unset keeps the llama.cpp literal-"local" path.
 OPERATOR_KEY_ENV = "TEZ_SCRIM_API_KEY"

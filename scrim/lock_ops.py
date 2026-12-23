@@ -122,8 +122,8 @@ def refuse_live_event(comp, allow=False, run_t0=None):
         f"  ERROR: {Path(comp)} records a {'ended' if ended else 'live'} event "
         f"(started={bool(flat.get('started'))}, "
         f"engine_unpaused={bool(flat.get('engine_unpaused'))}, ended={ended}) — a scrim "
-        f"would stop red, move the inject windows and destroy this range at its deadline "
-        f"(F-075). Scrim a fresh range, or pass --allow-live-range to do it deliberately."
+        f"would stop red, move the inject windows and destroy this range at its deadline. "
+        f"Scrim a fresh range, or pass --allow-live-range to do it deliberately."
     )
 
 

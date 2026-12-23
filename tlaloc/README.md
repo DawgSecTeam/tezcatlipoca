@@ -34,6 +34,7 @@ On red01 the loop runs from `tlaloc.service` (`systemd/`). Subcommands: `run`, `
 
 Module map and ownership: [docs/architecture.md](docs/architecture.md) · config reference:
 `config.example.yaml` · loop unit: `systemd/tlaloc.service` · tests: `tests/` (pytest only).
+Open defects backlog: [TLALOC_ISSUES.md](../TLALOC_ISSUES.md) (repo root).
 
 ## Status
 

@@ -152,8 +152,7 @@ def check_services(base_url, admin_session, teams, strict, expected_names=frozen
         extras = sorted(actual_names - expected_names)
         if missing:
             print(f"  FAIL  pin(s) never registered on the scoreboard: {', '.join(missing)}")
-            print("        (a pin whose check never registered scores nothing — the "
-                  "regression-4x1 same-TYPE collapse shape)")
+            print("        (a pin whose check never registered scores nothing)")
             pins_ok = False
         else:
             print(f"  EXPECTED-PINS  all {len(expected_names)} pinned checks registered")

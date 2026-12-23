@@ -203,8 +203,7 @@ def run_nakon(key, scoring_user, scoring_ip, bundle, config_path, only=None, tim
                         f"nakon deploy reported success but nothing was applied: "
                         f"{nothing}. rc=0 with no per-machine step results means the "
                         f"hosts never answered (or --only selected no machine) — "
-                        f"treating that as a completed plant is what let the scale8 "
-                        f"soak's pre-domain pass 'succeed' against machines that did not "
+                        f"treating that as a completed plant would score machines that do not "
                         f"exist. Refusing to continue; check that the boxes are up and "
                         f"reachable, then re-run."
                     )

@@ -44,7 +44,8 @@ C2 tasking. `access_method` is a clef choice when multiple paths remain; its ans
 
 ## Batch budget and replay
 
-The request must fit the model's batch; `clef.max_request_tokens` defaults to **16384**.
+The request must fit the model's batch; `clef.max_request_tokens` defaults to **16384** — an
+endpoint may enforce a lower physical batch, named in its rejection.
 `Decider.compose()` builds the question bundle first, gives the digest the remainder (minus a
 24-token margin, capped at `DIGEST_BUDGET_CEILING` = 8192), sized with the conservative
 `TOKENS_PER_CHAR` (0.7); on overflow it retries once with the compact bundle (4 options) and a

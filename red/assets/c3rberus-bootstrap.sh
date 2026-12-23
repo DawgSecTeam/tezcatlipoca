@@ -35,9 +35,10 @@ for i in 1 2 3; do apt-get install -y -q git openssl python3 python3-pip python3
 command -v pip3 >/dev/null 2>&1 || { echo "ERROR: python3-pip did not install"; exit 1; }
 python3 -c "import ensurepip" >/dev/null 2>&1 || { echo "ERROR: python3-venv did not install"; exit 1; }
 
-echo "== netexec (own venv; @main — the v1.5.1 TAG is unsolvable: it requires
-certipy-ad@git whose pyproject renamed itself certipy-nxc, so pip discards it; main
-fixed the pin. A system-site install additionally collides with debian's pyparsing.)"
+echo "== netexec (own venv; from @main: the latest tag (v1.5.1) still pins
+certipy-ad@git, which was renamed certipy-nxc on PyPI, so pip cannot resolve the
+tag — the fix is on main only. The dedicated venv avoids a system-site collision
+with debian's pyparsing.)"
 if ! command -v nxc >/dev/null 2>&1; then
   [ -x /opt/nxc-venv/bin/pip ] || python3 -m venv /opt/nxc-venv || exit 1
   retry 4 /opt/nxc-venv/bin/pip install -q \

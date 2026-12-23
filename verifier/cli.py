@@ -60,10 +60,9 @@ def build_parser():
                              "deployed; seg IP defaults to the range red segment address")
     parser.add_argument("--red-teams", choices=["own", "all"], default="own",
                         help="--red-teams all: additionally prove red01 can reach EVERY "
-                             "team over SSH (one box each), not just its own segment. This "
-                             "is the gate the scale8 soak lacked — routed red could not "
-                             "reach any satellite team and it went unseen for 40 minutes. "
-                             "Needs red01 deployed; pairs with --red-identity.")
+                             "team over SSH (one box each), not just its own segment — a "
+                             "team whose boxes all refuse the connect from red01 fails the "
+                             "gate. Needs red01 deployed; pairs with --red-identity.")
     parser.add_argument("--red-ip", default=None,
                         help="red01 mgmt IP for --red-identity "
                              "(default: this competition's recorded red01 address)")

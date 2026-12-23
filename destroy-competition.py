@@ -198,8 +198,8 @@ def main():
         competitions = load_destroyable_competitions()
         if not competitions:
             print("No destroyable competitions found.")
-            print("(Competitions must have been deployed with create-competition.py")
-            print("after teams.json support was added to qualify.)")
+            print("(A competition qualifies when its dir has a Compfile plus teams.json")
+            print("and boxes.json, or a recorded run_id in the estate state.)")
             sys.exit()
 
         if args.competition:

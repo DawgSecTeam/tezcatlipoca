@@ -82,7 +82,7 @@ class GuestIpv4sTest(unittest.TestCase):
         with patch.object(collisions, "proxmox_api", self._api({"ipconfig0": "ip=dhcp"}, agent)):
             self.assertEqual(collisions.guest_ipv4s(vm), ["10.0.0.241"])
 
-    def test_a_container_outside_the_band_no_longer_blocks_selection(self):
+    def test_a_container_outside_the_band_does_not_block_selection(self):
         vms = [{"vmid": v, "node": "proxmox", "type": "lxc", "status": "running", "name": f"c{v}"}
                for v in (137, 201, 202, 210, 218)]
         configs = {v: {"net0": f"name=eth0,bridge=vmbr0,ip=10.0.0.{v}/24"} for v in (137, 201, 202, 210, 218)}

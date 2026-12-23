@@ -398,7 +398,7 @@ def _live_fixture(tmp_path, monkeypatch, counts):
     return m.ensure_live(tmp_path, ssh_key="k")
 
 
-def test_ensure_live_adopts_a_per_type_catalog_it_used_to_refuse(tmp_path, monkeypatch, capsys):
+def test_ensure_live_adopts_a_per_type_catalog(tmp_path, monkeypatch, capsys):
     got = _live_fixture(tmp_path, monkeypatch, {
         "192.168.127.2": 44, "192.168.127.3": 61, "192.168.127.4": 59, "192.168.127.5": 60,
         "192.168.128.2": 44, "192.168.128.3": 61, "192.168.128.4": 59, "192.168.128.5": 60})

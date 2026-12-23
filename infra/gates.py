@@ -239,9 +239,8 @@ def guard_resume_existence(from_phase, comp_dir, state, force=False,
         raise SystemExit(
             f"  ERROR: --from-phase {from_phase} skips the phases that create the team boxes, "
             f"but {found}.\n"
-            f"        The later phases would target machines that do not exist (this is the "
-            f"scale8 soak's poisoned resume: the pre-domain pass reported success against 32 "
-            f"ghosts and checkpointed it).\n"
+            f"        The later phases would target machines that do not exist — a resume that "
+            f"skipped their creation must recreate them first.\n"
             f"        Re-run with --from-phase 4 to recreate them."
         )
 

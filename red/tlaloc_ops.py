@@ -59,8 +59,7 @@ def bring_up_listeners(ssh_key, red_ip, *, runner=None):
     if getattr(proc, "returncode", 1) != 0:
         raise RuntimeError(
             f"the C2 listeners could not be brought up on red01 ({_tail(proc, 900)}) — no "
-            f"implant can check in. A range prepared by older code fails exactly here: "
-            f"prepare it again with a deploy.")
+            f"implant can check in. Prepare the range again with a deploy.")
     return proc
 
 

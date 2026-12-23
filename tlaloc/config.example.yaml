@@ -4,16 +4,18 @@
 run:
   comp: ""
   state_dir: /var/lib/tlaloc            # fresh dir per competition — never reuse
+  comp_dir: ""                 # where the deploy stages intel + payloads (red01: /var/lib/tlaloc/intel)
   kill_file: ""
   dry_run: false
   host_guard: true          # refuse the live loop off red01
-  required_host: red01
   decision_window_min: 4
+  focus_rotation_min: 12    # minutes before the policy rotates the focus team
   jitter_pct: 15
   endgame_cycle_min: 1.0
   error_halt_after: 8
   verify_every_n_cycles: 3
   blue_ips: []
+  gateway_octets: [1]       # host indexes in a team subnet refused as gateway/engine interfaces (deploy writes [1, 2] on GCP)
 
 red:                        # the ROE — normally supplied by the Compfile
   assume_breach: full
@@ -30,9 +32,11 @@ red:                        # the ROE — normally supplied by the Compfile
       - {name: brutal,  at_pct: 0.86,
          modes: [stop, stop_mask, block_port, stop_rename_config],
          boxes_per_team: 4, unrecoverable: true}
-  caps: {max_down: 5, min_standing: 1, grace_min: 2}
+  # max_down and impact_cap_per_team must be set explicitly — an omitted cap is refused; 0 = no limit
+  caps: {max_down: 5, min_standing: 1, grace_min: 2, impact_cap_per_team: 0}
   opening_takedown_min: 2
-  windows: {endgame_teardown: 15, lockout: 3}
+  # burn_down: in the last N minutes every takedown mechanism unlocks (ladder ignored), the 3-scored-round uptime rule and retry caps are bypassed, and the cycle pressure budget rises to all takedown/block_port candidates
+  windows: {endgame_teardown: 15, burn_down: 10, lockout: 3}
   budget: {extra_pressure_max: 2, improvise_rounds: 2, improvise_commands: 6}
 
 clef:                       # the decision model (judgment between bounded options)
@@ -40,6 +44,7 @@ clef:                       # the decision model (judgment between bounded optio
   base_url: http://203.0.113.30:8080
   path: /v1/systemone
   model: clef-flash
+  api_key_env: ""          # env var holding the clef API key; empty = no key
   timeout_sec: 5
   max_request_tokens: 16384
   tokens_per_char: 0.7
@@ -58,17 +63,23 @@ llm:                        # generation + arbitration ONLY — never the decide
   api_key_env: TLALOC_LLM_API_KEY
 
 c2:
+  engine: sliver            # sliver|mythic (default sliver); username/password_env/operation/verify_tls below are read only by engine: mythic
   enabled: false
   base_url: ""
+  operator_config: /etc/tlaloc/sliver.cfg  # sliver operator profile (mTLS certs + token); deploy writes it 0600 on red01 — the config carries the path, never the secret
+  dns_domain: c2.sliver.range  # the DNS listener domain sliver answers for
+  transports: {}            # per-transport {gateway, server} port overrides (mtls, http, https, dns, wg, named-pipe, tcp-pivot)
+  build_servers: []         # extra sliver build servers [{base_url, operator_config}] sharing payload-matrix builds
   username: tlaloc
-  password_env: TLALOC_MYTHIC_PASSWORD
+  password_env: TLALOC_MYTHIC_PASSWORD  # mythic only — sliver authenticates via operator_config, never a password
   operation: ""
   verify_tls: false
+  callback_wait_sec: 240    # how long a plant waits for a fresh check-in before recording no callback
   callback_max_age_sec: 120 # a callback is live only if it is FRESH
+  implant_spread: draw      # draw = one transport per box; full = every manifest transport on every box
   # What a built payload dials as the TEAM BOXES see it (the engine's DNAT gateway); empty/0 leaves the profile's own default — loopback on a fresh install, i.e. a channel that never checks in.
   callback_host: ""
   callback_port: 0
-  plant_wait_sec: 45
   task_timeout_sec: 120
 
 sensors:
@@ -76,6 +87,10 @@ sensors:
   quotient_url: ""
   poll_timeout_sec: 10
   blue_hunting_every_n_cycles: 6
+  # declared in DEFAULTS + the deploy contract, but no agent code reads these yet
+  tempo_press_window_min: 1.5
+  tempo_ease_window_min: 4
+  ease_silence_min: 30
 
 limits:
   action_timeout: 90

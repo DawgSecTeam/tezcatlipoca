@@ -275,7 +275,7 @@ def test_sensors_restore_detection(tmp_path):
 
 
 # Owner directive: only the target service's own uptime gates a takedown.
-def test_team_level_caps_no_longer_gate_a_takedown(tmp_path):
+def test_team_level_caps_do_not_gate_a_takedown(tmp_path):
     ctx, policy = policy_for(tmp_path)
     ctx.cfg["red"]["caps"]["max_down"] = 1
     ctx.cfg["red"]["caps"]["min_standing"] = 5

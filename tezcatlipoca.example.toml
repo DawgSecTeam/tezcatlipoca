@@ -20,21 +20,43 @@ credentials_path = ".gcp-sa.json"
 zone = "us-central1-a"
 # OPERATOR egress CIDRs allowed onto the engine's SSH + scoreboard; without it the gcp preflight refuses (the driver could not reach its own range). Example: ingress_sources = "203.0.113.7/32,198.51.100.0/24"
 # machineTypes does not expose per-family NIC limits, so preflight trusts this ceiling (8 on e2/n2/C-series) and the instance create asserts the real one. Example: max_engine_nics = 8
+# Windows boxes run as this guest SA (refused if it is the project's default SA); scopes default to logging.write — cloud-platform is the maximum and must be an explicit opt-in. Examples: windows_service_account = "range-guest@PROJECT.iam.gserviceaccount.com", windows_service_account_scopes = "https://www.googleapis.com/auth/logging.write"
 
 # boxes.json template name -> stock GCP image family ({ project = ..., image = ... }; newest non-deprecated build; a name ending -v<digits> pins a concrete build), for every box plus the two engine-internal bases.
 [gcp.image_map]
 
 [engine]
 username = "sysadmin"
-# Static mgmt IP for the engine; empty keeps the built-in default (constants.py).
+# Static mgmt IP for the engine (mgmt_ip); empty keeps the built-in default (constants.py).
+# Management gateway for the engine; empty keeps the built-in default (10.0.0.1). Example: mgmt_gw = "10.0.0.1"
 # Band auto-selection scans when no address is set (START-END; empty keeps the built-in default); only used when every running guest answers its agent. Example: mgmt_ip_band = "10.0.0.251-10.0.0.254"
 
 # Multi-node: nodes.json references each host's API token BY ENV-VAR NAME — give each additional host its own variable and point the record at it. See docs/multi-node.md.
 
 [headscale]
+# Remote access (docs/remote-access.md) needs all four: the headscale server URL and the VPS SSH login — the deploy refuses without them. Examples: url = "https://hs.example.com", ssh_host = "hs.example.com", ssh_user = "root", ssh_password = "" (prefer the TEZ_HEADSCALE_SSH_PASSWORD env override — secrets never go in this file)
 # REQUIRED with password SSH: the VPS host key, read out of band — without it the control-plane channel would be an unauthenticated first contact. Example: ssh_host_key = "ssh-ed25519 AAAA..."
+# The VPS infra user that owns the range-router tag (default cyberrange-infra), and the TTL of minted participant preauth keys (default 72h). Examples: infra_user = "cyberrange-infra", key_ttl = "72h"
 
 [portal]
+# open = true opens the participant portal at deploy; the default false keeps it "closed until an admin opens it" (portal/portal_ops.py).
 
 [knobs]
-# Fraction of the *provisioned* disk math the datastore headroom preflight counts, for thin-provisioned pools where provisioned >> used. Example: thin_headroom = 0.5""
+# Fraction of the *provisioned* disk math the datastore headroom preflight counts, for thin-provisioned pools where provisioned >> used. Example: thin_headroom = 0.5
+# DNS servers handed to team boxes, space-separated addresses (default "1.1.1.1 8.8.8.8"). Example: box_dns = "1.1.1.1 8.8.8.8"
+# Seconds per blue cycle in scrims (default 600). Example: cycle_timeout = 600
+# Python interpreter for local subprocesses (default: the running interpreter). Example: python = "/usr/bin/python3"
+# Root for competition definitions (default: ./competitions, else the sibling ../tezcatlipoca-competitions). Example: competitions_root = "/srv/competitions"
+# Path to the gaia (Mythic) ops checkout (default ~/gaia). Example: gaia_path = "~/gaia"
+# Kit clone URLs (in-tree defaults; TEZ_BLUE_KIT_REPO / TEZ_C3RBERUS_REPO override, Compfile c3rberus_repo outranks). Examples: blue_kit_repo = "https://git.example.com/blue-kit", c3rberus_repo = "https://git.example.com/c3rberus"
+# Estate-wide default decision-model (clef) URL, used when the Compfile does not pin red.clef_url; env override TEZ_CLEF_URL. Example: clef_url = "http://203.0.113.30:8080"
+# Operator override for tlaloc's event clock in minutes (read as TEZ_TLALOC_DURATION_MIN); 0 keeps the competition's own red.duration_min. Example: tlaloc_duration_min = 150
+# Team identifier block (comma-separated) overriding the default 101+ allocation — set it explicitly on shared nodes. Example: team_identifiers = "101,102,103"
+# Scoring-engine vmid override (default: the built-in 1000). Example: scoring_vmid = 1000
+# Where test-artifacts.py archive writes (default ~/.tezcatlipoca/automated-tests). Example: artifacts_archive = "/srv/artifacts"
+# web01 service port override for scrim fire tests (default: the service's own port). Example: scrim_web01_port = 8080
+# pfSense provision-template build (tools/build-pfsense-provision-template.py): QGA bridge, package branch, stage dir, and the QGA/provision vmids. Examples: qga_bridge = "vmbr0", qga_pkg_branch = "", qga_stage_dir = "/tmp/pfsense-qga-pkgs", pfsense_qga_vmid = 958, pfsense_provision_vmid = 957
+# VyOS provision-template build (tools/build-vyos-provision-template.py): vmid, ISO url/storage, disk storage, bridge, build password (prefer the TEZ_VYOS_PW env override). Examples: vyos_vmid = 959, vyos_iso_url = "https://community-downloads.vyos.dev/.../vyos-generic-amd64.iso", vyos_iso_storage = "local", vyos_storage = "hdd", vyos_bridge = "vmbr0", vyos_pw = ""
+# Operator build-host SSH (tools/build_ssh.py): mode node|operator|direct, the operator interface (required for mode operator), and the bootstrap IP. Examples: build_mode = "node", build_operator_iface = "eth1", build_bootstrap_ip = "192.168.1.50"
+# Seconds to wait for a box's cloud-init (default 600; read as TEZ_BOX_CLOUD_INIT_TIMEOUT). Example: box_cloud_init_timeout = 600
+# Allow a trusted custom in-path firewall seed export (default false — only the supported factory export is installed). Example: allow_custom_firewall_seed = true

@@ -58,8 +58,9 @@ Say where each holds; claims must be specific.
 Probe the club's clef endpoint — `POST <base-url>/v1/systemone` with a typed
 question bundle, bearer `$TEZ_LITELLM_API_KEY` (endpoint: the `litellm` entry in
 `scrim/llm_endpoints.py`; host/key env: `infrastructure-status.md`). Expect HTTP
-200 with per-question `probabilities` (chat completions 500 by design); an over-large
-request is refused with the endpoint's real count in its rejection.
+200 with per-question `probabilities` (chat completions 500 by design). The client's batch budget
+defaults to 16384 tokens (`clef.max_request_tokens`); an endpoint may enforce a lower physical
+batch — an over-large request is refused with the endpoint's real count in its rejection.
 
 Then the loop offline, one dry run (smoke config from `config.example.yaml`):
 

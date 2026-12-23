@@ -71,8 +71,7 @@ class World:
         if self.comp and stored and stored != self.comp:
             raise StateError(
                 f"{self.path} belongs to comp {stored!r}, not {self.comp!r} — "
-                "cross-event state is the leak the earlier agent shipped; fresh "
-                "dir per comp")
+                "cross-event state must never be shared; use a fresh dir per comp")
         self._d = data
         return True
 
