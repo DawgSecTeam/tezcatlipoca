@@ -137,6 +137,9 @@ def main():
         activate_placement(placement)
 
     if args.mode == "engine-recovery":
+        if args.dry_run:
+            print("  --dry-run: engine recovery would be dispatched")
+            return
         engine_recovery(name, comp_dir, teams, boxes, state, assume_yes=args.yes)
         return
     if args.reset_event and args.mode not in ("rollback-ready", "rollback-base", "reset"):

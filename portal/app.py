@@ -156,6 +156,7 @@ class RevokedSessions:
 # state/requests.json: team -> operator reset-request queue; the dashboard's ops sync is the resolution authority (a status it returns for an id always wins locally); a team may hold ONE open request per box (pending or approved)
 class ResetRequests:
     OPEN = ("pending", "approved")
+    MAX_COMPLETED_PER_TEAM = 50
 
     def __init__(self, state_dir):
         self.path = Path(state_dir) / "requests.json"
@@ -184,6 +185,20 @@ class ResetRequests:
                 pass
             raise
 
+    def _prune(self, rows):
+        """Keep at most MAX_COMPLETED_PER_TEAM completed rows per team."""
+        done_by_team = {}
+        kept = []
+        for r in reversed(rows):
+            if r.get("status") not in self.OPEN:
+                team = r.get("team", "")
+                count = done_by_team.get(team, 0)
+                if count >= self.MAX_COMPLETED_PER_TEAM:
+                    continue
+                done_by_team[team] = count + 1
+            kept.append(r)
+        return list(reversed(kept))
+
     def all(self):
         return self._read()
 
@@ -199,7 +214,7 @@ class ResetRequests:
             row = {"id": (max((r["id"] for r in rows), default=0) + 1),
                    "team": team, "box": box, "at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
                    "by": who, "status": "pending"}
-            self._write(rows + [row])
+            self._write(self._prune(rows + [row]))
             return row
 
     def set_status(self, request_id, status):
@@ -210,7 +225,7 @@ class ResetRequests:
                     if r["status"] == status:
                         return False
                     r["status"] = status
-                    self._write(rows)
+                    self._write(self._prune(rows))
                     return True
             return False
 

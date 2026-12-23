@@ -210,6 +210,13 @@ def _cmd_start_locked(args, comp_dir):
     base_url = engine_base(args, comp_dir)
     password = scoring_password(args, state, comp_dir)
     session = login(base_url, password)
+    try:
+        return _cmd_start_body(args, comp_dir, state, base_url, password, session)
+    finally:
+        session.close()
+
+
+def _cmd_start_body(args, comp_dir, state, base_url, password, session):
     eng = engine_status(session, base_url)
     rc = 0
 

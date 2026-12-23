@@ -98,7 +98,7 @@ def tagged_templates(vms):
     tagged = set()
     by_name = {}
     for vm in vms:
-        if vm.get("template") == 1 and "template" in (vm.get("tags") or "").split(";"):
+        if vm.get("template") == 1 and "template" in re.split(r"[;,]", vm.get("tags") or ""):
             tagged.add(vm.get("name"))
             by_name.setdefault(vm.get("name"), []).append(vm)
     return tagged, by_name

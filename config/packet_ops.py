@@ -299,6 +299,12 @@ def validate_profile(p):
         port = s.get("port")
         if not isinstance(port, int) or not 1 <= port <= 65535:
             err(f"service {s.get('name')!r}: port must be an int 1-65535 (got {port!r})")
+        # URL check fields must have the types Quotient's TOML decoder expects
+        if "status" in s and not isinstance(s["status"], int):
+            err(f"service {s.get('name')!r}: status must be an int (got {s['status']!r})")
+        for field in ("path", "scheme"):
+            if field in s and not isinstance(s[field], str):
+                err(f"service {s.get('name')!r}: {field} must be a string (got {s[field]!r})")
         plant_only = s.get("scored") is False
         pin = s.get("pin")
         if not pin:
