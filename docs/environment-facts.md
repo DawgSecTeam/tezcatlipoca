@@ -12,6 +12,7 @@ Cloud-init capability is what makes a template usable; which vmid carries which 
 
 - **Fedora + the guest agent is confined** (SELinux `virt_qemu_ga_t`): golden builds set `SELINUX=permissive` on Fedora goldens before sealing; verify `getenforce` on a clone after any template rebuild.
 - **Alpine** ships without `ssh_pwauth` and without a `%wheel` sudoers rule in the main file — a NOPASSWD entry living only in `sudoers.d` vanishes if a `writable-sudoers` plant makes that dir 0777.
+- **Alpine AD join uses Samba, not realmd/sssd**: its stable repositories have no `realmd`/`adcli`/`sssd`; the engine installs `krb5 samba-common samba-common-tools samba-client` with `apk`, writes `krb5.conf`/`smb.conf`, and runs `net ads join`; membership is checked with `net ads testjoin`. The box needs working DNS and outbound `apk` access. This is a machine trust only — no sssd/PAM domain login. The `domain-join` catalog config does not handle Alpine.
 - **Windows** ships all firewall profiles disabled, so firewall-rule effects do nothing until `Set-NetFirewallProfile -All -Enabled True` (`common/windows_ops.py` does this). A Windows clone's guest agent takes minutes to appear.
 - **red01 is cloned from the node's configured Ubuntu base template** — the template named by `proxmox.template_vm_id` is resolved by name at deploy (`red/red01_ops._estate_ubuntu_template`), with `DEFAULT_TEMPLATE` (`base-ubuntu24.04-fix`) only as fallback; there is no per-competition red template.
 

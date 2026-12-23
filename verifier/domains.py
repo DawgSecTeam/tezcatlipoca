@@ -131,6 +131,7 @@ def check_domains(comp_dir, teams, boxes, ctx=None):
                 "name": name, "role": role,
                 "vmid": vm_id_for(ident, idx[name]),
                 "windows": is_windows_template(boxes[idx[name]].get("template") or ""),
+                "alpine": "alpine" in (boxes[idx[name]].get("template") or "").lower(),
                 # Satellite teams' VMs live on satellite hosts; the guest-agent channel is node-scoped, so a Windows probe on the engine's node always fails.
                 "node": box_nodes.get((team_key, name)) or default_node,
             })
@@ -167,10 +168,17 @@ def check_domains(comp_dir, teams, boxes, ctx=None):
                 return {"kv": None, "err": "", "info": [],
                         "fail": f"  FAIL  {team_key}/{name}: guest-agent probe failed "
                                 f"({str(e)[:80]})"}
-        realm_cmd = (f"echo HOST=$(hostname -s); "
-                     f"realm list 2>/dev/null | grep -qi "
-                     f"{shlex.quote(f'domain-name: *{domain}')} "
-                     f"&& echo JOINED=1 || echo JOINED=0")
+        if job["alpine"]:
+            # Alpine is joined through Samba (no realmd/sssd in the stable repos).
+            realm_cmd = ("echo HOST=$(hostname -s); "
+                         "if [ \"$(id -u)\" -eq 0 ]; then net ads testjoin >/dev/null 2>&1; "
+                         "else sudo -n net ads testjoin >/dev/null 2>&1; fi "
+                         "&& echo JOINED=1 || echo JOINED=0")
+        else:
+            realm_cmd = (f"echo HOST=$(hostname -s); "
+                         f"realm list 2>/dev/null | grep -qi "
+                         f"{shlex.quote(f'domain-name: *{domain}')} "
+                         f"&& echo JOINED=1 || echo JOINED=0")
         if gcp:
             try:
                 kv = _kv(_ssh(realm_cmd, timeout=60).stdout)
@@ -257,7 +265,8 @@ def check_domains(comp_dir, teams, boxes, ctx=None):
         else:
             joined = kv.get("JOINED") == "1"
             trusted = _member_trusted(job, kv, pcs_by_team)
-            verdict = "realm-joined" if joined else "NOT realm-joined"
+            label = "domain-joined" if job["alpine"] else "realm-joined"
+            verdict = label if joined else f"NOT {label}"
             if trusted is False:
                 verdict += "; DC has NO machine account for it"
             print(f"  {'PASS' if joined and trusted is not False else 'FAIL'}  "

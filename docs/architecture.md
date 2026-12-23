@@ -128,7 +128,9 @@ channel before networking and credentials exist. Templates are sysprepped for a 
 
 Domains (`domain_roles.json`, `{"dc01":"dc","member01":"member"}`), per team: promote the first
 `dc` box to forest `team<identifier>.local` (DC box types use an unbooted golden so each clone
-specializes its own SID), join members (Windows via `Add-Computer`, Linux via nakon `domain-join`).
+specializes its own SID), join members (Windows via `Add-Computer`, Linux via nakon `domain-join`,
+Alpine via `apk` + Samba's `net ads join` since its stable repos have no realmd/adcli/sssd;
+membership is probed with `Win32_ComputerSystem.PartOfDomain`, `realm list`, or `net ads testjoin`).
 A missing `domain_roles.json` skips domains; an invalid one is an error.
 
 ## Network and isolation
