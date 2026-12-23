@@ -167,8 +167,8 @@ def validate_red_block(block):
 
 
 def tlaloc_config(comp_dir, block=None, *, comp_id=None, engine_ip=None,
-                  red_ip=None, quotient_url=None, clef_url=None, c2_url=None,
-                  c2_operation=None, c2=None, c2_engine=None, llm=None):
+                  red_ip=None, quotient_url=None, clef_url=None, clef_model=None,
+                  c2_url=None, c2_operation=None, c2=None, c2_engine=None, llm=None):
     block = block if block is not None else red_block(comp_dir)
     comp_dir = Path(comp_dir).resolve()
     from estate import state as estate_state
@@ -194,7 +194,7 @@ def tlaloc_config(comp_dir, block=None, *, comp_id=None, engine_ip=None,
         cfg.setdefault("clef", {}).update({
             "base_url": clef_url,
             "api_key_env": "TLALOC_LLM_API_KEY",
-            "model": str(block.get("clef_model") or "clef-flash"),
+            "model": str(clef_model or block.get("clef_model") or ""),
             "timeout_sec": 15})
     if c2_url:
         cfg.setdefault("c2", {}).update({"enabled": True, "base_url": c2_url,

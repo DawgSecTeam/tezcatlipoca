@@ -47,6 +47,13 @@ def plant_assume_breach(ctx, *, runner=None, ssh_key=None, mythic=None,
             "no decision-model endpoint: set the competition's red.clef_url or "
             "TEZ_CLEF_URL in the run host's environment (red01 must be able to "
             "reach it, or every decision silently falls back)")
+    clef_model = (block.get("clef_model")
+                  or (estate_config.active().knobs.clef_model or "").strip())
+    if not clef_model:
+        raise RuntimeError(
+            "no decision-model name: set the competition's red.clef_model or "
+            "TEZ_CLEF_MODEL in the run host's environment (tlaloc's built-in "
+            "fallback names a model the gateway no longer serves)")
     engine = str(block.get("c2_engine") or "sliver").lower()
     use_mythic = (bool(mythic) if mythic is not None
                   else engine == "mythic" and gaia_ops.mythic_enabled(comp_dir))
@@ -56,6 +63,7 @@ def plant_assume_breach(ctx, *, runner=None, ssh_key=None, mythic=None,
                  comp_id=comp_id,
                  engine_ip=getattr(ctx, "scoring_ip", None) or getattr(ctx, "engine_ip", None),
                  clef_url=clef_url,
+                 clef_model=clef_model,
                  c2_url=block.get("c2_url") if use_mythic else None,
                  c2_operation=block.get("c2_operation"),
                  c2_engine=engine,

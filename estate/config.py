@@ -51,6 +51,8 @@ _SPEC = {
     "knobs.c3rberus_repo": "",
     # The decision model red asks (clef): a competition pins red.clef_url; this is the estate-wide default, exported as TEZ_CLEF_URL.
     "knobs.clef_url": "",
+    # The decision model's name; a competition pins red.clef_model; estate-wide default, exported as TEZ_CLEF_MODEL.
+    "knobs.clef_model": "",
     # Operator override for tlaloc's event clock (minutes): a range kept up past its scheduled length goes quiet once red.duration_min has elapsed. Set this instead of editing what a competition gets graded on.
     "knobs.tlaloc_duration_min": 0.0,
     "knobs.team_identifiers": "",

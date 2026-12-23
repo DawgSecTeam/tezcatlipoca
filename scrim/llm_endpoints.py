@@ -4,8 +4,6 @@ from urllib.parse import urlparse
 
 PUBLIC = "public"
 OPERATOR = "operator"
-
-# One env var covers every unknown base_url; unset keeps the llama.cpp literal-"local" path.
 OPERATOR_KEY_ENV = "TEZ_SCRIM_API_KEY"
 
 
@@ -22,14 +20,14 @@ class Endpoint:
 ENDPOINTS = (
     Endpoint(name="litellm", base_url="https://litellm.dawgsec.com/v1", kind=PUBLIC,
              key_env="TEZ_LITELLM_API_KEY",
-             models=("clef-flash", "k2", "qwen3.8-flash-next", "qwen3.8-27b"),
-             note="club LLM gateway (OpenAI-compatible chat; clef-flash is a decision "
-                  "model — chat is refused by design)"),
+             models=("qwen4-35b-a3b", "nemochonk-nano", "d3-flash"),
+             note="club LLM gateway (OpenAI-compatible chat + SystemOne decision); d3-flash "
+                  "is the decision model, nemochonk-nano is abliterated (red), qwen4-35b-a3b "
+                  "is not (blue)"),
     Endpoint(name="litellm-local", base_url="http://10.0.0.212:4000/v1", kind=OPERATOR,
              key_env="TEZ_LITELLM_API_KEY",
-             models=("k2", "qwen3.8-27b", "qwen3.8-flash-next", "clef-flash"),
-             note="local litellm gateway on the realm host; qwen3.8-27b is the local "
-                  "blue/red-LLM model"),
+             models=("qwen4-35b-a3b", "nemochonk-nano", "d3-flash"),
+             note="local litellm gateway on the realm host; mirrors the public gateway"),
     Endpoint(name="deepseek", base_url="https://api.deepseek.com/v1", kind=PUBLIC,
              key_env="DEEPSEEK_API_KEY", models=("deepseek-flash", "deepseek-v4-pro"),
              note="official DeepSeek API (OpenAI-compatible)"),

@@ -183,9 +183,12 @@ by hand:
 ```bash
 tools/scrim-run.py --ref <branch-or-sha> --competition <id> \
     --comp-dir <data>/runs/<run>/comp --teams 2 --duration-min 30 \
-    --blue-model qwen3.8-flash-next --blue-concurrency 2 \
-    --skip-deploy --keep-range
+    --blue-concurrency 2 --skip-deploy --keep-range
 ```
+
+Blue/red model names come from the environment, never from code: `TEZ_SCRIM_BLUE_MODEL` /
+`TEZ_SCRIM_RED_MODEL` (or the `--blue-model`/`--red-model` flags); the decision model name is
+`TEZ_CLEF_MODEL` or a competition's `red.clef_model`.
 
 ## Long-running deploys
 
