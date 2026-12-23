@@ -24,7 +24,9 @@ def test_dir(comp_dir, key):
 
 
 def run_id_from_state(comp_dir):
-    state = estate_state.read_flat(comp_dir) or {}
+    state = estate_state.read_flat(comp_dir)
+    if not isinstance(state, dict):
+        return ""
     run_id = state.get("run_id") or ""
     return run_id if RUN_ID_RE.match(run_id or "") else ""
 

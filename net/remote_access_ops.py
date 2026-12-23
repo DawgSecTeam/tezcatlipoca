@@ -581,7 +581,8 @@ def setup_remote_access(ctx):
     push_remote_access_firewall(ctx.tf_ctx, ctx.engine_mgmt_ip, local_ids, satellite_ids,
                                 platform=platform)
     write_text_atomic(out_dir / "enrollment.md",
-                      enrollment_markdown(comp_id, env["TEZ_HEADSCALE_URL"], entries))
+                      enrollment_markdown(comp_id, env["TEZ_HEADSCALE_URL"], entries),
+                      mode=0o600)
     print(f"  Remote access ready: {len(entries)} shared team keys.")
 
 
