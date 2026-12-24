@@ -266,12 +266,13 @@ def wait_for_cloud_init(ctx, targets, timeout=240):
             return "skipped"
         ip = t["ip"]
         user = ctx.get("box_username", "ubuntu")
+        pending = 0
         while True:
             remaining = max(int(deadline - time.time()), 15)
             try:
-                # rc 3: a package reboot is still pending — cloud-init's reboot fires
-                # within seconds of status reporting done, and later phases ssh these
-                # boxes, so ride out the reboot instead of continuing into it.
+                # rc 3: reboot-required present. Ride out a short grace for the reboot
+                # to fire, but a leftover file with no reboot scheduled must not burn
+                # the whole deadline.
                 r = ssh_via_gateway(ctx, ip, "cloud-init status --wait >/dev/null 2>&1; rc=$?; "
                                             "test ! -f /var/run/reboot-required || exit 3; exit $rc",
                                     timeout=remaining, user=user)
@@ -281,14 +282,21 @@ def wait_for_cloud_init(ctx, targets, timeout=240):
                 with PRINT_LOCK:
                     print(f"  WARNING: cloud-init wait failed for {ip}: {e}")
                 return "error"
-            rebooting = r is None or r.returncode == 3 or (
-                r.returncode == 255
-                and any(s in (r.stderr or "") for s in REBOOT_SSH_SIGNATURES))
-            if not rebooting:
-                if r.returncode in (0, 2):
+            if r is not None and r.returncode in (0, 2):
+                with PRINT_LOCK:
+                    print(f"    {ip}: cloud-init done (rc={r.returncode})")
+                return "ok"
+            if r is not None and r.returncode == 3:
+                pending += 1
+                if pending >= 6:
                     with PRINT_LOCK:
-                        print(f"    {ip}: cloud-init done (rc={r.returncode})")
-                    return "ok"
+                        print(f"  WARNING: {ip} reboot-required persists — continuing anyway")
+                    record_degradation("reboot-required persists", ip)
+                    return "timeout"
+            elif r is None or (r.returncode == 255
+                               and any(s in (r.stderr or "") for s in REBOOT_SSH_SIGNATURES)):
+                pending = 0          # box dropped: a real reboot is in progress
+            else:
                 with PRINT_LOCK:
                     print(f"  WARNING: {ip} cloud-init status --wait exited {r.returncode}: "
                           f"{(r.stdout or '').strip()[:150]}")
