@@ -340,9 +340,13 @@ def deploy(comp_dir, *, engine_vmid, ssh_key, ownership, placement=None, node=No
     start_vm(node, vmid)
     if not wait_for_guest_agent(node, vmid, timeout=420):
         raise RuntimeError(f"red01 vmid {vmid} started but its guest agent never answered")
+    # cloud-init's package_reboot_if_required can reboot red01 just after status reports
+    # done; wait out the run and any pending reboot before phase 7 ssh work begins.
     for attempt in range(3):
         try:
-            _exec(node, vmid, "timeout 300 cloud-init status --wait >/dev/null 2>&1; true", 330)
+            _exec(node, vmid, "for i in $(seq 1 40); do cloud-init status --wait >/dev/null 2>&1; "
+                              "test ! -f /var/run/reboot-required && exit 0; sleep 15; done; exit 1",
+                  1800)
             break
         except RuntimeError as e:
             if "lost exec pid" not in str(e) or attempt == 2:
