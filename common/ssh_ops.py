@@ -253,6 +253,10 @@ def wait_for_boxes_ssh(ctx, targets, timeout=300):
         )
 
 
+REBOOT_SSH_SIGNATURES = ("Connection refused", "No route to host", "Connection timed out",
+                         "Connection reset", "kex_exchange_identification", "Connection closed")
+
+
 def wait_for_cloud_init(ctx, targets, timeout=240):
     print("  Waiting for cloud-init to finish on all team boxes...")
     deadline = time.time() + timeout
@@ -261,27 +265,40 @@ def wait_for_cloud_init(ctx, targets, timeout=240):
         if is_windows_template(t["box"]["template"]):
             return "skipped"
         ip = t["ip"]
-        remaining = max(int(deadline - time.time()), 15)
-        try:
-            r = ssh_via_gateway(ctx, ip, "cloud-init status --wait", timeout=remaining,
-                                user=ctx.get("box_username", "ubuntu"))
-            if r.returncode in (0, 2):
+        user = ctx.get("box_username", "ubuntu")
+        while True:
+            remaining = max(int(deadline - time.time()), 15)
+            try:
+                # rc 3: a package reboot is still pending — cloud-init's reboot fires
+                # within seconds of status reporting done, and later phases ssh these
+                # boxes, so ride out the reboot instead of continuing into it.
+                r = ssh_via_gateway(ctx, ip, "cloud-init status --wait >/dev/null 2>&1; rc=$?; "
+                                            "test ! -f /var/run/reboot-required || exit 3; exit $rc",
+                                    timeout=remaining, user=user)
+            except subprocess.TimeoutExpired:
+                r = None
+            except Exception as e:
                 with PRINT_LOCK:
-                    print(f"    {ip}: cloud-init done (rc={r.returncode})")
-                return "ok"
-            with PRINT_LOCK:
-                print(f"  WARNING: {ip} cloud-init status --wait exited {r.returncode}: "
-                      f"{(r.stdout or '').strip()[:150]}")
-            return f"rc={r.returncode}"
-        except subprocess.TimeoutExpired:
-            with PRINT_LOCK:
-                print(f"  WARNING: {ip} cloud-init still running after {remaining}s — continuing anyway")
-                record_degradation("cloud-init still running", f"{ip}: {remaining}s")
-            return "timeout"
-        except Exception as e:
-            with PRINT_LOCK:
-                print(f"  WARNING: cloud-init wait failed for {ip}: {e}")
-            return "error"
+                    print(f"  WARNING: cloud-init wait failed for {ip}: {e}")
+                return "error"
+            rebooting = r is None or r.returncode == 3 or (
+                r.returncode == 255
+                and any(s in (r.stderr or "") for s in REBOOT_SSH_SIGNATURES))
+            if not rebooting:
+                if r.returncode in (0, 2):
+                    with PRINT_LOCK:
+                        print(f"    {ip}: cloud-init done (rc={r.returncode})")
+                    return "ok"
+                with PRINT_LOCK:
+                    print(f"  WARNING: {ip} cloud-init status --wait exited {r.returncode}: "
+                          f"{(r.stdout or '').strip()[:150]}")
+                return f"rc={r.returncode}"
+            if time.time() >= deadline:
+                with PRINT_LOCK:
+                    print(f"  WARNING: {ip} cloud-init still running after {timeout}s — continuing anyway")
+                    record_degradation("cloud-init still running", f"{ip}: {timeout}s")
+                return "timeout"
+            time.sleep(10)
 
     run_concurrent(targets, _wait)
 
