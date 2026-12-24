@@ -262,19 +262,24 @@ def wait_for_cloud_init(ctx, targets, timeout=240):
     deadline = time.time() + timeout
 
     def _wait(t):
+        nonlocal deadline
         if is_windows_template(t["box"]["template"]):
             return "skipped"
         ip = t["ip"]
         user = ctx.get("box_username", "ubuntu")
-        pending = 0
+        honored = 0
         while True:
             remaining = max(int(deadline - time.time()), 15)
             try:
-                # rc 3: reboot-required present. Ride out a short grace for the reboot
-                # to fire, but a leftover file with no reboot scheduled must not burn
-                # the whole deadline.
+                # rc 3: reboot-required was created during this boot — genuinely pending,
+                # and cloud-init being done means no reboot is coming. rc 4: the file
+                # predates this boot, so the reboot it asked for already happened — a
+                # stale leftover, not a failure.
                 r = ssh_via_gateway(ctx, ip, "cloud-init status --wait >/dev/null 2>&1; rc=$?; "
-                                            "test ! -f /var/run/reboot-required || exit 3; exit $rc",
+                                            "if test -f /var/run/reboot-required; then "
+                                            "test \"$(stat -c %Y /var/run/reboot-required)\" -lt "
+                                            "\"$(awk '/btime/{print $2}' /proc/stat)\" && exit 4; "
+                                            "exit 3; fi; exit $rc",
                                     timeout=remaining, user=user)
             except subprocess.TimeoutExpired:
                 r = None
@@ -282,20 +287,32 @@ def wait_for_cloud_init(ctx, targets, timeout=240):
                 with PRINT_LOCK:
                     print(f"  WARNING: cloud-init wait failed for {ip}: {e}")
                 return "error"
-            if r is not None and r.returncode in (0, 2):
+            if r is not None and r.returncode in (0, 2, 4):
                 with PRINT_LOCK:
-                    print(f"    {ip}: cloud-init done (rc={r.returncode})")
+                    if r.returncode == 4:
+                        print(f"    {ip}: reboot-required predates boot — stale leftover, ignoring")
+                    else:
+                        print(f"    {ip}: cloud-init done (rc={r.returncode})")
                 return "ok"
             if r is not None and r.returncode == 3:
-                pending += 1
-                if pending >= 6:
+                if honored >= 2:
                     with PRINT_LOCK:
-                        print(f"  WARNING: {ip} reboot-required persists — continuing anyway")
+                        print(f"  WARNING: {ip} reboot-required still pending after {honored} "
+                              f"honored reboot(s) — continuing anyway")
                     record_degradation("reboot-required persists", ip)
                     return "timeout"
+                honored += 1
+                deadline += 120        # an honored reboot legitimately extends the wait
+                with PRINT_LOCK:
+                    print(f"    {ip}: reboot-required pending (created this boot) — "
+                          f"rebooting to honor it")
+                try:
+                    ssh_via_gateway(ctx, ip, "sudo -n reboot", timeout=15, user=user)
+                except Exception:
+                    pass               # the channel drops with the box; the loop re-probes
             elif r is None or (r.returncode == 255
                                and any(s in (r.stderr or "") for s in REBOOT_SSH_SIGNATURES)):
-                pending = 0          # box dropped: a real reboot is in progress
+                pass                   # box dropped: a reboot is in progress — keep waiting
             else:
                 with PRINT_LOCK:
                     print(f"  WARNING: {ip} cloud-init status --wait exited {r.returncode}: "
