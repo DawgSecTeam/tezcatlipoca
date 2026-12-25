@@ -52,12 +52,12 @@ def calibrate(duration_min, cycle_cap_s=None, teams=1):
     window = float(duration_min or 0) * 60
     cap = float(cycle_cap_s or cycle_cap_seconds())
     if window <= 0:
-        return {"cycles": None, "affordable": None, "cap_s": cap, "window_s": 0,
-                "teams": teams, "note": "no duration recorded — cadence cannot be judged"}
+        return {"cycles": None, "cap_s": cap, "window_s": 0,
+                "teams": teams, "note": "no duration recorded"}
     lanes = max(1, int(teams or 1))
     per_lane = window / lanes
     cycles = int(per_lane // cap)
     note = (f"{int(window // 60)} min window, {int(cap)} s per cycle"
             + (f", {lanes} lanes sharing one endpoint" if lanes > 1 else ""))
-    return {"cycles": cycles, "affordable": cycles >= 2, "cap_s": cap, "window_s": window,
+    return {"cycles": cycles, "cap_s": cap, "window_s": window,
             "teams": teams, "note": note}

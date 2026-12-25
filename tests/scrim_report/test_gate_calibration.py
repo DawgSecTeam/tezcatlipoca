@@ -34,9 +34,8 @@ def _run(tmp, *, duration=90, teams=1, t0=1000.0, snaps=None, final=None):
 
 class Calibration(unittest.TestCase):
 
-    def test_an_eight_minute_window_cannot_afford_two_cycles(self):
+    def test_an_eight_minute_window_computes_zero_cycles_per_lane(self):
         cal = gate_table.calibrate(8, 600, teams=2)
-        self.assertFalse(cal["affordable"])
         self.assertEqual(cal["cycles"], 0)
         self.assertIn("8 min", cal["note"])
 
@@ -45,23 +44,22 @@ class Calibration(unittest.TestCase):
 
     def test_an_unrecorded_window_is_unknown_not_zero(self):
         cal = gate_table.calibrate(0, 600)
-        self.assertIsNone(cal["affordable"])
         self.assertIsNone(cal["cycles"])
 
 
 class WindowGate(unittest.TestCase):
 
-    def test_a_short_window_marks_cadence_n_a_and_fails_the_arithmetic(self):
+    def test_a_short_window_grades_cadence_on_actuals_not_arithmetic(self):
         with tempfile.TemporaryDirectory() as tmp:
             text, meta = render.build_report(_run(tmp, duration=8, teams=2))
-        self.assertIn("window_affordable", text)
-        self.assertIn("window too short", text)
-        self.assertEqual(meta["verdict"], "NOT READY")
+        self.assertNotIn("window_affordable", text)
+        self.assertNotIn("window too short", text)
         rows = [l for l in text.splitlines() if l.startswith("|")]
-        # injects is n/a for a different reason (fixture publishes none); assert window wording only on graded gates.
+        # cadence gates are graded on what blue actually did (or plain n/a when
+        # unrecorded) — never n/a'd by window arithmetic.
         for key in ("cycles_rc0", "restorations", "notebook_entries"):
             row = next(r for r in rows if f"| blue | {key} " in r)
-            self.assertIn("n/a (window affords", row, key)
+            self.assertNotIn("n/a (window affords", row, key)
 
 
 class CoverageGate(unittest.TestCase):
