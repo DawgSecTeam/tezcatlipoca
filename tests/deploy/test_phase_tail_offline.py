@@ -36,7 +36,8 @@ def _ctx(comp, **kw):
         final_config_path=comp / "final.json", late_config_path=comp / "late.json",
         name="N", scenario="S", admin_password="ap",
         scoring_password="sp", inject_password="ip", injects=[1, 2], domain_creds=None,
-        packet_pw=None, comp_tags={"tezcatlipoca"}, ssh_key_abs="k", engine_mgmt_ip="10.0.0.250")
+        packet_pw=None, comp_tags={"tezcatlipoca"}, ssh_key_abs="k", engine_mgmt_ip="10.0.0.250",
+        platform="proxmox")
     base.update(kw)
     return SimpleNamespace(**base)
 

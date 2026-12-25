@@ -95,6 +95,14 @@ def print_live_summary(ctx):
     print("Box credlist:  " + ", ".join(f"{u}/{secret(p)}" for u, p in ctx.box_creds.items()))
     print(f"\nScoring engine SSH: ssh -i {ctx.ssh_key} {ctx.scoring_user}@{ctx.scoring_ip}")
     print(f"{'='*60}")
+    if ctx.platform == "gcp":
+        print("\n  WARNING: these GCP resources remain UP and accrue cloud charges")
+        print("  every day they stand — disks, images and IPs are billed while present.")
+    else:
+        print("\n  WARNING: these VMs remain UP on the shared Proxmox hosts")
+        print("  until they are destroyed.")
+    print(f"  Tear down when done:  python3 destroy-competition.py --comp-dir {ctx.comp_dir} --yes")
+    print(f"{'!'*60}")
 
 
 def finish_deploy(ctx):

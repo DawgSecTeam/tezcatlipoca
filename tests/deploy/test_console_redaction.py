@@ -23,8 +23,8 @@ SECRETS = {
 }
 
 
-def _ctx():
-    return SimpleNamespace(
+def _ctx(**overrides):
+    ctx = SimpleNamespace(
         name="Demo Comp", comp_name="demo", scenario="red-vs-blue",
         scoring_ip="10.0.0.2", state={},
         admin_password=SECRETS["admin"], scoring_password=SECRETS["scoring"],
@@ -32,7 +32,11 @@ def _ctx():
         teams={"team1": {"password": SECRETS["team"], "identifier": "101"}},
         box_username="ubuntu", box_password=SECRETS["box"],
         box_creds={"linux-admin": SECRETS["cred"]},
-        ssh_key="/k", scoring_user="sysadmin", comp_dir="/comp")
+        ssh_key="/k", scoring_user="sysadmin", comp_dir="/comp",
+        platform="proxmox")
+    for key, value in overrides.items():
+        setattr(ctx, key, value)
+    return ctx
 
 
 def _summary(**env):
@@ -62,6 +66,25 @@ class RedactedBanner(unittest.TestCase):
     def test_empty_value_does_not_enable_redaction(self):
         text = _summary(TEZ_REDACT_CONSOLE="")
         self.assertIn(SECRETS["admin"], text)
+
+
+class TeardownWarning(unittest.TestCase):
+    def _render(self, ctx):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            finish.print_live_summary(ctx)
+        return out.getvalue()
+
+    def test_proxmox_warns_vms_stay_up_and_names_the_destroy_command(self):
+        text = self._render(_ctx())
+        self.assertIn("WARNING: these VMs remain UP on the shared Proxmox hosts", text)
+        self.assertIn("python3 destroy-competition.py --comp-dir /comp --yes", text)
+
+    def test_gcp_warns_resources_accrue_cloud_charges_daily(self):
+        text = self._render(_ctx(platform="gcp"))
+        self.assertIn("WARNING: these GCP resources remain UP and accrue cloud charges", text)
+        self.assertIn("every day they stand", text)
+        self.assertIn("python3 destroy-competition.py --comp-dir /comp --yes", text)
 
 
 if __name__ == "__main__":
