@@ -151,8 +151,8 @@ def _dc_promoted(node, dc_vmid, domain, marker_present, *, engine_ctx=None, box_
             print(f"      (stale ADDS marker for {domain} ignored — the DC is not promoted)")
         return promoted
     except Exception as e:
-        print(f"      (DC promotion probe failed: {e} — trusting the local marker)")
-        return marker_present
+        print(f"      (DC promotion probe failed: {e} — cannot confirm promotion, will attempt)")
+        return False
 
 
 def _probe_joined(node, member_box, member_vmid, domain, *, member_ip=None, engine_ctx=None,

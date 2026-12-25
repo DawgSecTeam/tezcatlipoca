@@ -17,6 +17,7 @@ from scrim import core
 from scrim import event_run
 from scrim import fire_test
 from scrim import inject_sync
+from scrim import quotient_api
 from scrim import telemetry_ensure
 from scrim import lock_ops
 from common import procs
@@ -29,6 +30,25 @@ from scrim import test_folder
 from scrim.core import log
 from common.comp_paths import resolve_comp_dir
 from common.utils import valid_comp_name
+
+
+def wait_for_scoreboard(args, creds, timeout=240):
+    """T0 is when the scoreboard can first be measured. The engine scores in 60s rounds
+    (engine/round_loop.py) that only start when the clock starts, and /api/services serves
+    null until the first round completes — recording T0 before that pushes the monitor's
+    first snapshot past the coverage grace, hiding every restoration from T0. Wait for a
+    real services list, bounded, and fail closed rather than start an unmeasurable event."""
+    teams = [f"team{i}" for i in range(1, args.teams + 1) if f"TEAM{i}_PW" in creds] or ["team1"]
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            if isinstance(quotient_api.services_listing(creds, teams[0]), list):
+                return
+        except Exception:
+            pass
+        time.sleep(5)
+    raise RuntimeError(f"scoreboard served no services list within {timeout}s of engine start — "
+                       "refusing to start the event clock on an unmeasurable range")
 
 
 def hold_sleep_off():
@@ -243,10 +263,13 @@ def main():
     run_manifest.record_phase(run_dir, args, "red")
     red_stage.stage_red(args, comp, creds, run_dir)
     args.red_c3rberus = red_c3rberus.stage_operator(args, comp, run_dir)
-    red_link.start_red_director(args)
-    t0 = time.time()
     if start_engine_clock(comp, getattr(args, "engine_ip", None)):
         raise RuntimeError("the scoring engine's clock did not start — nothing would score")
+    # cmd_start releases the held red loop; hold it again so play starts at T0, not during the wait.
+    red_link.stop_red_director(args)
+    wait_for_scoreboard(args, creds)
+    t0 = time.time()
+    red_link.start_red_director(args)
     write_state(run_dir / "T0.txt", {"t0": t0, "duration_min": args.duration_min})
     run_manifest.record_phase(run_dir, args, "event", t0=t0)
     log(f"T0 — event clock starts now (red setup took {(t0 - red_setup_started) / 60:.0f} min, "

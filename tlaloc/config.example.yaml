@@ -32,8 +32,8 @@ red:                        # the ROE — normally supplied by the Compfile
       - {name: brutal,  at_pct: 0.86,
          modes: [stop, stop_mask, block_port, stop_rename_config],
          boxes_per_team: 4, unrecoverable: true}
-  # max_down and impact_cap_per_team must be set explicitly — an omitted cap is refused; 0 = no limit
-  caps: {max_down: 5, min_standing: 1, grace_min: 2, impact_cap_per_team: 0}
+  # caps keeps only grace_min (the opening discovery window when the ladder is off); max_down/min_standing/impact_cap_per_team were removed (unenforced since ec3f639) and are now refused
+  caps: {grace_min: 2}
   opening_takedown_min: 2
   # burn_down: in the last N minutes every takedown mechanism unlocks (ladder ignored), the 3-scored-round uptime rule and retry caps are bypassed, and the cycle pressure budget rises to all takedown/block_port candidates
   windows: {endgame_teardown: 15, burn_down: 10, lockout: 3}
@@ -81,16 +81,13 @@ c2:
   callback_host: ""
   callback_port: 0
   task_timeout_sec: 120
+  timeout_sec: 30           # C2 API HTTP timeout (sliver + mythic clients)
 
 sensors:
   quotient_enabled: true
   quotient_url: ""
   poll_timeout_sec: 10
   blue_hunting_every_n_cycles: 6
-  # declared in DEFAULTS + the deploy contract, but no agent code reads these yet
-  tempo_press_window_min: 1.5
-  tempo_ease_window_min: 4
-  ease_silence_min: 30
 
 limits:
   action_timeout: 90

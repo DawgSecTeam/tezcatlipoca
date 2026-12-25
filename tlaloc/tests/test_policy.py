@@ -274,17 +274,6 @@ def test_sensors_restore_detection(tmp_path):
     assert diff_restores({"Blue1": {"Web": False}}, {"Blue1": {}}) == []
 
 
-# Owner directive: only the target service's own uptime gates a takedown.
-def test_team_level_caps_do_not_gate_a_takedown(tmp_path):
-    ctx, policy = policy_for(tmp_path)
-    ctx.cfg["red"]["caps"]["max_down"] = 1
-    ctx.cfg["red"]["caps"]["min_standing"] = 5
-    ctx.cfg["red"]["caps"]["impact_cap_per_team"] = 2
-    ctx.world.meta["event_start"] = policy._now() - 20 * 60
-    policy.update_counts({"Blue1": (1, 9)})
-    assert policy.can_impact("Blue1")[0] is True
-
-
 def test_a_live_callback_is_found_by_box_id_not_by_ip(tmp_path):
     ctx, policy = policy_for(tmp_path)
     box = next(iter(ctx.intel.boxes()))

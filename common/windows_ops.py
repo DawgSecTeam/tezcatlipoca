@@ -1,4 +1,5 @@
 import base64
+import re
 import time
 
 from common.constants import WINDOWS_ADMIN_USER
@@ -16,7 +17,8 @@ def ssh_windows(engine_ctx, ip, script, *, user, timeout):
 
 def is_windows_template(template_name):
 # Routing/auth/target-split call sites must agree on the "win" rule.
-    return "win" in template_name.lower()
+# Delimiter-aware: 'darwin' and 'twinline' must not route to the Windows path.
+    return bool(re.search(r"(^|[^a-z])win(dows)?([^a-z]|$)", template_name.lower()))
 
 
 _IMAGE_STATE_PS = (
@@ -286,7 +288,7 @@ Enable-NetFirewallRule -Name RemoteDesktop-UserMode-In-TCP,RemoteDesktop-UserMod
                 if time.time() >= deadline:
                     raise RuntimeError(f"vmid {vmid}: bootstrap exec never completed: {e}") from e
                 time.sleep(15)
-                wait_for_guest_agent(node, vmid, timeout=max(1, int(deadline - time.time())))
+                wait_for_guest_agent(node, vmid, timeout=_bounded(AGENT_POLL_CAP, deadline - time.time()))
 
     try:
         rc, out, err = _run_ps()

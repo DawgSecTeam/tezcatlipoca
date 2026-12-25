@@ -13,24 +13,23 @@ red.assume_breach full      # full | light | off
 red.depth 3                 # 0 access · 1 +escalate · 2 +channel · 3 +persistence
 red.duration_min 150
 red.windows.burn_down 10        # last-minutes destructive sweep (default 10)
-red.caps.max_down 4             # legacy: still validated, no longer gates takedowns
-red.caps.impact_cap_per_team 0  # legacy: still validated, no longer gates takedowns
+red.caps.grace_min 2         # opening discovery window when the ladder is off (the only caps key left)
 red.clef_url http://203.0.113.30:8080   # required — deploy refuses without one
 red.c2_engine sliver        # sliver (default) | mythic (legacy)
 red.c2 off                  # opt out of the C2
 red_yaml red.yaml           # nested block as YAML; lines apply in file order
 ```
 
-Also recognized (key list: `red/tlaloc_config.py`; semantics: [roe.md](roe.md)): `red.caps.min_standing`,
-`red.windows.*`, `red.budget.*`, `red.c2_implant_spread`, `red.c2_dns_domain`, `red.c2_ip`, `red.disk_gb`,
+Also recognized (key list: `red/tlaloc_config.py`; semantics: [roe.md](roe.md)): `red.windows.*`,
+`red.budget.*`, `red.c2_implant_spread`, `red.c2_dns_domain`, `red.c2_ip`, `red.disk_gb`,
 `red01_vmid`, `red01_ip`; Mythic only: `red.c2_url`, `red.c2_callback_port`.
 
 `red/tlaloc_config.validate_red_block()` checks the block at deploy time; the deploy REFUSES to plant
-red when invalid: bad `assume_breach`/`depth`, unsorted tiers or unknown mechanisms, `min_standing` < 1,
-an **omitted** `caps.max_down` or `caps.impact_cap_per_team` (both must be set explicitly; 0 = no limit),
-bad `c2_engine`/`c2_implant_spread` — a malformed ROE fails before T0. The legacy `caps.*` fields
-still validate for compatibility but no longer gate takedowns; the gate is the target service's
-own three-round uptime ([roe.md](roe.md)).
+red when invalid: bad `assume_breach`/`depth`, unsorted tiers or unknown mechanisms, the removed
+`caps.max_down`/`caps.min_standing`/`caps.impact_cap_per_team` keys (legacy, unenforced since
+`ec3f639` — delete them from the Compfile), bad `c2_engine`/`c2_implant_spread` — a malformed ROE
+fails before T0. The only `caps` key left is `grace_min`; the takedown gate is the target
+service's own three-round uptime ([roe.md](roe.md)).
 
 ## Phase 7 — stage red (before the tz-ready snapshot)
 

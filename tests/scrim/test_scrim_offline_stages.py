@@ -127,6 +127,7 @@ class StageManifest(Base):
 
     def _record_clock(self, *a, **k):
         self.clock_calls.append(a)
+        self.t0_order.append("engine-clock")
         return self.clock_rc
 
     def _recorded(self):
@@ -139,6 +140,7 @@ class StageManifest(Base):
         from scrim import cli, event_run, fire_test, inject_sync, red_link, red_stage, staging
         noop = lambda *a, **k: None  # noqa: E731
         self.clock_calls, self.clock_rc = [], clock_rc
+        self.t0_order = []
         with mock.patch.object(sys, "argv", ["run-agent-scrim.py", *argv]), \
                 mock.patch.object(cli, "resolve_comp_dir", return_value=self.comp), \
                 mock.patch.object(cli.procs, "run", noop), \
@@ -149,7 +151,12 @@ class StageManifest(Base):
                 mock.patch.object(blue_agent, "preflight_blue_models", noop), \
                 mock.patch.object(blue_agent, "stage_blues", noop), \
                 mock.patch.object(red_stage, "stage_red", on_red or noop), \
-                mock.patch.object(red_link, "start_red_director", noop), \
+                mock.patch.object(red_link, "stop_red_director",
+                                  side_effect=lambda *a, **k: self.t0_order.append("red-stop")), \
+                mock.patch.object(red_link, "start_red_director",
+                                  side_effect=lambda *a, **k: self.t0_order.append("red-start")), \
+                mock.patch.object(cli, "wait_for_scoreboard",
+                                  side_effect=lambda *a, **k: self.t0_order.append("scoreboard-wait")), \
                 mock.patch.object(cli, "start_engine_clock", self._record_clock), \
                 mock.patch.object(inject_sync, "reanchor_injects", noop), \
                 mock.patch.object(event_run, "run_event_and_finish", noop):
@@ -171,6 +178,13 @@ class StageManifest(Base):
         with self.assertRaises(RuntimeError):
             self._run_main(["--competition", "c1", "--teams", "1", "--duration-min", "30"],
                            clock_rc=1)
+
+    def test_t0_waits_for_a_measurable_scoreboard_and_holds_red_until_then(self):
+        self._run_main(["--competition", "c1", "--teams", "1", "--duration-min", "30"])
+        # red-stop: quiet range for the fire test; then engine clock, re-hold (cmd_start
+        # releases the held loop), scoreboard readiness wait, and red starts at T0.
+        self.assertEqual(self.t0_order,
+                         ["red-stop", "engine-clock", "red-stop", "scoreboard-wait", "red-start"])
 
     def test_the_live_event_guard_and_engine_lock_are_wired(self):
         # Only a no-deploy scrim takes the engine lock itself; a full deploy's child takes the same lock and would self-refuse
@@ -219,6 +233,26 @@ class StageManifest(Base):
     def _recorded_at(run_dir):
         return [p["phase"] for p in
                 run_manifest.load_manifest(run_dir).get("phases") or []]
+
+
+class ScoreboardReadiness(Base):
+    def test_returns_once_the_scoreboard_serves_a_services_list(self):
+        from scrim import cli
+        args = _args(self.run_dir, teams=1)
+        creds = {**CREDS, "RUN_DIR": str(self.run_dir)}
+        with mock.patch.object(quotient_api, "services_listing",
+                               side_effect=[None, None, [{"ServiceName": "web"}]]), \
+                mock.patch.object(cli.time, "sleep", lambda s: None):
+            cli.wait_for_scoreboard(args, creds, timeout=60)
+
+    def test_fails_closed_when_the_scoreboard_never_serves(self):
+        from scrim import cli
+        args = _args(self.run_dir, teams=1)
+        creds = {**CREDS, "RUN_DIR": str(self.run_dir)}
+        with mock.patch.object(quotient_api, "services_listing", return_value=None), \
+                mock.patch.object(cli.time, "sleep", lambda s: None):
+            with self.assertRaises(RuntimeError):
+                cli.wait_for_scoreboard(args, creds, timeout=0)
 
 
 if __name__ == "__main__":

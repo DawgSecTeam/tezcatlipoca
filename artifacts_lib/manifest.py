@@ -5,7 +5,7 @@ from config.config_ops import write_state
 
 from .constants import EVIDENCE_DIRS, MANIFEST_NAME, REPO, SCHEMA
 from .env import git_facts, iso
-from .paths import comp_name, run_id_from_state, test_dir, test_key
+from .paths import comp_name, run_id_from_state, test_dir, test_key, valid_test_key
 
 
 def load_manifest(test_path):
@@ -28,6 +28,8 @@ def ensure_test(comp_dir, *, kind, run_id=None, key=None, script=None, label=Non
     # idempotent: existing truthy values win, and a folder held by another run id is refused — that is the guard against two worktrees sharing one folder
     comp_dir = Path(comp_dir)
     key = key or test_key(comp_dir, run_id)
+    if not valid_test_key(key):
+        raise RuntimeError(f"invalid test-folder key {key!r} (one path component, no '..')")
     run_id = run_id if run_id is not None else run_id_from_state(comp_dir)
     path = test_dir(comp_dir, key)
     (path / "evidence").mkdir(parents=True, exist_ok=True)

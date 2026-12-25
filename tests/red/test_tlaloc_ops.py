@@ -19,8 +19,6 @@ class Completed:
 
 
 def compfile(tmp, body="red.assume_breach light\n", red_yaml=None):
-    if "red.caps." not in body:
-        body += "red.caps.max_down 4\nred.caps.impact_cap_per_team 8\n"
     d = Path(tmp) / "comp"
     d.mkdir(parents=True, exist_ok=True)
     (d / "Compfile").write_text("name demo\n" + body)
@@ -104,11 +102,11 @@ class RedBlockTests(unittest.TestCase):
     def test_dotted_keys_and_the_yaml_pointer(self):
         with tempfile.TemporaryDirectory() as tmp:
             comp = compfile(tmp, "red.assume_breach light\nred.depth 2\n"
-                                 "red.caps.max_down 4\n")
+                                 "red.caps.grace_min 4\n")
             block = to.red_block(comp)
         self.assertEqual(block["assume_breach"], "light")
         self.assertEqual(block["depth"], 2)
-        self.assertEqual(block["caps"], {"max_down": 4})
+        self.assertEqual(block["caps"], {"grace_min": 4})
 
     def test_compfile_keys_win_over_the_yaml_pointer(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -127,6 +125,9 @@ class RedBlockTests(unittest.TestCase):
         self.assertIn("red.depth", fields)
         self.assertIn("red.duration_min", fields)
         self.assertIn("red.caps.min_standing", fields)
+        refusal = next(p["problem"] for p in problems
+                       if p["field"] == "red.caps.min_standing")
+        self.assertIn("removed", refusal)
 
 
 class ConfigAndCommandTests(unittest.TestCase):
@@ -800,35 +801,34 @@ class CommandQuotingTests(unittest.TestCase):
 
 
 class CapValidationTests(unittest.TestCase):
-    """An omitted cap must not silently ship an uncapped red."""
+    """The removed team-level caps are refused loudly, not silently ignored."""
 
-    def test_both_caps_must_be_stated_explicitly(self):
-        cases = (({}, {"red.caps.max_down", "red.caps.impact_cap_per_team"}),
-                 ({"max_down": 4}, {"red.caps.impact_cap_per_team"}),
-                 ({"impact_cap_per_team": 8}, {"red.caps.max_down"}))
-        for caps, expected in cases:
-            problems = to.validate_red_block({"assume_breach": "light", "caps": caps})
-            self.assertTrue(expected <= {p["field"] for p in problems},
-                            (caps, problems))
+    def test_the_removed_caps_keys_are_refused(self):
+        for field in ("max_down", "min_standing", "impact_cap_per_team"):
+            problems = to.validate_red_block(
+                {"assume_breach": "light", "caps": {field: 4}})
+            matching = [p for p in problems if p["field"] == f"red.caps.{field}"]
+            self.assertEqual(len(matching), 1, (field, problems))
+            self.assertIn("removed", matching[0]["problem"])
+            self.assertIn("ec3f639", matching[0]["problem"])
 
-    def test_an_explicit_zero_is_an_opt_in_to_unlimited(self):
-        block = {"assume_breach": "light",
-                 "caps": {"max_down": 0, "impact_cap_per_team": 0}}
+    def test_grace_min_alone_validates_clean(self):
+        block = {"assume_breach": "light", "caps": {"grace_min": 2}}
         self.assertEqual(to.validate_red_block(block), [])
-
-    def test_a_non_integer_cap_is_refused(self):
-        problems = to.validate_red_block(
-            {"assume_breach": "light",
-             "caps": {"max_down": "4", "impact_cap_per_team": 8}})
-        self.assertIn("red.caps.max_down", {p["field"] for p in problems})
 
     def test_assume_breach_off_needs_no_caps(self):
         self.assertEqual(to.validate_red_block({"assume_breach": "off"}), [])
 
-    def test_the_plant_refuses_a_comp_that_omits_a_cap(self):
+    def test_the_refusal_applies_even_when_assume_breach_is_off(self):
+        problems = to.validate_red_block(
+            {"assume_breach": "off", "caps": {"max_down": 0}})
+        self.assertIn("red.caps.max_down", {p["field"] for p in problems})
+
+    def test_the_plant_refuses_a_comp_that_carries_a_removed_cap(self):
         with tempfile.TemporaryDirectory() as tmp:
             comp = compfile(tmp)
-            (comp / "Compfile").write_text("name demo\nred.assume_breach light\n")
+            (comp / "Compfile").write_text(
+                "name demo\nred.assume_breach light\nred.caps.max_down 4\n")
             with self.assertRaises(RuntimeError) as caught:
                 to.plant_assume_breach(FakeCtx(comp), ssh_key="/k",
                                        runner=lambda argv, **kw: Completed(0, "[]"))

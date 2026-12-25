@@ -1,6 +1,14 @@
 import json
 from pathlib import Path
 
+MAX_INJECT_BYTES = 5 * 1024 * 1024  # 5 MiB
+
+
+def _bounded_read(path):
+    if path.stat().st_size > MAX_INJECT_BYTES:
+        raise SystemExit(f"  ERROR: {path} exceeds {MAX_INJECT_BYTES} bytes")
+    return path.read_text()
+
 
 def load_injects(comp_dir):
     injects_dir = comp_dir / "injects"
@@ -12,13 +20,13 @@ def load_injects(comp_dir):
         manifest = sub / "inject.json"
         if not sub.is_dir() or not manifest.exists():
             continue
-        meta = json.loads(manifest.read_text())
+        meta = json.loads(_bounded_read(manifest))
 
         description = meta.get("description", "")
         if meta.get("description_file"):
             desc_path = sub / meta["description_file"]
             if desc_path.exists():
-                description = desc_path.read_text()
+                description = _bounded_read(desc_path)
 
         skip = {"inject.json", meta.get("description_file")}
         files = [str(f) for f in sorted(sub.iterdir()) if f.is_file() and f.name not in skip]

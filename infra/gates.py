@@ -284,14 +284,16 @@ def catalog_gate(comp_dir):
         print("  Preflight: no pin files yet (fresh competition) — "
               "catalog check runs after pin generation")
         return
-    catalog = subprocess.run(
-        [sys.executable, "-m", "nakon", "catalog", "check",
-         "--boxes-json", str((comp_dir / "boxes.json").resolve()),
-         "--box-services", str(svc_path.resolve()),
-         "--box-vulns", str(vuln_path.resolve())],
-        cwd=str(NAKON_DIR), capture_output=True, text=True, timeout=600)
-    if cleanup:
-        cleanup()
+    try:
+        catalog = subprocess.run(
+            [sys.executable, "-m", "nakon", "catalog", "check",
+             "--boxes-json", str((comp_dir / "boxes.json").resolve()),
+             "--box-services", str(svc_path.resolve()),
+             "--box-vulns", str(vuln_path.resolve())],
+            cwd=str(NAKON_DIR), capture_output=True, text=True, timeout=600)
+    finally:
+        if cleanup:
+            cleanup()
     if catalog.returncode != 0:
         print(catalog.stdout)
         print(catalog.stderr)

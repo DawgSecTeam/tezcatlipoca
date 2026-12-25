@@ -87,11 +87,7 @@ def build_report(run_dir):
         if due is not None:
             injects_threshold = min(injects_threshold, due) if due else None
     windows_boxes = bool(host_labels.windows_octets(run_dir))
-    cadence_gates = ("cycles_rc0", "restorations", "injects", "notebook_entries", "timeouts")
-    window_short = cal["affordable"] is False
     drop = set()
-    if window_short:
-        drop.update(cadence_gates)
     if coverage_bad:
         drop.add("restorations")
     gate_rows = {"red": [k for k in gate_table.GATES["red"]
@@ -118,13 +114,6 @@ def build_report(run_dir):
         gates.append(("blue", "injects", "n/a (comp ships none)", "-", "n/a", ">="))
     if not windows_boxes:
         gates.append(("red", "windows_footholds", "n/a (no Windows boxes)", "-", "n/a", ">="))
-    if window_short:
-        for key in cadence_gates:
-            if key in ("injects",) and injects_threshold is None:
-                continue
-            gates.append(("blue", key, f"n/a (window affords {cal['cycles']} cycle(s))",
-                          "-", "n/a", ">="))
-        gates.append(("blue", "window_affordable", cal["cycles"], 2, "FAIL", ">="))
     if coverage_bad:
         gates.append(("blue", "restorations", f"n/a (first snapshot T+{t0_plus_first:.0f}s)",
                       "-", "n/a", ">="))
@@ -165,10 +154,6 @@ def build_report(run_dir):
         verdict = ("**FAILED RUN — interaction score 0: parallel monologues.** "
                    "Red and blue never touched the same game. No matter how good "
                    "red's log looks, this run taught nobody anything.")
-    elif window_short:
-        verdict = (f"**NOT READY — window too short to grade blue** (interaction score "
-                   f"{score}). {cal['note']}: the cadence gates need two cycles and this "
-                   f"window affords {cal['cycles']}. Red's gates still applied.")
     elif coverage_bad:
         verdict = (f"**NOT READY — scoreboard coverage gap** (interaction score {score}). "
                    f"The first snapshot is T+{t0_plus_first:.0f}s, so restorations from T0 "
@@ -288,9 +273,6 @@ def build_report(run_dir):
     L.append(f"- window: {cal['note'] or 'unknown'}"
              + (f" — affords **{cal['cycles']}** cycle(s) per lane"
                 if cal["cycles"] is not None else ""))
-    if window_short:
-        L.append(f"- **window_affordable: FAIL** — the cadence gates need two cycles and "
-                 f"this window affords {cal['cycles']}; they are reported n/a, not failed.")
     if coverage_bad:
         L.append(f"- **snapshot_coverage: FAIL** — the first scoreboard snapshot is "
                  f"T+{t0_plus_first:.0f}s (grace {SNAPSHOT_GRACE_S}s), so restorations from "

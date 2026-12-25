@@ -368,35 +368,19 @@ def _strip_ansi(text):
 def _pty_session(args, script, timeout_s=45):
     master, slave = pty.openpty()
     try:
-        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
-        p = subprocess.Popen(args, stdin=slave, stdout=slave, stderr=slave)
-    finally:
-        os.close(slave)
-    buf = bytearray()
-    deadline = time.time() + timeout_s
-    lines = script.splitlines(keepends=True) or ["\n"]
-    fed, marked, prompt_seen, last_output = 0, 0, True, time.time()
-    while True:
-        r, _, _ = select.select([master], [], [], 0.2)
-        got = False
-        if r:
-            try:
-                chunk = os.read(master, 8192)
-            except OSError:
-                break
-            if not chunk:
-                break
-            buf += chunk
-            got = True
-            last_output = time.time()
-        clean = _strip_ansi(buf.decode(errors="replace"))
-        prompt_seen = bool(re.search(r"[#$] $", clean[marked:]))
-        if prompt_seen and fed < len(lines):
-            os.write(master, lines[fed].encode())
-            fed += 1
-            marked = len(clean)
-        if p.poll() is not None and fed >= len(lines):
-            while select.select([master], [], [], 0.2)[0]:
+        try:
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
+            p = subprocess.Popen(args, stdin=slave, stdout=slave, stderr=slave)
+        finally:
+            os.close(slave)
+        buf = bytearray()
+        deadline = time.time() + timeout_s
+        lines = script.splitlines(keepends=True) or ["\n"]
+        fed, marked, prompt_seen, last_output = 0, 0, True, time.time()
+        while True:
+            r, _, _ = select.select([master], [], [], 0.2)
+            got = False
+            if r:
                 try:
                     chunk = os.read(master, 8192)
                 except OSError:
@@ -404,18 +388,36 @@ def _pty_session(args, script, timeout_s=45):
                 if not chunk:
                     break
                 buf += chunk
-            break
-        if (not got and time.time() - last_output > 12 and fed >= len(lines)):
-            break
-        if not got and time.time() - last_output > 12 and time.time() > deadline:
-            break
-        if time.time() > deadline + 30:
-            break
-    if p.poll() is None:
-        p.kill()
-        p.wait()
-    os.close(master)
-    return p.returncode, buf.decode(errors="replace")
+                got = True
+                last_output = time.time()
+            clean = _strip_ansi(buf.decode(errors="replace"))
+            prompt_seen = bool(re.search(r"[#$] $", clean[marked:]))
+            if prompt_seen and fed < len(lines):
+                os.write(master, lines[fed].encode())
+                fed += 1
+                marked = len(clean)
+            if p.poll() is not None and fed >= len(lines):
+                while select.select([master], [], [], 0.2)[0]:
+                    try:
+                        chunk = os.read(master, 8192)
+                    except OSError:
+                        break
+                    if not chunk:
+                        break
+                    buf += chunk
+                break
+            if (not got and time.time() - last_output > 12 and fed >= len(lines)):
+                break
+            if not got and time.time() - last_output > 12 and time.time() > deadline:
+                break
+            if time.time() > deadline + 30:
+                break
+        if p.poll() is None:
+            p.kill()
+            p.wait()
+        return p.returncode, buf.decode(errors="replace")
+    finally:
+        os.close(master)
 
 
 # No remote command — the login shell IS the CLI; a circinus commit prints NOTHING on success, so success = clean ssh exit AND the script's closing grep canary
@@ -604,7 +606,9 @@ FW_INSPECT_CMD = {"pfsense": "pfctl -sr", "vyos": "show firewall"}
 
 
 def _route_probe(ssh_ctx, tid):
-    r = ssh_on_gateway(ssh_ctx, f"ip route get 192.168.{tid}.1", timeout=15)
+    if not (str(tid).isdigit() and 1 <= int(tid) <= 254):
+        raise ValueError(f"invalid team identifier for route probe: {tid!r}")
+    r = ssh_on_gateway(ssh_ctx, f"ip route get 192.168.{int(tid)}.1", timeout=15)
     out = (r.stdout or "").strip()
     if f"via 172.31.{tid}.2" in out:
         return True, out

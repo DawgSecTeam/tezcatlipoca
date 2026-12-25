@@ -50,7 +50,7 @@ username = "sysadmin"
 # Path to the gaia (Mythic) ops checkout (default ~/gaia). Example: gaia_path = "~/gaia"
 # Kit clone URLs (in-tree defaults; TEZ_BLUE_KIT_REPO / TEZ_C3RBERUS_REPO override, Compfile c3rberus_repo outranks). Examples: blue_kit_repo = "https://git.example.com/blue-kit", c3rberus_repo = "https://git.example.com/c3rberus"
 # Estate-wide default decision-model (clef) URL, used when the Compfile does not pin red.clef_url; env override TEZ_CLEF_URL. Example: clef_url = "http://203.0.113.30:8080"
-# Operator override for tlaloc's event clock in minutes (read as TEZ_TLALOC_DURATION_MIN); 0 keeps the competition's own red.duration_min. Example: tlaloc_duration_min = 150
+# tlaloc's event-clock override is env-only (no toml key — a toml entry is refused): TEZ_TLALOC_DURATION_MIN minutes; unset keeps the competition's own red.duration_min. Example: TEZ_TLALOC_DURATION_MIN=150
 # Team identifier block (comma-separated) overriding the default 101+ allocation — set it explicitly on shared nodes. Example: team_identifiers = "101,102,103"
 # Scoring-engine vmid override (default: the built-in 1000). Example: scoring_vmid = 1000
 # Where test-artifacts.py archive writes (default ~/.tezcatlipoca/automated-tests). Example: artifacts_archive = "/srv/artifacts"
@@ -58,5 +58,5 @@ username = "sysadmin"
 # pfSense provision-template build (tools/build-pfsense-provision-template.py): QGA bridge, package branch, stage dir, and the QGA/provision vmids. Examples: qga_bridge = "vmbr0", qga_pkg_branch = "", qga_stage_dir = "/tmp/pfsense-qga-pkgs", pfsense_qga_vmid = 958, pfsense_provision_vmid = 957
 # VyOS provision-template build (tools/build-vyos-provision-template.py): vmid, ISO url/storage, disk storage, bridge, build password (prefer the TEZ_VYOS_PW env override). Examples: vyos_vmid = 959, vyos_iso_url = "https://community-downloads.vyos.dev/.../vyos-generic-amd64.iso", vyos_iso_storage = "local", vyos_storage = "hdd", vyos_bridge = "vmbr0", vyos_pw = ""
 # Operator build-host SSH (tools/build_ssh.py): mode node|operator|direct, the operator interface (required for mode operator), and the bootstrap IP. Examples: build_mode = "node", build_operator_iface = "eth1", build_bootstrap_ip = "192.168.1.50"
-# Seconds to wait for a box's cloud-init (default 600; read as TEZ_BOX_CLOUD_INIT_TIMEOUT). Example: box_cloud_init_timeout = 600
+# Box cloud-init wait is env-only (no toml key — a toml entry is refused): TEZ_BOX_CLOUD_INIT_TIMEOUT seconds (default 600). Example: TEZ_BOX_CLOUD_INIT_TIMEOUT=900
 # Allow a trusted custom in-path firewall seed export (default false — only the supported factory export is installed). Example: allow_custom_firewall_seed = true

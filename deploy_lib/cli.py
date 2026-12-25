@@ -134,6 +134,9 @@ def write_new_competition(comp_dir, comp_name, scenario, difficulty,
     if Path(comp_dir).is_symlink():
         sys.exit(f"  ERROR: {comp_dir} is a symlink; refusing to create competition files "
                  f"through it. Point at the real directory (or remove the link).")
+    for label, val in (("name", comp_name), ("scenario", scenario), ("difficulty", difficulty)):
+        if any(c in str(val) for c in "\r\n"):
+            sys.exit(f"  ERROR: {label} must not contain newlines (Compfile directive injection)")
     (comp_dir / "Compfile").write_text(
         f"name {comp_name}\n"
         f"scenario {scenario}\n"

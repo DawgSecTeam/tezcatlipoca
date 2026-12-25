@@ -10,7 +10,7 @@ def read_placement(comp_dir):
 # A document from placement schema version 1 upgrades in memory only: read is not a write, and a teardown must not rewrite the document it opens; an unknown version is refused
     from estate import state
     placement = state.EstateState.load(comp_dir).data.get("placement")
-    if not placement:
+    if not isinstance(placement, dict):
         return None
     version = placement.get("version")
     if version == PLACEMENT_VERSION:

@@ -17,11 +17,19 @@ def verify_test(test_path):
     manifest = load_manifest(test_path)
     collection = load_collection(test_path)
     problems, checked = [], 0
+    if "_parse_error" in collection:
+        problems.append(collection["_parse_error"])
+        return {"ok": False, "checked": 0, "problems": problems,
+                "todos": 0, "writeup": (manifest.get("writeup") or {}).get("status")}
+    test_root = test_path.resolve()
     for target in collection.get("targets", []):
         for item in target.get("files", []):
             if item.get("status") not in (OK, SEALED):
                 continue
-            path = test_path / item.get("local", "")
+            path = (test_path / item.get("local", "")).resolve()
+            if not path.is_relative_to(test_root):
+                problems.append(f"path escapes test folder: {item.get('local')}")
+                continue
             if not path.exists():
                 problems.append(f"missing: {item.get('local')}")
                 continue
@@ -29,7 +37,10 @@ def verify_test(test_path):
             if item.get("sha256") and sha256_file(path) != item["sha256"]:
                 problems.append(f"hash drift: {item.get('local')}")
     for derived in collection.get("derived", []):
-        path = test_path / derived["path"]
+        path = (test_path / derived["path"]).resolve()
+        if not path.is_relative_to(test_root):
+            problems.append(f"path escapes test folder: {derived['path']}")
+            continue
         if not path.exists():
             problems.append(f"missing canonical document: {derived['path']}")
             continue
@@ -65,7 +76,7 @@ def seal_test(test_path, *, author=None, force=False):
                                 "completed_at": iso()})
     save_manifest(test_path, manifest)
     collection = load_collection(test_path)
-    if collection:
+    if collection and "_parse_error" not in collection:
         write_state(test_path / COLLECTION_NAME, collection)
     comp_dir = Path(manifest.get("comp_dir") or test_path.parent.parent)
     update_index(comp_dir)

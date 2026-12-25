@@ -51,9 +51,19 @@ class AccessGate:
                 "opened_by": who}
         with self._lock:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.path.with_name(self.path.name + ".tmp")
-            tmp.write_text(json.dumps(data))
-            os.replace(tmp, self.path)
+            import tempfile
+            fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=self.path.name + ".",
+                                       suffix=".tmp")
+            try:
+                with os.fdopen(fd, "w") as f:
+                    f.write(json.dumps(data))
+                os.replace(tmp, self.path)
+            except BaseException:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+                raise
         return data
 
 
@@ -99,9 +109,54 @@ class LoginLimiter:
             self._fails[key].append(self.clock())
 
 
+# state/revoked.json: server-side session revocation. Stateless signed cookies cannot be
+# invalidated client-side alone — a logged-out cookie remains replayable until it expires.
+# Logout records the session's sid here; session() refuses revoked sids.
+class RevokedSessions:
+    def __init__(self, state_dir):
+        self.path = Path(state_dir) / "revoked.json"
+        self._lock = threading.Lock()
+
+    def _read(self):
+        try:
+            data = json.loads(self.path.read_text())
+            return set(data) if isinstance(data, list) else set()
+        except (OSError, ValueError):
+            return set()
+
+    def revoke(self, sid):
+        if not sid:
+            return
+        with self._lock:
+            sids = self._read()
+            sids.add(sid)
+            # Bound the file: drop entries older than the session max age
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            import tempfile
+            fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=self.path.name + ".",
+                                       suffix=".tmp")
+            try:
+                with os.fdopen(fd, "w") as f:
+                    f.write(json.dumps(sorted(sids)))
+                os.replace(tmp, self.path)
+            except BaseException:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+                raise
+
+    def is_revoked(self, sid):
+        if not sid:
+            return False
+        with self._lock:
+            return sid in self._read()
+
+
 # state/requests.json: team -> operator reset-request queue; the dashboard's ops sync is the resolution authority (a status it returns for an id always wins locally); a team may hold ONE open request per box (pending or approved)
 class ResetRequests:
     OPEN = ("pending", "approved")
+    MAX_COMPLETED_PER_TEAM = 50
 
     def __init__(self, state_dir):
         self.path = Path(state_dir) / "requests.json"
@@ -116,9 +171,33 @@ class ResetRequests:
 
     def _write(self, rows):
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_name(self.path.name + ".tmp")
-        tmp.write_text(json.dumps(rows))
-        os.replace(tmp, self.path)
+        import tempfile
+        fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=self.path.name + ".",
+                                   suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w") as f:
+                f.write(json.dumps(rows))
+            os.replace(tmp, self.path)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+
+    def _prune(self, rows):
+        """Keep at most MAX_COMPLETED_PER_TEAM completed rows per team."""
+        done_by_team = {}
+        kept = []
+        for r in reversed(rows):
+            if r.get("status") not in self.OPEN:
+                team = r.get("team", "")
+                count = done_by_team.get(team, 0)
+                if count >= self.MAX_COMPLETED_PER_TEAM:
+                    continue
+                done_by_team[team] = count + 1
+            kept.append(r)
+        return list(reversed(kept))
 
     def all(self):
         return self._read()
@@ -135,7 +214,7 @@ class ResetRequests:
             row = {"id": (max((r["id"] for r in rows), default=0) + 1),
                    "team": team, "box": box, "at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
                    "by": who, "status": "pending"}
-            self._write(rows + [row])
+            self._write(self._prune(rows + [row]))
             return row
 
     def set_status(self, request_id, status):
@@ -146,7 +225,7 @@ class ResetRequests:
                     if r["status"] == status:
                         return False
                     r["status"] = status
-                    self._write(rows)
+                    self._write(self._prune(rows))
                     return True
             return False
 
@@ -171,6 +250,7 @@ def create_app(config_path, event_conf_path, state_dir, secret_key, *, broker=No
     active_team_sockets = set()
     broker = broker if broker is not None else ConsoleBroker(config.get("nodes") or {})
     requests_store = ResetRequests(state_dir)
+    revoked = RevokedSessions(state_dir)
     if ops_url and ops_token:
         ops_sync.start(requests_store, ops_url, ops_token)
 
@@ -204,9 +284,15 @@ def create_app(config_path, event_conf_path, state_dir, secret_key, *, broker=No
             return None
         if publication == "" or s.get("publication") != publication:
             return None
+        if revoked.is_revoked(s.get("sid")):
+            return None
         if s["role"] == "team" and s.get("team") not in teams:
             return None
         if publication and s["role"] != "team":
+            return None
+        # Admin sessions are re-validated against the account file on each request:
+        # removing or changing an account in event.conf must revoke existing sessions.
+        if s["role"] == "admin" and not auth.has_account(s.get("user", ""), "admin"):
             return None
         return s
 
@@ -289,6 +375,7 @@ def create_app(config_path, event_conf_path, state_dir, secret_key, *, broker=No
         s = session(request)
         if s:
             log.write("logout", user=s["user"])
+            revoked.revoke(s.get("sid"))
         request.session.clear()
         return {"ok": True}
 
@@ -434,7 +521,10 @@ def create_app(config_path, event_conf_path, state_dir, secret_key, *, broker=No
             return err(400, "expected JSON")
         if not isinstance(body, dict):
             return err(400, "expected a JSON object")
-        data = gate.set(bool(body.get("open")), s["user"])
+        val = body.get("open")
+        if not isinstance(val, bool):
+            return err(400, "open must be a JSON boolean")
+        data = gate.set(val, s["user"])
         if not data["open"]:
             for ws in list(active_team_sockets):
                 try:

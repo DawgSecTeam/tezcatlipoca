@@ -21,6 +21,7 @@ DEFAULTS = {
         "jitter_pct": 15,
         "endgame_cycle_min": 1.0,
         "error_halt_after": 8,
+        "verify_every_n_cycles": 3,
         "host_guard": True,
         "blue_ips": [],
         "gateway_octets": [1],
@@ -46,8 +47,7 @@ DEFAULTS = {
             ],
             "pause_after_restore_min": 10,
         },
-        "caps": {"max_down": 0, "min_standing": 1, "grace_min": 2,
-                 "impact_cap_per_team": 0},
+        "caps": {"grace_min": 2},
         "opening_takedown_min": 2,
         "windows": {"endgame_teardown": 15, "burn_down": 10, "lockout": 3},
         "budget": {"extra_pressure_max": 2, "improvise_rounds": 2,
@@ -64,6 +64,8 @@ DEFAULTS = {
         "tokens_per_char": 0.7,
         "theta": 0.60,
         "theta_by_question": {},
+        "failure_threshold": 3,
+        "cooldown_sec": 120,
         "high_stakes_effects": ["takedown", "lockout", "rotate_credlist"],
     },
     "llm": {
@@ -71,6 +73,7 @@ DEFAULTS = {
         "base_url": "",
         "model": "",
         "timeout_sec": 60,
+        "max_tokens": 1024,
         "api_key_env": "TLALOC_LLM_API_KEY",
     },
     "c2": {
@@ -92,14 +95,12 @@ DEFAULTS = {
         "callback_host": "",
         "callback_port": 0,
         "task_timeout_sec": 120,
+        "timeout_sec": 30,
     },
     "sensors": {
         "quotient_enabled": True,
         "quotient_url": "",
         "poll_timeout_sec": 10,
-        "tempo_press_window_min": 1.5,
-        "tempo_ease_window_min": 4,
-        "ease_silence_min": 30,
         "blue_hunting_every_n_cycles": 6,
     },
     "limits": {
@@ -269,7 +270,7 @@ def normalize(cfg):
     if isinstance(value, bool):
         red["assume_breach"] = "full" if value else "off"
     caps = red.get("caps") or {}
-    for field in ("max_down", "impact_cap_per_team", "min_standing", "grace_min"):
+    for field in ("grace_min",):
         if isinstance(caps.get(field), bool):
             caps[field] = int(caps[field])
     return cfg
@@ -309,16 +310,6 @@ def validate_config(cfg):
         if tiers and not tiers == sorted(
                 tiers, key=lambda t: t.get("at_pct", t.get("at_min", 0) / duration)):
             raise ConfigError("ladder tiers must be sorted by at_pct")
-
-    caps = red.get("caps") or {}
-    if caps.get("min_standing", 1) < 1:
-        raise ConfigError("red.caps.min_standing must be >= 1 "
-                          "(a team must always have one service the pin can reach)")
-    for field in ("max_down", "impact_cap_per_team"):
-        value = caps.get(field, 0)
-        if not isinstance(value, int) or isinstance(value, bool) or value < 0:
-            raise ConfigError(f"red.caps.{field} must be an integer >= 0 "
-                              f"(0 = explicitly no limit)")
 
     clef = cfg.get("clef") or {}
     if not 0.0 < float(clef.get("theta", 0.6)) <= 1.0:

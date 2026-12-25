@@ -126,6 +126,16 @@ def proxmox_api(method, path, **kwargs):
     if override:
         endpoint, token, fingerprint = override
         kwargs.setdefault("fingerprint", fingerprint)
+    elif node_routes_active():
+        m = _NODE_PATH_RE.match(path)
+        if m:
+            raise SystemExit(
+                f"  ERROR: no route registered for node '{m.group(1)}' — "
+                f"check nodes.json / placement record"
+            )
+        cfg = config.active()
+        endpoint = cfg.require("proxmox.endpoint")
+        token = cfg.require("proxmox.api_token")
     else:
         cfg = config.active()
         endpoint = cfg.require("proxmox.endpoint")

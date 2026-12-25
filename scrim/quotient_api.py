@@ -103,6 +103,17 @@ def services_to_rows(services):
 from quotient.preflight import preflight_to_services
 
 
+def services_listing(creds, team):
+    """Raw /api/services payload: a list once the engine has scored a round, null before."""
+    user = "admin"
+    jar = jar_path(creds["RUN_DIR"], user)
+    r = qget(creds, user, jar, f"/api/services/{_team_tid(creds, user, jar, team)}")
+    try:
+        return json.loads(r.stdout)
+    except Exception:
+        raise ValueError(f"non-JSON body: {(r.stdout or '')[:80]!r}")
+
+
 def parsed_status(creds, team):
     user = "admin"
     jar = jar_path(creds["RUN_DIR"], user)
@@ -113,7 +124,11 @@ def parsed_status(creds, team):
         raise ValueError(f"non-JSON body: {(r.stdout or '')[:80]!r}")
     if not isinstance(services, list):
         pf = qget(creds, user, jar, "/api/engine/preflight")
-        services = preflight_to_services(json.loads(pf.stdout or "null"), team)
+        try:
+            doc = json.loads(pf.stdout or "null")
+        except Exception:
+            raise ValueError(f"preflight non-JSON body: {(pf.stdout or '')[:80]!r}")
+        services = preflight_to_services(doc, team)
         if not services:
             raise ValueError(f"unexpected payload: {str(services)[:80]}")
     return services_to_rows(services)

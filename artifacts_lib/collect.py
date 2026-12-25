@@ -167,9 +167,17 @@ def derive_canonical(test_path, previous, want, records):
                      "method": "pulled", "sha256": facts["sha256"]}
 
 
+MAX_COLLECTION_BYTES = 8 * 1024 * 1024  # 8 MiB
+
+
 def load_collection(test_path):
+    path = Path(test_path) / COLLECTION_NAME
     try:
-        data = json.loads((Path(test_path) / COLLECTION_NAME).read_text())
-    except (OSError, ValueError):
-        return {}
-    return data if isinstance(data, dict) else {}
+        if path.stat().st_size > MAX_COLLECTION_BYTES:
+            return {"_parse_error": f"collection.json exceeds {MAX_COLLECTION_BYTES} bytes"}
+        data = json.loads(path.read_text())
+    except (OSError, ValueError) as e:
+        return {"_parse_error": f"collection.json unreadable: {e}"}
+    if not isinstance(data, dict):
+        return {"_parse_error": "collection.json is not a JSON object"}
+    return data

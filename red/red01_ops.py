@@ -340,12 +340,19 @@ def deploy(comp_dir, *, engine_vmid, ssh_key, ownership, placement=None, node=No
     start_vm(node, vmid)
     if not wait_for_guest_agent(node, vmid, timeout=420):
         raise RuntimeError(f"red01 vmid {vmid} started but its guest agent never answered")
-    for attempt in range(3):
+    # Wait out cloud-init fully (the old 300s cap gave up while big package sets were
+    # still installing, and cloud-init's package reboot then landed mid-deploy). After
+    # done, ride out a short grace for a pending package reboot — but a leftover
+    # /var/run/reboot-required with no reboot scheduled must not fail the deploy.
+    for attempt in range(5):
         try:
-            _exec(node, vmid, "timeout 300 cloud-init status --wait >/dev/null 2>&1; true", 330)
+            _exec(node, vmid, "cloud-init status --wait >/dev/null 2>&1; "
+                              "for i in $(seq 1 6); do test ! -f /var/run/reboot-required && break; "
+                              "sleep 15; done; exit 0",
+                  1800)
             break
         except RuntimeError as e:
-            if "lost exec pid" not in str(e) or attempt == 2:
+            if "lost exec pid" not in str(e) or attempt == 4:
                 raise
             wait_for_guest_agent(node, vmid, timeout=300)
     cfg = proxmox_api("GET", f"/nodes/{node}/qemu/{vmid}/config")["data"]
