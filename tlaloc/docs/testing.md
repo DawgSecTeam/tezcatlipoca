@@ -34,7 +34,7 @@ to raise — a test that dials a range address fails loudly (opt out with `@pyte
 ## Verified offline, still owed on a range
 
 The suite proves the agent's logic, not live infrastructure: a live C2 (Sliver install, payload
-freeze, DNAT; legacy Mythic), a real scrim through the engine, restore recipes on real boxes.
+freeze, DNAT), a real scrim through the engine, restore recipes on real boxes.
 
 `python3 -m tlaloc --dry-run run --cycles 1` is the closest local end-to-end: a whole cycle, no box touched. Dry-run
 short-circuits `run()` but not `check()`, so it shows which candidates the ROE rejects.

@@ -38,7 +38,7 @@ def test_the_transport_map_is_every_v1_7_transport_and_keeps_dns_separate():
     assert ports["wg"]["proto"] == "udp"
 
 
-def test_sliver_is_the_default_and_mythic_is_explicit():
+def test_sliver_is_the_default_and_can_be_disabled():
     with tempfile.TemporaryDirectory() as tmp:
         path = comp(tmp, "red.c2 off\n")
         assert s.sliver_enabled(path) is False

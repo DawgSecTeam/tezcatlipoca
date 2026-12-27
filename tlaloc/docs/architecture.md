@@ -6,7 +6,7 @@ tezcatlipoca (engine + dashboard + competitions repo): plan ── deploy ──
 │  phase 8: deploy implants (the seed) + start the loop (red01)
 │  └─ restore table + evidence; tlaloc report/verdict pulled from red01
 │  Compfile: red.{assume_breach, depth, duration_min, ladder, caps, windows, budget, clef_url, c2_*}
-├── nakon (facts) · Sliver C2 (default; legacy Mythic) · decision model (POST /v1/systemone)
+├── nakon (facts) · Sliver C2 · decision model (POST /v1/systemone)
 ```
 
 No engine selector, no fallback. Deploy sequence: [deploy.md](deploy.md).
@@ -15,7 +15,7 @@ No engine selector, no fallback. Deploy sequence: [deploy.md](deploy.md).
 
 One systemd unit running `python3 -m tlaloc run`, state in `/var/lib/tlaloc/`, config at `/etc/tlaloc/config.yaml`
 (pushed; it must carry every field in `cli.CONFIG_CONTRACT` or the feature is dead on the VM — `tlaloc verify-config`
-diffs it). tlaloc talks to Quotient (read-only), the C2 (Sliver gRPC; legacy Mythic HTTPS), clef (HTTPS) and SSH
+diffs it). tlaloc talks to Quotient (read-only), the C2 (Sliver gRPC), clef (HTTPS) and SSH
 (team boxes) — never Proxmox, the engine's Docker, or the dashboard.
 
 ## The pieces and what each owns
@@ -32,7 +32,7 @@ diffs it). tlaloc talks to Quotient (read-only), the C2 (Sliver gRPC; legacy Myt
 | `exec/` | the single transport, the single gate, the Windows idioms | decide anything; hold state |
 | `intel/` | facts (nakon) and the blind fallback | hand-maintain what nakon knows |
 | `state/` | World + the compact digest | merge concurrent writers (flock, reload-then-mutate) |
-| `c2/` | the C2 clients (Sliver, legacy Mythic), callback evidence, payload planting | build payloads mid-event |
+| `c2/` | the Sliver C2 client, callback evidence, payload planting | build payloads mid-event |
 | `report.py` | report, organizer secrets file, restore table | re-derive undo recipes (effects recorded them) |
 
 ## One cycle, end to end

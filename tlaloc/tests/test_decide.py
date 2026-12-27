@@ -51,13 +51,15 @@ def decider_for(tmp_path, clef, llm=None, cfg_over=None):
 
 def stub_for(record):
     probability = dict(record["probabilities"])
-    answer = {"type": "choice", "choice": record.get("answer"),
-              "probabilities": probability}
-    return StubClef(answers={"next_effect": answer, "pressure_count":
-                             {"type": "score", "score": 0.0,
-                              "probabilities": {"0": 0.8, "1": 0.15, "2": 0.05},
-                              "legend": {"0": "zero", "1": "one", "2": "two"}},
-                             "escalate_now": {"type": "noul", "noul": 0.1}})
+    candidates = candidates_from(record)
+    answers = {chr(ord("A") + i): {"type": "noul", "noul": probability.get(c["id"], 0.0)}
+               for i, c in enumerate(candidates)}
+    answers["HOLD"] = {"type": "noul", "noul": probability.get("hold", 0.0)}
+    answers["pressure_count"] = {"type": "score", "score": 0.0,
+                                 "probabilities": {"0": 0.8, "1": 0.15, "2": 0.05},
+                                 "legend": {"0": "zero", "1": "one", "2": "two"}}
+    answers["escalate_now"] = {"type": "noul", "noul": 0.1}
+    return StubClef(answers=answers)
 
 
 @pytest.mark.parametrize("record", records(), ids=lambda r: f"cycle{r['cycle']}")
@@ -68,7 +70,7 @@ def test_replay_of_recorded_bundles(tmp_path, record):
                if record["source"] == "llm_arbiter" else None)
     ctx, policy, decider = decider_for(tmp_path, stub_for(record), llm=arbiter)
     candidates = candidates_from(record)
-    decision = decider.next_effect(record["cycle"], record["state"], candidates)
+    decision = decider.next_effect(record["cycle"], None, candidates, ctx=ctx)
 
     threshold = record["theta"]
     top = max(record["probabilities"].values())
@@ -91,10 +93,10 @@ def test_replay_of_recorded_bundles(tmp_path, record):
 
 def test_high_confidence_acts(tmp_path):
     ctx, policy, decider = decider_for(tmp_path, StubClef(answers={
-        "next_effect": {"type": "choice", "choice": "recon:192.168.1.10",
-                        "probabilities": {"recon:192.168.1.10": 0.91, "hold": 0.09}}}))
+        "A": {"type": "noul", "noul": 0.91},
+        "HOLD": {"type": "noul", "noul": 0.09}}))
     candidates = [make_candidate("recon", {"ip": "192.168.1.10"}, 15, "scan it")]
-    decision = decider.next_effect(1, {}, candidates)
+    decision = decider.next_effect(1, None, candidates, ctx=ctx)
     assert decision.source == "clef" and decision.chosen["id"] == "recon:192.168.1.10"
     assert decision.top_prob == pytest.approx(0.91)
 
@@ -109,7 +111,7 @@ def test_low_confidence_low_stakes_takes_the_deterministic_pick(tmp_path):
     candidates = [make_candidate("recon", {"ip": "192.168.1.10"}, 30, "scan it"),
                   make_candidate("persist", {"ip": "192.168.1.10", "family": "auto"},
                                  20, "plant it")]
-    decision = decider.next_effect(1, {}, candidates)
+    decision = decider.next_effect(1, None, candidates, ctx=ctx)
     assert decision.source == "deterministic"
     assert decision.chosen["id"] == "recon:192.168.1.10"
     assert llm.calls == [], "a low-stakes call must not spend an LLM round trip"
@@ -126,7 +128,7 @@ def test_low_confidence_high_stakes_uses_the_arbiter(tmp_path):
                                  {"ip": "192.168.1.10", "service": "nginx",
                                   "mode": "stop"}, 59, "break it", high_stakes=True),
                   make_candidate("recon", {"ip": "192.168.1.11"}, 15, "scan it")]
-    decision = decider.next_effect(1, {}, candidates)
+    decision = decider.next_effect(1, None, candidates, ctx=ctx)
     assert decision.source == "llm_arbiter"
     assert decision.chosen["id"] == "recon:192.168.1.11"
     assert llm.calls and llm.calls[0]["options"] == ["takedown:192.168.1.10:nginx",
@@ -142,7 +144,7 @@ def test_arbiter_cannot_invent_an_option(tmp_path):
     candidates = [make_candidate("takedown",
                                  {"ip": "192.168.1.10", "service": "nginx",
                                   "mode": "stop"}, 59, "break it", high_stakes=True)]
-    decision = decider.next_effect(1, {}, candidates)
+    decision = decider.next_effect(1, None, candidates, ctx=ctx)
     assert decision.chosen["id"] == "takedown:192.168.1.10:nginx"
     assert decision.source == "deterministic"
     assert any(e["kind"] == "arbiter_rejected" for e in ctx.log.read())
@@ -157,29 +159,27 @@ def test_clef_down_degrades_to_the_deterministic_pick(tmp_path):
     candidates = [make_candidate("recon", {"ip": "192.168.1.10"}, 15, "scan it"),
                   make_candidate("persist", {"ip": "192.168.1.10", "family": "auto"},
                                  45, "plant it")]
-    decision = decider.next_effect(1, {}, candidates)
+    decision = decider.next_effect(1, None, candidates, ctx=ctx)
     assert decision.source == "deterministic"
     assert decision.chosen is not None
     assert decision.chosen["id"] == candidates[0]["id"]
     assert candidates[0]["id"] in (decision.note or "")
 
 
-def test_clef_naming_a_non_candidate_falls_back(tmp_path):
+def test_unknown_key_falls_back(tmp_path):
     ctx, policy, decider = decider_for(tmp_path, StubClef(answers={
-        "next_effect": {"type": "choice", "choice": "not_a_real_option",
-                        "probabilities": {"not_a_real_option": 0.99}}}))
+        "Z": {"type": "noul", "noul": 0.99}}))
     candidates = [make_candidate("recon", {"ip": "192.168.1.10"}, 15, "scan it")]
-    decision = decider.next_effect(1, {}, candidates)
+    decision = decider.next_effect(1, None, candidates, ctx=ctx)
     assert decision.source == "deterministic"
-    assert "not a candidate" in (decision.note or "")
 
 
 def test_hold_is_a_legitimate_answer(tmp_path):
     ctx, policy, decider = decider_for(tmp_path, StubClef(answers={
-        "next_effect": {"type": "choice", "choice": "hold",
-                        "probabilities": {"hold": 0.8, "recon:192.168.1.10": 0.2}}}))
+        "A": {"type": "noul", "noul": 0.2},
+        "HOLD": {"type": "noul", "noul": 0.8}}))
     candidates = [make_candidate("recon", {"ip": "192.168.1.10"}, 15, "scan it")]
-    decision = decider.next_effect(1, {}, candidates)
+    decision = decider.next_effect(1, None, candidates, ctx=ctx)
     assert decision.chosen is None
     assert decision.source == "clef"
 
@@ -227,7 +227,7 @@ def test_per_question_thresholds_override(tmp_path):
                         "probabilities": {"recon:192.168.1.10": 0.75, "hold": 0.25}}}),
         cfg_over=cfg)
     candidates = [make_candidate("recon", {"ip": "192.168.1.10"}, 15, "scan it")]
-    decision = decider.next_effect(1, {}, candidates)
+    decision = decider.next_effect(1, None, candidates, ctx=ctx)
     assert decision.theta == 0.9
     assert decision.source == "deterministic"
 
@@ -373,8 +373,7 @@ def test_an_over_budget_rejection_is_learned_and_retried_once(tmp_path):
         if calls["n"] == 1:
             raise RuntimeError('clef HTTP 500: {"error":{"message":"input (960 tokens) '
                                'is too large to process"}}')
-        return {"answers": {"next_effect": {"type": "choice", "choice": "hold",
-                                            "probabilities": {"hold": 0.9}}},
+        return {"answers": {"HOLD": {"type": "noul", "noul": 0.9}},
                 "usage": {}}
 
     ctx, policy, decider = decider_for(tmp_path, StubClef(), cfg_over={"clef": {

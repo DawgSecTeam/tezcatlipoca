@@ -100,7 +100,7 @@ class OwnershipIdentity(unittest.TestCase):
         comp.mkdir(parents=True)
         (comp / "Compfile").write_text("name scrim-one-light\nscenario x\ndifficulty 1\n")
         (comp / "estate-state.json").write_text(json.dumps({
-            "schema_version": 1,
+            "schema_version": 2,
             "identity": {"comp_name": comp_name, "run_id": "run-abc12345"},
             "resources": []}))
         return comp

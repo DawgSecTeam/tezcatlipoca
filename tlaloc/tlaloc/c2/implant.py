@@ -6,8 +6,6 @@ from pathlib import Path
 
 from ..errors import C2Error
 
-from . import FakeMythic  # noqa: F401
-
 MANIFEST_REL = Path("red/payloads/manifest.json")
 
 WINDOWS_LAUNCHERS = ("task_onstart", "task_onlogon", "task_daily", "service",

@@ -378,10 +378,7 @@ class World:
             return
         key = f"{effect}:{scope}" if scope else effect
         fails = self.target(ip).setdefault("fails", {})
-        cur = fails.get(key)
-        if isinstance(cur, int):                       # legacy counter
-            cur = [now_iso()] * min(cur, 16)
-        cur = list(cur or [])
+        cur = list(fails.get(key) or [])
         cur.append(now_iso())
         fails[key] = cur[-16:]
         self.save()
@@ -389,8 +386,6 @@ class World:
     def failure_count(self, effect, ip, scope=None, within_min=None):
         key = f"{effect}:{scope}" if scope else effect
         rec = (self._d["targets"].get(ip, {}).get("fails", {}) or {}).get(key)
-        if isinstance(rec, int):                      # legacy counter
-            return rec
         if not rec:
             return 0
         window = self.FAILURE_WINDOW_MIN if within_min is None else within_min

@@ -26,7 +26,6 @@ CONFIG_CONTRACT = (
     "c2.implant_spread",
     "c2.operation",
     "c2.operator_config",
-    "c2.password_env",
     "c2.task_timeout_sec",
     "c2.timeout_sec",
     "c2.transports",
@@ -266,10 +265,6 @@ def cmd_c2_prep(args):
     client = ctx.c2
     engine = str(cfg["c2"].get("engine") or "sliver").lower()
     if getattr(args, "listeners_only", False):
-        if engine != "sliver":
-            print(json.dumps({"ok": False, "error": "--listeners-only is the Sliver path; "
-                                                    "Mythic owns its own callbacks"}))
-            return 2
         print(json.dumps({"ok": True, **client.ensure_listeners()}, indent=2))
         return 0
     out_dir = comp_dir / "red" / "payloads"
@@ -302,15 +297,13 @@ def cmd_c2_prep(args):
 
 def _transports_arg(raw, engine="sliver"):
     from .c2 import TRANSPORTS
-    from .c2.mythic import DEFAULT_TRANSPORTS as MYTHIC_TRANSPORTS
-    allowed = MYTHIC_TRANSPORTS if engine == "mythic" else TRANSPORTS
     names = [name.strip() for name in str(raw or "all").split(",") if name.strip()]
     if not names or names == ["all"]:
-        return list(allowed)
-    unknown = [name for name in names if name not in allowed]
+        return list(TRANSPORTS)
+    unknown = [name for name in names if name not in TRANSPORTS]
     if unknown:
         raise ConfigError(f"unknown {engine} transport(s) {unknown}; "
-                          f"choose from {list(allowed)}")
+                          f"choose from {list(TRANSPORTS)}")
     return names
 
 

@@ -15,7 +15,7 @@ STATE_DIR = "/var/lib/tlaloc"
 INTEL_DIR = "/var/lib/tlaloc/intel"
 UNIT = "tlaloc.service"
 UNIT_SRC = TLALOC_REPO / "systemd" / "tlaloc.service"
-# red01 hosts Mythic; the C2 images overran a beacon-sized disk and Docker never started.
+# red01 hosts Sliver and the frozen payload matrix; keep the disk big enough for builds.
 DEFAULT_RED_DISK_GB = 60
 
 CONFIG_KEYS = ("assume_breach", "depth", "duration_min", "ladder", "caps",
@@ -148,9 +148,12 @@ def validate_red_block(block):
                                         "the per-service 3-round uptime gate replaces it; "
                                         "delete it from the Compfile"})
     engine = str(block.get("c2_engine") or "sliver").strip().lower()
-    if engine not in ("sliver", "mythic"):
+    if engine == "mythic":
         problems.append({"field": "red.c2_engine",
-                         "problem": f"must be sliver|mythic, got {engine!r}"})
+                         "problem": "mythic was removed — use sliver (or red.c2 off)"})
+    elif engine != "sliver":
+        problems.append({"field": "red.c2_engine",
+                         "problem": f"must be sliver, got {engine!r}"})
     spread = str(block.get("c2_implant_spread") or "draw").strip().lower()
     if spread not in ("draw", "full"):
         problems.append({"field": "red.c2_implant_spread",

@@ -174,10 +174,11 @@ class EstateState:
                                  f"reset state (it holds this competition's secrets and VM "
                                  f"ownership; repair or move it aside by hand)")
             version = data.get("schema_version") or 0
-            if version > SCHEMA_VERSION:
+            if version != SCHEMA_VERSION:
                 raise SystemExit(f"  ERROR: {path} is schema v{version}; this code "
-                                 f"understands v{SCHEMA_VERSION}. Upgrade tezcatlipoca, or "
-                                 f"remove the range with the version that wrote it.")
+                                 f"understands v{SCHEMA_VERSION}. "
+                                 f"{'Upgrade tezcatlipoca' if version > SCHEMA_VERSION else 'Redeploy'}, "
+                                 f"or remove the range with the version that wrote it.")
         return cls(comp_dir, data, copy.deepcopy(data))
 
     def save(self):

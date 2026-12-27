@@ -205,7 +205,7 @@ class RedAddressWriteBack(unittest.TestCase):
 
 class PlacementRecordTest(unittest.TestCase):
 
-    def test_a_v1_document_is_migrated_in_memory_without_a_write(self):
+    def test_a_v1_document_is_refused(self):
         placement = {"version": 1, "comp": "c", "engine_vmid": 2000, "engine_node": "n1",
                      "nodes": {"n1": _rec("n1").to_json()},
                      "slots": {"n1": 0}, "team_nodes": {"team1": "n1"},
@@ -214,32 +214,10 @@ class PlacementRecordTest(unittest.TestCase):
                      "satellites": [], "jump_mgmt_ips": {}, "probe_summary": {}}
         with tempfile.TemporaryDirectory() as td:
             comp = Path(td)
-            (comp / "Compfile").write_text("name c\nred01_vmid 2222\n")
             placement_record.write_placement(comp, placement)
-            path = estate_state.state_path(comp)
-            before = path.read_text()
-            back = placement_record.read_placement(comp)
-            document = estate_state.EstateState.load(comp)
-            self.assertEqual(path.read_text(), before)
-        self.assertEqual(back["version"], 2)
-        self.assertEqual(back["red01"]["vmid"], 2222)
-        self.assertEqual(back["golden_vmids"], {"n1": list(range(2150, 2160))})
-        self.assertEqual(back["engine_template_vmid"], 2140)
-        stored = document.data["placement"]
-        self.assertEqual((stored["version"], stored.get("red01")), (1, None))
-
-    def test_a_v1_document_without_an_override_derives_the_golden_stride(self):
-        placement = {"version": 1, "comp": "c", "engine_vmid": 2000, "engine_node": "n1",
-                     "nodes": {"n1": _rec("n1").to_json()},
-                     "slots": {"n1": 0}, "team_nodes": {"team1": "n1"},
-                     "team_slots": {"team1": 0},
-                     "team_identifiers": {"team1": "101"},
-                     "satellites": [], "jump_mgmt_ips": {}, "probe_summary": {}}
-        with tempfile.TemporaryDirectory() as td:
-            placement_record.write_placement(Path(td), placement)
-            back = placement_record.read_placement(Path(td))
-        self.assertEqual(back["red01"], {"vmid": 2160, "ip": "", "node": "N1",
-                                         "explicit_ip": False})
+            with self.assertRaises(SystemExit) as ctx:
+                placement_record.read_placement(comp)
+        self.assertIn("schema v1", str(ctx.exception))
 
     def test_record_identities_writes_the_whole_block_once(self):
         placement = {"version": 2, "comp": "c", "engine_vmid": 2000, "engine_node": "n1",

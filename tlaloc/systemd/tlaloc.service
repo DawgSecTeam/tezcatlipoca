@@ -8,7 +8,7 @@ Type=simple
 User=root
 WorkingDirectory=/opt/tlaloc
 Environment=TLALOC_CONFIG=/etc/tlaloc/config.yaml
-# C2 credentials (c2.password_env), written by the deploy root-owned 0600 — the secret never rides the pushed config; `-` so a competition with no C2 still starts.
+# Optional runtime env written by the deploy root-owned 0600; `-` so a competition without it still starts.
 EnvironmentFile=-/etc/tlaloc/c2.env
 ExecStart=/usr/bin/python3 -m tlaloc --config /etc/tlaloc/config.yaml run
 # A crash must be visible, not silent: the audit log is the ground truth. on-failure (not always) so a clean event end stays stopped; exit 3 is a refused roster — restarted forever otherwise, hiding the cause.

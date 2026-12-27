@@ -7,7 +7,6 @@ from multinode.nodes_config import (JUMP_MGMT_IP_BASE, JUMP_VMID_OFFSET, NodeRec
 
 
 def read_placement(comp_dir):
-# A document from placement schema version 1 upgrades in memory only: read is not a write, and a teardown must not rewrite the document it opens; an unknown version is refused
     from estate import state
     placement = state.EstateState.load(comp_dir).data.get("placement")
     if not isinstance(placement, dict):
@@ -15,33 +14,9 @@ def read_placement(comp_dir):
     version = placement.get("version")
     if version == PLACEMENT_VERSION:
         return placement
-    if version == 1:
-        return _upgrade_legacy(comp_dir, placement)
     raise SystemExit(f"  ERROR: the placement record was written by schema v"
                      f"{version}; this code understands "
                      f"v{PLACEMENT_VERSION}. Tear the competition down and redeploy.")
-
-
-def _upgrade_legacy(comp_dir, placement):
-    from estate import state
-    from red import red01_ops
-    upgraded = dict(placement)
-    engine_vmid = int(upgraded["engine_vmid"])
-    engine = engine_record(upgraded)
-    flat = state.load_flat(comp_dir)
-    upgraded["version"] = PLACEMENT_VERSION
-    upgraded["engine_template_vmid"] = engine_template_vmid(engine_vmid)
-    upgraded["golden_vmids"] = _golden_vmids(upgraded)
-    upgraded["engine_mgmt_ip"] = flat.get("engine_mgmt_ip") or ""
-    upgraded["engine_mgmt_gw"] = flat.get("engine_mgmt_gw") or ""
-    upgraded["mgmt_bridge"] = mgmt_bridge_for(engine)
-    upgraded["red01"] = {
-        "vmid": red01_ops.red01_vmid_for(comp_dir, engine_vmid, upgraded),
-        "ip": red01_ops.red01_ip_for(comp_dir, upgraded),
-        "node": engine.node,
-        "explicit_ip": red01_ops.red01_ip_is_explicit(comp_dir),
-    }
-    return upgraded
 
 
 def write_placement(comp_dir, placement):

@@ -75,8 +75,8 @@ def reclaim_interrupted(ctx):
 
 
 def _engine_ports(comp_dir):
-    from red import c3rberus_ops, gaia_ops, sliver_ops
-    ports = {"80", str(gaia_ops.c2_plan(comp_dir)["callback_port"])}
+    from red import c3rberus_ops, sliver_ops
+    ports = {"80"}
     if sliver_ops.sliver_enabled(comp_dir):
         ports |= {str(spec["gateway"]) for spec in sliver_ops.transport_ports().values()}
     if c3rberus_ops.selected(comp_dir):

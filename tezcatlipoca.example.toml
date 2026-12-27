@@ -47,7 +47,6 @@ username = "sysadmin"
 # Seconds per blue cycle in scrims (default 600). Example: cycle_timeout = 600
 # Python interpreter for local subprocesses (default: the running interpreter). Example: python = "/usr/bin/python3"
 # Root for competition definitions (default: ./competitions, else the sibling ../tezcatlipoca-competitions). Example: competitions_root = "/srv/competitions"
-# Path to the gaia (Mythic) ops checkout (default ~/gaia). Example: gaia_path = "~/gaia"
 # Kit clone URLs (in-tree defaults; TEZ_BLUE_KIT_REPO / TEZ_C3RBERUS_REPO override, Compfile c3rberus_repo outranks). Examples: blue_kit_repo = "https://git.example.com/blue-kit", c3rberus_repo = "https://git.example.com/c3rberus"
 # Estate-wide default decision-model (clef) URL, used when the Compfile does not pin red.clef_url; env override TEZ_CLEF_URL. Example: clef_url = "http://203.0.113.30:8080"
 # tlaloc's event-clock override is env-only (no toml key — a toml entry is refused): TEZ_TLALOC_DURATION_MIN minutes; unset keeps the competition's own red.duration_min. Example: TEZ_TLALOC_DURATION_MIN=150

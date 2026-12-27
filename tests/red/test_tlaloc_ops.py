@@ -10,7 +10,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
 
-from red import gaia_ops, red01_ops, sliver_ops, tlaloc_ops as to  # noqa: E402
+from red import red01_ops, sliver_ops, tlaloc_ops as to  # noqa: E402
 
 
 class Completed:
@@ -150,11 +150,15 @@ class ConfigAndCommandTests(unittest.TestCase):
         self.assertEqual(cfg["run"]["comp"], "demo")
 
     def test_the_rendered_config_carries_the_selected_c2_engine(self):
-        # Without this key tlaloc defaults to sliver, so a Mythic comp validates against the wrong transports
         with tempfile.TemporaryDirectory() as tmp:
-            comp = compfile(tmp, "red.c2_engine mythic\n")
-            cfg = to.tlaloc_config(comp, c2_engine="mythic")
-        self.assertEqual(cfg["c2"]["engine"], "mythic")
+            comp = compfile(tmp, "red.c2_engine sliver\n")
+            cfg = to.tlaloc_config(comp, c2_engine="sliver")
+        self.assertEqual(cfg["c2"]["engine"], "sliver")
+
+    def test_mythic_engine_is_rejected_with_a_clear_error(self):
+        problems = to.validate_red_block({"c2_engine": "mythic"})
+        self.assertTrue(any(p["field"] == "red.c2_engine" and "removed" in p["problem"]
+                            for p in problems), problems)
 
     def test_the_seed_and_run_are_given_the_intel_comp_dir(self):
         seed, run, report = (to.seed_command(), to.plant_command(), to.report_command())
@@ -236,7 +240,7 @@ class PlantTests(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.comp = compfile(self.tmp.name, "red.c2 off\nred.c2_engine mythic\n" + self.CLEF)
+        self.comp = compfile(self.tmp.name, "red.c2 off\n" + self.CLEF)
         self.ctx = FakeCtx(self.comp)
         self.runner = lambda argv, **kw: Completed(0, "[]")
 
@@ -267,9 +271,6 @@ class PlantTests(unittest.TestCase):
             patcher = mock.patch.object(red01_ops, name, **kw)
             patcher.start()
             self.addCleanup(patcher.stop)
-        patcher = mock.patch.object(gaia_ops, "mythic_enabled", return_value=False)
-        patcher.start()
-        self.addCleanup(patcher.stop)
         manifest = self.comp / "red" / "manifest.json"
         manifest.parent.mkdir(parents=True, exist_ok=True)
         manifest.write_text(json.dumps(
@@ -346,53 +347,6 @@ class PlantTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             to.plant_assume_breach(self.ctx, ssh_key="/k", runner=self.runner)
 
-    def test_the_mythic_step_runs_before_c2_prep_and_lands_its_keys(self):
-        self._patch()
-        plan = {"box": "10.0.0.241", "callback_host": "192.168.101.1",
-                "callback_port": 80, "operation": "demo"}
-        calls = []
-        c2 = {"ok": True, "c2": {"enabled": True, "callback_port": 80},
-              "env": "TLALOC_MYTHIC_PASSWORD=x\n"}
-        with mock.patch.object(gaia_ops, "mythic_enabled", return_value=True), \
-                mock.patch.object(gaia_ops, "c2_plan", return_value=plan), \
-                mock.patch.object(gaia_ops, "prepare_mythic",
-                                  side_effect=lambda *a, **k: calls.append("mythic") or c2), \
-                mock.patch.object(gaia_ops, "apply_c2_to_config",
-                                  side_effect=lambda *a, **k: calls.append("apply")), \
-                mock.patch.object(gaia_ops, "push_env", return_value={"ok": True}), \
-                mock.patch.object(to, "comp_prep_command",
-                                  side_effect=lambda *a, **k: calls.append("prep") or ["x"]):
-            to.plant_assume_breach(self.ctx, ssh_key="/k", runner=self.runner)
-        self.assertEqual(calls, ["mythic", "apply", "prep"])
-        red01_ops.install_engine_rules.assert_called_once()
-
-    def test_each_deploy_mints_its_own_mythic_operator(self):
-        self._patch()
-        plan = {"box": "10.0.0.241", "callback_host": "192.168.101.1",
-                "callback_port": 80, "operation": "demo"}
-        seen = []
-        c2 = {"ok": True, "c2": {"enabled": True, "callback_port": 80},
-              "env": "TLALOC_MYTHIC_PASSWORD=x\nMYTHIC_USER=tlaloc-abc\n"}
-        with mock.patch.object(gaia_ops, "mythic_enabled", return_value=True), \
-                mock.patch.object(gaia_ops, "c2_plan", return_value=plan), \
-                mock.patch.object(gaia_ops, "prepare_mythic",
-                                  side_effect=lambda *a, **k: seen.append(k.get("agent_user")) or c2), \
-                mock.patch.object(gaia_ops, "apply_c2_to_config"), \
-                mock.patch.object(gaia_ops, "push_env", return_value={"ok": True}), \
-                mock.patch.object(to, "comp_prep_command", return_value=["x"]):
-            to.plant_assume_breach(self.ctx, ssh_key="/k", runner=self.runner)
-        self.assertTrue(seen and seen[0].startswith("tlaloc-"), seen)
-
-    def test_a_missing_callback_port_fails_before_the_install(self):
-        self._patch()
-        plan = {"box": "10.0.0.241", "callback_host": "192.168.101.1",
-                "callback_port": None, "operation": "demo"}
-        with mock.patch.object(gaia_ops, "mythic_enabled", return_value=True), \
-                mock.patch.object(gaia_ops, "c2_plan", return_value=plan):
-            with self.assertRaises(RuntimeError) as cm:
-                to.plant_assume_breach(self.ctx, ssh_key="/k", runner=self.runner)
-        self.assertIn("callback port", str(cm.exception))
-
     def test_the_llm_env_is_pushed_when_a_key_or_the_gateway_key_is_present(self):
         self._patch()
         to.plant_assume_breach(self.ctx, ssh_key="/k", runner=self.runner)
@@ -451,7 +405,7 @@ class DeployImplantsTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.comp = compfile(self.tmp.name, "red.assume_breach full\nred.c2_engine mythic\n"
+        self.comp = compfile(self.tmp.name, "red.assume_breach full\nred.c2 off\n"
                                           "red.clef_url http://10.0.0.9:8080\n")
         manifest = self.comp / "red" / "manifest.json"
         manifest.parent.mkdir(parents=True, exist_ok=True)
@@ -467,9 +421,6 @@ class DeployImplantsTests(unittest.TestCase):
             patcher = mock.patch.object(to, name, **kw)
             patcher.start()
             self.addCleanup(patcher.stop)
-        patcher = mock.patch.object(gaia_ops, "mythic_enabled", return_value=False)
-        patcher.start()
-        self.addCleanup(patcher.stop)
 
     def test_it_seeds_and_wipes_the_traces_the_seed_made(self):
         self._patch()

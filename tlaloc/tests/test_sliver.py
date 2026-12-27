@@ -193,17 +193,6 @@ def test_wg_builds_are_pinned_to_the_main_server(tmp_path):
     assert len(manifest["boxes"]) == 2
 
 
-# Transport validation is per-engine — Mythic's defaults are not Sliver's.
-def test_mythic_transports_are_validated_against_mythics_list():
-    import pytest
-    from tlaloc import cli
-    from tlaloc.errors import ConfigError
-    assert cli._transports_arg("http,webhook", "mythic") == ["http", "webhook"]
-    assert cli._transports_arg("all", "mythic") == ["http", "webhook"]
-    with pytest.raises(ConfigError):
-        cli._transports_arg("http,webhook", "sliver")
-
-
 def test_release_listeners_gives_up_only_the_transport_jobs():
     calls = []
 

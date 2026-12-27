@@ -40,7 +40,7 @@ def sliver_enabled(comp_dir):
     engine = (compfile_value(Path(comp_dir) / "Compfile", "red.c2_engine")
               or "sliver").strip().lower()
     return engine == "sliver" and str(raw).strip().lower() not in (
-        "off", "false", "0", "no", "mythic")
+        "off", "false", "0", "no")
 
 
 def c2_box_for(comp_dir, default_ip=None):

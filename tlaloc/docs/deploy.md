@@ -15,14 +15,14 @@ red.duration_min 150
 red.windows.burn_down 10        # last-minutes destructive sweep (default 10)
 red.caps.grace_min 2         # opening discovery window when the ladder is off (the only caps key left)
 red.clef_url http://203.0.113.30:8080   # required — deploy refuses without one
-red.c2_engine sliver        # sliver (default) | mythic (legacy)
+red.c2_engine sliver        # sliver (only supported engine)
 red.c2 off                  # opt out of the C2
 red_yaml red.yaml           # nested block as YAML; lines apply in file order
 ```
 
 Also recognized (key list: `red/tlaloc_config.py`; semantics: [roe.md](roe.md)): `red.windows.*`,
 `red.budget.*`, `red.c2_implant_spread`, `red.c2_dns_domain`, `red.c2_ip`, `red.disk_gb`,
-`red01_vmid`, `red01_ip`; Mythic only: `red.c2_url`, `red.c2_callback_port`.
+`red01_vmid`, `red01_ip`.
 
 `red/tlaloc_config.validate_red_block()` checks the block at deploy time; the deploy REFUSES to plant
 red when invalid: bad `assume_breach`/`depth`, unsorted tiers or unknown mechanisms, the removed
@@ -41,7 +41,7 @@ built range nobody has compromised yet:
 2. provision red01 (`providers.*.red01_deploy`): clone on the run's reserved vmid, NICs pinned with
    netplan, disk grown to `red.disk_gb` (60G), ownership tags stamped — an occupied vmid is a refusal naming the owner;
 3. install the C2 unless `red.c2 off`: Sliver (operator profile `/etc/tlaloc/sliver.cfg`) on red01 or
-   `red.c2_ip`; legacy `mythic` via Gaia;
+   `red.c2_ip`;
 4. install the engine's red rules (`range-red-firewall.service` + `.timer`, 30s re-assert): the FORWARD
    trio always, and only with a C2 the per-team-gateway DNAT + nat ACCEPT;
 5. stage the package to `/opt/tlaloc` (never pip-installed) + intel to `/var/lib/tlaloc/intel`; push
@@ -68,7 +68,7 @@ Every failure aborts the deploy: a range with no red team is not a range.
 ## red01 layout
 
 Paths are the constants in `red/tlaloc_config.py`: package `/opt/tlaloc`, config `/etc/tlaloc/config.yaml` (0600,
-pushed), optional `/etc/tlaloc/env` (`TLALOC_LLM_API_KEY`), `sliver.cfg` (Sliver mTLS), `c2.env` (legacy Mythic); state
+pushed), optional `/etc/tlaloc/env` (`TLALOC_LLM_API_KEY`), `sliver.cfg` (Sliver mTLS); state
 in `/var/lib/tlaloc/` (fresh dir per competition): `intel/`, `world.json` (0600, schema+comp stamped), `events.jsonl`,
 `KILL` (kill switch), `report.md`, `report-secrets.md` (0600), `restore-table.json`.
 

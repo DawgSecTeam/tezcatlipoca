@@ -1,7 +1,7 @@
 """A Windows takedown whose SSH login is closed must use the live C2 channel: AD DS promotion can disable the built-in Administrator."""
 
 from tests.helpers import FakeSSH, make_ctx
-from tlaloc.c2 import FakeMythic
+from tlaloc.c2 import FakeSliver
 from tlaloc.effects import execute
 
 
@@ -10,7 +10,7 @@ def test_a_windows_takedown_falls_back_to_the_channel(tmp_path):
     ctx = make_ctx(tmp_path / "state", ssh=ssh)
     ctx.world.add_foothold("192.168.1.10", "Administrator", "pw", "root",
                            windows=True)
-    ctx.c2 = FakeMythic({"192.168.1.10": {"seen_at": ctx.now(), "agent": "apollo"}},
+    ctx.c2 = FakeSliver({"192.168.1.10": {"seen_at": ctx.now(), "agent": "apollo"}},
                         task_output="True")
     result = execute("takedown", {"ip": "192.168.1.10", "service": "smb",
                                   "mode": "stop"}, ctx)
@@ -20,7 +20,7 @@ def test_a_windows_takedown_falls_back_to_the_channel(tmp_path):
 
 
 def test_a_dead_channel_reports_the_c2_reason(tmp_path):
-    from tlaloc.c2 import FakeMythic
+    from tlaloc.c2 import FakeSliver
     from tlaloc.effects import execute
     from tlaloc.errors import C2Error
 
@@ -29,7 +29,7 @@ def test_a_dead_channel_reports_the_c2_reason(tmp_path):
     ctx.world.add_foothold("192.168.1.10", "Administrator", "pw", "root",
                            windows=True)
 
-    class Dead(FakeMythic):
+    class Dead(FakeSliver):
         def task(self, *a, **kw):
             raise C2Error("c2 disabled (c2.enabled / c2.base_url)")
 

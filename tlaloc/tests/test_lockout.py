@@ -1,7 +1,7 @@
 import shlex
 
 from tests.helpers import FakeSSH, base_cfg, make_ctx
-from tlaloc.c2 import FakeMythic
+from tlaloc.c2 import FakeSliver
 from tlaloc.effects import execute, lockout as lk
 from tlaloc.policy import Policy
 
@@ -192,7 +192,7 @@ def test_root_and_reds_own_accounts_are_never_locked(tmp_path):
 def test_windows_never_disables_the_boxes_own_account(tmp_path):
     ssh = FakeSSH()
     ctx = late_ctx(tmp_path, ssh, windows=True)
-    ctx.c2 = FakeMythic({"dc01-1": {"seen_at": ctx.now(), "agent": "poseidon"}})
+    ctx.c2 = FakeSliver({"dc01-1": {"seen_at": ctx.now(), "agent": "poseidon"}})
     result = execute("lockout", {"ip": WIN_IP, "users": ["Administrator"]}, ctx)
 
     assert result.ok is False
@@ -203,13 +203,13 @@ def test_windows_never_disables_the_boxes_own_account(tmp_path):
 def test_windows_lockout_falls_back_to_the_channel_when_ssh_closed(tmp_path):
     ssh = FakeSSH().on("net user ubuntu /active:no", rc="raise")
     ctx = late_ctx(tmp_path, ssh, windows=True)
-    mythical = FakeMythic({"dc01-1": {"seen_at": ctx.now(), "agent": "apollo"}})
-    mythical.task_output = "L ubuntu\n"
-    ctx.c2 = mythical
+    c2 = FakeSliver({"dc01-1": {"seen_at": ctx.now(), "agent": "apollo"}})
+    c2.task_output = "L ubuntu\n"
+    ctx.c2 = c2
     result = execute("lockout", {"ip": WIN_IP, "users": ["ubuntu"]}, ctx)
     assert result.ok, result.detail
-    assert mythical.tasks[0]["box"] == "dc01-1"
-    assert "net user ubuntu /active:no" in mythical.tasks[0]["command"]
+    assert c2.tasks[0]["box"] == "dc01-1"
+    assert "net user ubuntu /active:no" in c2.tasks[0]["command"]
 
 
 def test_windows_refuses_the_box_account_without_a_channel_too(tmp_path):

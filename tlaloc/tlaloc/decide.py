@@ -342,11 +342,6 @@ class Decider:
                       "chosen_key": None, "candidate_count": len(candidates),
                       "high_stakes": self.high_stakes(candidates, chosen["id"])}))
         answers = payload.get("answers") or {}
-        if (answers.get("next_effect", {}).get("type") == "choice"
-                or (not any(key in answers for key in ("A", "HOLD"))
-                    and answers.get("next_effect"))):
-            return self._legacy_choice(cycle, bundle, candidates, answers, meta, theta)
-
         keys = dict(meta.get("option_keys") or {})
         p_yes = {}
         for key, cid in keys.items():
@@ -405,41 +400,6 @@ class Decider:
     @staticmethod
     def _candidate_for(candidates, cid):
         return next((c for c in candidates if c["id"] == cid), None)
-
-    def _legacy_choice(self, cycle, bundle, candidates, answers, meta, theta):
-        answer = answers.get("next_effect") or {}
-        probs = _probabilities(answer)
-        prob = top_probability(answer)
-        picked = choice_of(answer)
-        if prob >= theta and picked == "hold":
-            return self._log(cycle, Decision(
-                "next_effect", "hold", probs, prob, theta, "clef", None, bundle,
-                note="clef chose to hold, above theta",
-                meta={**meta, "shape": "choice_legacy", "chosen_key": "hold"}))
-        if prob >= theta and picked:
-            chosen = next((c for c in candidates if c["id"] == picked), None)
-            if chosen is not None:
-                return self._log(cycle, Decision("next_effect", picked, probs, prob,
-                                                 theta, "clef", chosen, bundle,
-                                                 meta={**meta, "shape": "choice_legacy"}))
-            note = f"clef chose {picked!r}, which is not a candidate — falling back"
-        else:
-            note = (f"clef top probability {prob:.2f} < theta {theta:.2f}"
-                    if picked else "clef returned no choice")
-        if self.high_stakes(candidates, picked):
-            arbitrated = self.arbitrate(candidates, bundle, note)
-            if arbitrated is not None:
-                chosen, why = arbitrated
-                return self._log(cycle, Decision(
-                    "next_effect", chosen["id"], probs, prob, theta, "llm_arbiter",
-                    chosen, bundle,
-                    note=f"{note}; arbiter chose {chosen['id']}: {why}",
-                    meta={**meta, "shape": "choice_legacy"}))
-        chosen = candidates[0]
-        return self._log(cycle, Decision(
-            "next_effect", chosen["id"], probs, prob, theta, "deterministic",
-            chosen, bundle, note=f"{note} — deterministic pick {chosen['id']}",
-            meta={**meta, "shape": "choice_legacy"}))
 
     def arbitrate(self, candidates, bundle, reason):
         if self.llm is None or not getattr(self.llm, "enabled", False):

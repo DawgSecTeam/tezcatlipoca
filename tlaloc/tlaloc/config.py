@@ -86,7 +86,6 @@ DEFAULTS = {
         "transports": {},
         "build_servers": [],
         "username": "tlaloc",
-        "password_env": "TLALOC_MYTHIC_PASSWORD",
         "operation": "",
         "verify_tls": False,
         "callback_wait_sec": 240,
@@ -142,7 +141,6 @@ ENV_MAP = {
     "TLALOC_CLEF_DISABLED": "clef.enabled",
     "TLALOC_LLM_URL": "llm.base_url",
     "TLALOC_LLM_MODEL": "llm.model",
-    "TLALOC_MYTHIC_URL": "c2.base_url",
     "TLALOC_SLIVER_URL": "c2.base_url",
     "TLALOC_SLIVER_CONFIG": "c2.operator_config",
     "TLALOC_C2_ENGINE": "c2.engine",
@@ -318,6 +316,8 @@ def validate_config(cfg):
         raise ConfigError("clef.max_request_tokens below 128 cannot carry a bundle")
 
     engine = str((cfg.get("c2") or {}).get("engine") or "sliver").lower()
-    if engine not in ("sliver", "mythic"):
-        raise ConfigError(f"c2.engine must be sliver|mythic, got {engine!r}")
+    if engine == "mythic":
+        raise ConfigError("c2.engine 'mythic' was removed — use 'sliver'")
+    if engine != "sliver":
+        raise ConfigError(f"c2.engine must be sliver, got {engine!r}")
     return cfg

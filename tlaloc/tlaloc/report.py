@@ -201,17 +201,11 @@ def _render_c2(lines, rows):
                      "(alternate control paths are built, not seeded)")
 
 
-def _render_decisions(lines, trace, legacy=None):
+def _render_decisions(lines, trace, decisions=None):
     lines += ["", "## CLEF decisions (input → answer → pick)"]
-    outcomes = {r.get("cycle"): r.get("outcomes") for r in (legacy or [])}
+    outcomes = {r.get("cycle"): r.get("outcomes") for r in (decisions or [])}
     if not trace:
-        if legacy:
-            for record in legacy[-10:]:
-                lines.append(f"- cycle {record.get('cycle')}: {record.get('kind')} "
-                             f"{record.get('chosen') or record.get('effect') or ''} "
-                             f"source={record.get('source')}")
-        else:
-            lines.append("- no decision events at report time")
+        lines.append("- no decision events at report time")
         return
     for event in trace:
         cycle, question = event.get("cycle"), event.get("question")

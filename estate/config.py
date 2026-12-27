@@ -45,7 +45,6 @@ _SPEC = {
     "knobs.cycle_timeout": 600,
     "knobs.python": "",
     "knobs.competitions_root": "",
-    "knobs.gaia_path": "",
     # Kit sources with in-tree defaults (an estate may host its own fork); TEZ_BLUE_KIT_REPO / TEZ_C3RBERUS_REPO override the clone URLs (Compfile c3rberus_repo still outranks).
     "knobs.blue_kit_repo": "",
     "knobs.c3rberus_repo": "",

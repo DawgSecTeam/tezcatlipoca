@@ -53,7 +53,7 @@ class WriteUsesTheSerializedUpdater(unittest.TestCase):
 
 
 class ReadIsNotAWrite(unittest.TestCase):
-    def test_a_v1_read_leaves_the_document_byte_identical(self):
+    def test_a_v1_placement_is_refused(self):
         placement = {"version": 1, "comp": "c", "engine_vmid": 2000, "engine_node": "n1",
                      "nodes": {"n1": {"name": "n1", "node": "N1",
                                       "endpoint": "https://n1:8006", "datastore": "ds",
@@ -66,13 +66,9 @@ class ReadIsNotAWrite(unittest.TestCase):
             comp = Path(td)
             (comp / "Compfile").write_text("name c\n")
             placement_record.write_placement(comp, placement)
-            path = estate_state.state_path(comp)
-            before = path.read_text()
-            upgraded = placement_record.read_placement(comp)
-            self.assertEqual(path.read_text(), before)
-            self.assertEqual(estate_state.EstateState.load(comp).data["placement"],
-                             json.loads(json.dumps(placement)))
-        self.assertEqual(upgraded["version"], placement_record.PLACEMENT_VERSION)
+            with self.assertRaises(SystemExit) as ctx:
+                placement_record.read_placement(comp)
+        self.assertIn("schema v1", str(ctx.exception))
 
 
 if __name__ == "__main__":

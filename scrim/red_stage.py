@@ -238,7 +238,7 @@ def stage_red(args, comp, creds, run_dir):
     ssh_key = (creds or {}).get("KEY_PATH") or core.ssh_key_path()
     ctx = _PipelineCtx(comp, args, ssh_key)
     log(f"staging tlaloc on red01 {args.red_ip} (vmid {args.red_vmid}) — "
-        f"Mythic via Gaia, payload freeze, day-0 seed")
+        f"Sliver C2, payload freeze, day-0 seed")
     # Idempotent re-plant for --skip-deploy runs; the loop starts in start_red_director, never before the fire test.
     tlaloc_ops.plant_assume_breach(
         ctx, ssh_key=str(ssh_key), llm=red_llm_config(args, base_url),

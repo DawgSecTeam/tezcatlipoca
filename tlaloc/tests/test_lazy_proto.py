@@ -1,4 +1,4 @@
-"""Sliver stubs import lazily: google.protobuf's upb extension refuses to import on Python 3.14, and an eager import crashed Mythic deploys before any C2 work."""
+"""Sliver stubs import lazily: google.protobuf's upb extension refuses to import on Python 3.14."""
 
 from tlaloc.c2 import sliver
 
@@ -12,7 +12,7 @@ def test_the_protobuf_stubs_are_proxies_not_modules():
 
 
 def test_a_proxy_resolves_its_module_only_when_used():
-    proxy = sliver._LazyProto(".mythic", "DEFAULT_TRANSPORTS")
+    proxy = sliver._LazyProto(".sliver", "TRANSPORTS")
     assert proxy._real is None, "constructing the proxy must not import the module"
     assert callable(proxy.count), "attribute access must reach the real object"
     resolved = proxy._load()

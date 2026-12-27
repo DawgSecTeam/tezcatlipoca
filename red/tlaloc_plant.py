@@ -1,6 +1,5 @@
 import json
 import os
-import secrets
 import subprocess
 from pathlib import Path
 
@@ -15,12 +14,11 @@ from red.tlaloc_evidence import _now, _seeded_boxes
 
 from red import tlaloc_ops as _ops
 
-def plant_assume_breach(ctx, *, runner=None, ssh_key=None, mythic=None,
-                        mythic_runner=None, llm=None, llm_key=None, start_loop=True,
-                        deploy_implants_now=True):
+def plant_assume_breach(ctx, *, runner=None, ssh_key=None, llm=None, llm_key=None,
+                        start_loop=True, deploy_implants_now=True):
     """Phase 7/8 plant: start_loop=False holds the unit disabled (an enabled unit arms on boot); deploy_implants_now=False stops before any implant touches a box — deploy_implants arms at event start."""
     from infra.ownership import Ownership
-    from red import gaia_ops, red01_ops, sliver_ops
+    from red import red01_ops, sliver_ops
     comp_dir = Path(getattr(ctx, "comp_dir"))
     comp_id = getattr(ctx, "comp_id", None) or competition_name(comp_dir)
     block = red_block(comp_dir)
@@ -55,16 +53,12 @@ def plant_assume_breach(ctx, *, runner=None, ssh_key=None, mythic=None,
             "TEZ_CLEF_MODEL in the run host's environment (tlaloc's built-in "
             "fallback names a model the gateway no longer serves)")
     engine = str(block.get("c2_engine") or "sliver").lower()
-    use_mythic = (bool(mythic) if mythic is not None
-                  else engine == "mythic" and gaia_ops.mythic_enabled(comp_dir))
-    use_sliver = (engine == "sliver" and not use_mythic
-                  and sliver_ops.sliver_enabled(comp_dir))
+    use_sliver = engine == "sliver" and sliver_ops.sliver_enabled(comp_dir)
     write_config(comp_dir, cfg_path,
                  comp_id=comp_id,
                  engine_ip=getattr(ctx, "scoring_ip", None) or getattr(ctx, "engine_ip", None),
                  clef_url=clef_url,
                  clef_model=clef_model,
-                 c2_url=block.get("c2_url") if use_mythic else None,
                  c2_operation=block.get("c2_operation"),
                  c2_engine=engine,
                  llm=llm)
@@ -90,41 +84,12 @@ def plant_assume_breach(ctx, *, runner=None, ssh_key=None, mythic=None,
           f"{grown.get('after_gb')}G (target {red_disk_gb(comp_dir)}G)")
 
     team_identifiers = _ops._team_identifiers(getattr(ctx, "teams", None))
-    callback_port = callback_host = callback_ports = None
-    mythic_result = sliver_result = payload_manifest = None
+    callback_ports = None
+    sliver_result = payload_manifest = None
     c2_summary = None
-    print(f"  c2 engine   : {'mythic' if use_mythic else 'sliver' if use_sliver else 'off'} "
+    print(f"  c2 engine   : {'sliver' if use_sliver else 'off'} "
           f"(red.c2 / red.c2_engine in {comp_dir / 'Compfile'})")
-    if use_mythic:
-        plan = gaia_ops.c2_plan(comp_dir, red_ip=red_ip, comp_id=comp_id)
-        callback_port, callback_host = plan["callback_port"], plan["callback_host"]
-        if not callback_port:
-            raise RuntimeError(
-                "the competition has no C2 callback port (`firewall_dnat <port>-><ip>` "
-                "or `red.c2_callback_port` in its Compfile) — the frozen payloads would "
-                "dial nothing and the channel could never check in")
-        # Gaia's `user create` on an existing name prints a password that does not authenticate, so a resume would freeze payloads as nobody: mint one per deploy.
-        agent_user = f"tlaloc-{secrets.token_hex(3)}"
-        mythic_result = gaia_ops.prepare_mythic(
-            comp_dir, box_ip=plan["box"], ssh_user=RED_USER, ssh_key=ssh_key,
-            runner=mythic_runner or runner, operation=plan["operation"],
-            callback_host=plan["callback_host"],
-            callback_port=plan["callback_port"], agent_user=agent_user)
-        if not mythic_result.get("ok"):
-            detail = "; ".join(mythic_result.get("degradations") or [])[:500]
-            raise RuntimeError(f"the Mythic step failed — no C2 on red01 ({detail})")
-        if mythic_result.get("c2"):
-            gaia_ops.apply_c2_to_config(cfg_path, mythic_result["c2"])
-        env = dict(os.environ)
-        env.update(_ops._env_pairs((mythic_result or {}).get("env") or ""))
-        prep = (runner or _default_runner)(_ops.comp_prep_command(comp_dir),
-                                           cwd=str(TLALOC_REPO), timeout=1800,
-                                           env=env)
-        if getattr(prep, "returncode", 1) != 0:
-            raise RuntimeError(f"c2-prep (payload freeze) failed: {_ops._tail(prep)}")
-        c2_summary = {"engine": "mythic", "callback_port": callback_port,
-                      "callback_host": callback_host}
-    elif use_sliver:
+    if use_sliver:
         plan = sliver_ops.c2_plan(comp_dir, red_ip=red_ip, comp_id=comp_id)
         expose = getattr(ctx, "platform", "") == "gcp"
         sliver_result = sliver_ops.prepare_sliver(
@@ -144,7 +109,6 @@ def plant_assume_breach(ctx, *, runner=None, ssh_key=None, mythic=None,
     _ops.install_red_rules(
         comp_dir, getattr(ctx, "scoring_ip", "") or "", ssh_key,
         team_identifiers=team_identifiers,
-        callback_port=callback_port, callback_host=callback_host or "",
         callback_ports=callback_ports,
         engine_user=getattr(ctx, "scoring_user", "sysadmin"),
         platform=getattr(ctx, "platform", "") or "proxmox",
@@ -157,13 +121,8 @@ def plant_assume_breach(ctx, *, runner=None, ssh_key=None, mythic=None,
             _red01.install_red01_ingress(
                 identity["node"], identity["vmid"], red_ip,
                 team_ports=[(spec or {}).get("server") for spec in callback_ports.values()])
-    _ops.stage_red01(ssh_key, red_ip, comp_dir, runner=runner, c2=bool(use_mythic))
+    _ops.stage_red01(ssh_key, red_ip, comp_dir, runner=runner, c2=False)
     _ops.push_config(ssh_key, red_ip, cfg_path.read_text(), runner=runner)
-    if mythic_result and mythic_result.get("env"):
-        env_push = gaia_ops.push_env(ssh_key, red_ip, mythic_result["env"],
-                                    runner=runner)
-        if not env_push.get("ok"):
-            raise RuntimeError(f"pushing the C2 env file failed: {env_push.get('detail')}")
     _ops.verify_config_contract(ssh_key, red_ip, intended=cfg_path, runner=runner)
     if use_sliver:
         octet = _ops._callback_octet(getattr(ctx, "platform", ""))
@@ -199,7 +158,7 @@ def plant_assume_breach(ctx, *, runner=None, ssh_key=None, mythic=None,
               f"range is prepared but not compromised")
     elif block.get("assume_breach") != "off":
         manifest = _ops._seed_and_prove(comp_dir, ssh_key, red_ip, block,
-                                   (use_mythic or use_sliver), runner)
+                                   use_sliver, runner)
         # The seed's chpasswd rewrites /etc/shadow, so the packet's account-file modes must be re-pinned after it.
         _ops._replay_account_modes(comp_dir,
                               {**ctx.state,
@@ -251,7 +210,7 @@ def install_red_rules(comp_dir, engine_ip, ssh_key, *, team_identifiers,
 
 
 def deploy_implants(comp_dir, state, *, ssh_key, runner=None):
-    from red import gaia_ops, red01_ops, sliver_ops
+    from red import red01_ops, sliver_ops
     comp_dir = Path(comp_dir)
     block = red_block(comp_dir)
     if block.get("assume_breach") == "off":
@@ -262,9 +221,7 @@ def deploy_implants(comp_dir, state, *, ssh_key, runner=None):
     if not red_ip:
         raise RuntimeError(f"no red01 ip recorded for {comp_dir} — it was never staged")
     engine = str(block.get("c2_engine") or "sliver").lower()
-    use_mythic = engine == "mythic" and gaia_ops.mythic_enabled(comp_dir)
-    use_sliver = (engine == "sliver" and not use_mythic
-                  and sliver_ops.sliver_enabled(comp_dir))
+    use_sliver = engine == "sliver" and sliver_ops.sliver_enabled(comp_dir)
     ids = [int(t["identifier"]) for t in (state.get("teams") or {}).values()
            if str(t.get("identifier", "")).isdigit()]
     platform = state.get("platform") or "proxmox"
@@ -280,15 +237,8 @@ def deploy_implants(comp_dir, state, *, ssh_key, runner=None):
                 f"red01 ({red_ip}) carries no frozen payload matrix — this range's prepared "
                 f"snapshots predate the C2 freeze; prepare it again with a deploy")
         _ops.bring_up_listeners(ssh_key, red_ip, runner=runner)
-    elif use_mythic:
-        plan = gaia_ops.c2_plan(comp_dir, red_ip=red_ip,
-                                comp_id=competition_name(comp_dir))
-        _ops.install_red_rules(comp_dir, state.get("engine_mgmt_ip", ""), ssh_key,
-                          team_identifiers=ids, callback_port=plan["callback_port"],
-                          callback_host=plan["callback_host"], platform=platform,
-                          runner=runner)
     manifest = _ops._seed_and_prove(comp_dir, ssh_key, red_ip, block,
-                               (use_mythic or use_sliver), runner)
+                               use_sliver, runner)
     _ops._replay_account_modes(comp_dir, state, ssh_key, runner)
     _ops._wipe_arming_traces(comp_dir, state, ssh_key)
     return {"manifest": manifest.get("path") if manifest else None, "red_ip": red_ip}

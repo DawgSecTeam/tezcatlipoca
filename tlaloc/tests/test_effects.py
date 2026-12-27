@@ -191,12 +191,12 @@ def test_every_registered_effect_survives_dry_run(tmp_path, monkeypatch):
 
 def _dry_run_ctx(tmp_path, ssh, clock=0.99):
     from tests.helpers import DEFAULT_COMP, make_intel
-    from tlaloc.c2 import FakeMythic
+    from tlaloc.c2 import FakeSliver
     from tlaloc.policy import Policy
     cfg = base_cfg(red={"assume_breach": "off"}, run={"host_guard": False})
     ctx = make_ctx(tmp_path, cfg=cfg, comp_dir=str(DEFAULT_COMP), ssh=ssh,
                    dry_run=True, compfile=False)
-    ctx.c2 = FakeMythic({"web01-1": {"seen_at": ctx.now(), "agent": "poseidon"}})
+    ctx.c2 = FakeSliver({"web01-1": {"seen_at": ctx.now(), "agent": "poseidon"}})
     ctx.world.add_foothold("192.168.1.10", "ubuntu", "boxpw-1", "root",
                            escalation="sudo")
     ctx.world.add_foothold("192.168.1.20", "Administrator", "boxpw-1", "root",

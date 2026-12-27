@@ -31,8 +31,7 @@ def ensure_engine_template(ctx):
 
 def build_satellite_jumps(ctx, apply_ctx):
     from common.utils import stages_red
-    from red import c3rberus_ops, gaia_ops, sliver_ops
-    callback_port = gaia_ops.c2_plan(ctx.comp_dir)["callback_port"]
+    from red import c3rberus_ops, sliver_ops
     callback_ports = {}
     if stages_red(ctx.comp_dir) and sliver_ops.sliver_enabled(ctx.comp_dir):
         callback_ports.update(sliver_ops.transport_ports())
@@ -45,7 +44,6 @@ def build_satellite_jumps(ctx, apply_ctx):
                                        or DEFAULT_ENGINE_MGMT_GW),
                        run_id=ctx.run_id,
                        red_segment=red_segment_from_env(),
-                       callback_port=callback_port,
                        callback_ports=callback_ports or None)
     with timed(ctx.comp_dir, 2, "routing_converge"):
         verify_satellite_routing(ctx.placement, apply_ctx)

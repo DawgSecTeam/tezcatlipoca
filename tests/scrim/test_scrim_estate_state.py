@@ -18,7 +18,7 @@ class ReadState(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             comp = Path(td)
             (comp / "estate-state.json").write_text(
-                '{"schema_version": 1, "identity": {"run_id": "run-1", "scoring_vm_id": 2101},'
+                '{"schema_version": 2, "identity": {"run_id": "run-1", "scoring_vm_id": 2101},'
                 ' "secrets": {"box_creds": {"a": "b"}}, "run": {"last_phase": 8}}')
             state = core.read_state(comp)
         self.assertEqual(state["run_id"], "run-1")

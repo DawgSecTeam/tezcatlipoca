@@ -95,7 +95,7 @@ class ConfigLessWorkspace(unittest.TestCase):
             for name in ("teams.json", "boxes.json"):
                 (comp / name).unlink()
             (comp / "estate-state.json").write_text(_json.dumps(
-                {"schema_version": 1, "resources": [
+                {"schema_version": 2, "resources": [
                     {"kind": "engine", "node": "pve", "name": "scoring-engine",
                      "vmid": 1000}]}))
             module = load_destroy_cli(tmp_path)
@@ -121,7 +121,7 @@ class ConfigLessWorkspace(unittest.TestCase):
             comp = make_workspace(tmp_path)
             (comp / "teams.json").unlink()
             (comp / "estate-state.json").write_text(json.dumps({
-                "schema_version": 1,
+                "schema_version": 2,
                 "identity": {"comp_name": "scrim-one", "run_id": "run-abc12345"},
                 "resources": [],
             }))

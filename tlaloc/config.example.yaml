@@ -63,7 +63,7 @@ llm:                        # generation + arbitration ONLY — never the decide
   api_key_env: TLALOC_LLM_API_KEY
 
 c2:
-  engine: sliver            # sliver|mythic (default sliver); username/password_env/operation/verify_tls below are read only by engine: mythic
+  engine: sliver            # sliver (only supported engine)
   enabled: false
   base_url: ""
   operator_config: /etc/tlaloc/sliver.cfg  # sliver operator profile (mTLS certs + token); deploy writes it 0600 on red01 — the config carries the path, never the secret
@@ -71,7 +71,6 @@ c2:
   transports: {}            # per-transport {gateway, server} port overrides (mtls, http, https, dns, wg, named-pipe, tcp-pivot)
   build_servers: []         # extra sliver build servers [{base_url, operator_config}] sharing payload-matrix builds
   username: tlaloc
-  password_env: TLALOC_MYTHIC_PASSWORD  # mythic only — sliver authenticates via operator_config, never a password
   operation: ""
   verify_tls: false
   callback_wait_sec: 240    # how long a plant waits for a fresh check-in before recording no callback
