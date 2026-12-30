@@ -93,6 +93,10 @@ DEFAULTS = {
         "implant_spread": "draw",
         "callback_host": "",
         "callback_port": 0,
+        # Template for the callback address a built Sliver payload dials, e.g.
+        # "172.31.{tid}.1" for an in-path firewall lineup where the team gateway is
+        # the firewall's (the engine DNATs its own transit address to red01).
+        "gateway_tmpl": "",
         "task_timeout_sec": 120,
         "timeout_sec": 30,
     },

@@ -316,9 +316,18 @@ def _prep_sliver(ctx, client, out_dir, manifest, transports, *, write=True):
     for box in ctx.intel.boxes():
         box_id = f"{box['box']}-{box['identifier']}"
         os_name = "windows" if box["windows"] else "linux"
-        octet = str(((getattr(ctx, "cfg", None) or {}).get("c2") or {})
-                    .get("gateway_octet") or "1")
-        gateway = f"192.168.{box['identifier']}.{octet}"
+        # The implant's callback host is the ENGINE's address in the team subnet: .1 on
+        # proxmox, .2 on a platform whose fabric owns .1 (gcp) — the deploy declares which.
+        # A gateway_tmpl override (in-path firewall lineup: "172.31.{tid}.1") points the
+        # dial at the engine's transit address instead — the firewall owns the team
+        # gateway there, and the engine's DNAT chain forwards the transit address.
+        c2cfg = (getattr(ctx, "cfg", None) or {}).get("c2") or {}
+        octet = str(c2cfg.get("gateway_octet") or "1")
+        tmpl = str(c2cfg.get("gateway_tmpl") or "")
+        if tmpl:
+            gateway = tmpl.format(tid=box["identifier"], octet=octet)
+        else:
+            gateway = f"192.168.{box['identifier']}.{octet}"
         for transport in transports:
             if transport == "named-pipe" and os_name != "windows":
                 continue

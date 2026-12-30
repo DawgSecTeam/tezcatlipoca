@@ -1,6 +1,7 @@
 import base64
 import contextlib
 import fcntl
+import json
 import os
 import re
 import socket
@@ -61,6 +62,23 @@ def dns_domain_for(comp_dir, comp_id=None):
     return f"c2.{safe}.range."
 
 
+def in_path_gateway_tmpl(comp_dir):
+    """Callback template for an in-path firewall lineup: "172.31.{tid}.1".
+
+    The team gateway address is the firewall's there, not the engine's — a payload
+    dialling 192.168.<tid>.1 hits the firewall's own input policy and the channel
+    never checks in. The engine's transit address is the firewall's default
+    next-hop and the engine owns the DNAT for it (red01_ops.dnat_destinations).
+    """
+    try:
+        boxes = json.loads((Path(comp_dir) / "boxes.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if isinstance(boxes, list) and any(isinstance(b, dict) and b.get("in_path") for b in boxes):
+        return "172.31.{tid}.1"
+    return None
+
+
 def c2_plan(comp_dir, *, red_ip=None, comp_id=None):
     comp_id = comp_id or Path(comp_dir).resolve().name
     box = c2_box_for(comp_dir, default_ip=red_ip)
@@ -117,11 +135,13 @@ WantedBy=multi-user.target
 
 def sliver_c2_block(comp_dir, *, server, operation, domain, ports,
                     spread=None, callback_wait=None, build_servers=None,
-                    gateway_octet=None):
+                    gateway_octet=None, gateway_tmpl=None):
     block = {"engine": "sliver", "enabled": True, "operation": operation,
              "base_url": f"https://{server}:{DAEMON_PORT}",
              "operator_config": OPERATOR_CONFIG, "dns_domain": domain,
              "transports": ports}
+    if gateway_tmpl:
+        block["gateway_tmpl"] = str(gateway_tmpl)
     if gateway_octet:
         # Engine's team-side octet (.1 on proxmox, .2 on gcp where VPC owns .1).
         block["gateway_octet"] = str(gateway_octet)
@@ -329,7 +349,8 @@ def prepare_sliver(comp_dir, *, box_ip, ssh_user, ssh_key, runner=None,
                                    spread=str(spread).strip() or None,
                                    callback_wait=str(wait).strip() or None,
                                    build_servers=result["build_servers"],
-                                   gateway_octet="2" if bind_ip else None)
+                                   gateway_octet="2" if bind_ip else None,
+                                   gateway_tmpl=in_path_gateway_tmpl(comp_dir))
     result["environment"] = {"sshd": True, "sliver": True}
     result["ok"] = not result["degradations"]
     if log:

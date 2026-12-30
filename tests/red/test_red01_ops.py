@@ -88,12 +88,20 @@ class Rules(unittest.TestCase):
         self.assertIn("RANGE-RED-DNAT -p tcp", s)
         self.assertIn("RANGE-RED-DNAT -p udp", s)
 
+
+
     def test_callback_accepts_are_scoped_to_the_team_sources(self):
         # The DNAT'd callback exception is for team-sourced traffic only; an unscoped ACCEPT hits the C2 ports
         s = self._script()
         for line in s.splitlines():
             if "-d 10.200.0.10 --dport 80 -j ACCEPT" in line:
                 self.assertIn("-s 192.168.0.0/16", line, line)
+
+    def test_the_engine_transit_address_is_a_dnat_target_on_proxmox(self):
+        # In-path firewall lineups: the team gateway is the firewall's, so payloads dial
+        # the engine's transit address (the firewall's default next-hop) and the engine
+        # — never the team's appliance — holds the DNAT for it.
+        self.assertIn("172.31.101.1", r.dnat_destinations([101]))
 
     def test_the_c2_flow_is_exempted_from_the_team_snat_on_proxmox(self):
         s = self._script()

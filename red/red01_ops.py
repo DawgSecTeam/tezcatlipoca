@@ -422,8 +422,22 @@ def _write(node, vmid, path, content, mode):
 
 
 def dnat_destinations(team_identifiers, callback_host="", platform="proxmox"):
+    """Addresses a C2 payload may dial to reach red01.
+
+    The team gateway (the engine owns it on a flat lineup, the in-path firewall on a
+    chained one) plus, on proxmox, the engine's transit address inside the team's /30 —
+    the next-hop the in-path firewall's default route already points at. That DNAT
+    lives on the engine host (never a team-controlled appliance), and traffic to the
+    transit address rides the same route scoring traffic does, so a team that edits
+    its own firewall cannot drop the callback path.
+    """
     from common.utils import engine_team_gateway
     dsts = [engine_team_gateway(identifier, platform) for identifier in team_identifiers]
+    if platform == "proxmox":
+        for identifier in team_identifiers:
+            transit = f"172.31.{identifier}.1"
+            if transit not in dsts:
+                dsts.append(transit)
     if callback_host and callback_host not in dsts:
         dsts.append(callback_host)
     return dsts
