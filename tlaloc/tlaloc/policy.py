@@ -443,7 +443,8 @@ class Policy:
                     out.append(make_candidate(
                         "block_port",
                         {"ip": ip, "port": int(pin["port"]),
-                         "display": pin.get("display") or str(pin["port"])},
+                         "display": pin.get("display") or str(pin["port"]),
+                         "access": self.access_method(ip) or "ssh"},
                         BASE_SCORE["block_port"] + score_bonus - 10 * fails,
                         f"{pin.get('display')} is a scored port check on {ip} — block it "
                         f"(CCDC-authentic failure mode)"
@@ -462,7 +463,7 @@ class Policy:
             if (self.window_open("lockout") and not locked
                     and not self.world.effect_unavailable(ip, "lockout")):
                 out.append(make_candidate(
-                    "lockout", {"ip": ip},
+                    "lockout", {"ip": ip, "access": self.access_method(ip) or "ssh"},
                     BASE_SCORE["lockout"] + 30 + score_bonus,
                     "lockout window is open — deny blue their own logins",
                     cost="low", high_stakes=True))
@@ -663,6 +664,10 @@ class Policy:
         preferred = self.world.preferred_access(ip)
         if preferred in methods:
             return preferred
+        # both paths are up: prefer the channel so the campaign never depends on
+        # SSH alone (a blue ssh fix must not stop red); ssh stays the fallback.
+        if "c2" in methods:
+            return "c2"
         return methods[0] if methods else None
 
     def clef_state(self, ctx, recent=None, *, compact=False):

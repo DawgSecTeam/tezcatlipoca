@@ -23,6 +23,7 @@ CONFIG_CONTRACT = (
     "c2.dns_domain",
     "c2.enabled",
     "c2.engine",
+    "c2.gateway_tmpl",
     "c2.implant_spread",
     "c2.operation",
     "c2.operator_config",

@@ -216,6 +216,13 @@ class Loop:
                 ok = bool(entry.get("ok"))
             if access:
                 self.ctx.world.note_access(ip, access, ok, detail)
+            if access == "c2" and not ok:
+                # a dead tasking path must not pin the campaign to the channel —
+                # fall back to the ssh foothold when it is up (mirrors the
+                # ssh-failure switch to c2 below).
+                methods = self.ctx.policy.access_methods(ip)
+                if "ssh" in methods:
+                    self.ctx.world.set_preferred_access(ip, "ssh")
         if self.ctx.c2 is not None:
             try:
                 fresh = self.ctx.c2.fresh_callbacks()
