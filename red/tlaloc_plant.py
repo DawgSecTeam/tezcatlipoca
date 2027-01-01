@@ -126,7 +126,8 @@ def plant_assume_breach(ctx, *, runner=None, ssh_key=None, llm=None, llm_key=Non
     _ops.verify_config_contract(ssh_key, red_ip, intended=cfg_path, runner=runner)
     if use_sliver:
         octet = _ops._callback_octet(getattr(ctx, "platform", ""))
-        if _ops.payloads_ready(ssh_key, red_ip, runner=runner, gateway_octet=octet):
+        if _ops.payloads_ready(ssh_key, red_ip, runner=runner, gateway_octet=octet,
+                              gateway_tmpl=sliver_ops.in_path_gateway_tmpl(comp_dir)):
             payload_manifest = _ops.pull_payload_manifest(ssh_key, red_ip, comp_dir,
                                                      runner=runner)
             _ops.bring_up_listeners(ssh_key, red_ip, runner=runner)
@@ -232,7 +233,8 @@ def deploy_implants(comp_dir, state, *, ssh_key, runner=None):
                           team_identifiers=ids, callback_ports=plan["ports"],
                           platform=platform, runner=runner)
         if not _ops.payloads_ready(ssh_key, red_ip, runner=runner,
-                              gateway_octet=_ops._callback_octet(state.get("platform", ""))):
+                              gateway_octet=_ops._callback_octet(state.get("platform", "")),
+                              gateway_tmpl=sliver_ops.in_path_gateway_tmpl(comp_dir)):
             raise RuntimeError(
                 f"red01 ({red_ip}) carries no frozen payload matrix — this range's prepared "
                 f"snapshots predate the C2 freeze; prepare it again with a deploy")

@@ -68,19 +68,21 @@ def _callback_octet(platform):
     return str(providers.resolve(platform or providers.PROXMOX).gateway_octet())
 
 
-def _matrix_probe(gateway_octet):
+def _matrix_probe(gateway_octet, gateway_tmpl=None):
     return ("import json,os; d=json.load(open('manifest.json')); "
             "assert d.get('boxes'); "
             "assert all(os.path.isfile(e['file']) for e in d['boxes'].values()); "
             f"o='{gateway_octet}'; "
-            "assert all(('192.168.' + e['box'].split('-')[-1] + '.' + o) in e['callback'] "
+            f"gw='{gateway_tmpl or ''}'; "
+            "assert all((gw.replace('{tid}', e['box'].split('-')[-1]) if gw "
+            "else '192.168.' + e['box'].split('-')[-1] + '.' + o) in e['callback'] "
             "for e in d['boxes'].values() "
             "if e['callback'].split('://')[0] in ('mtls','http','https','wg','dns'))")
 
 
-def payloads_ready(ssh_key, red_ip, *, runner=None, gateway_octet="1"):
+def payloads_ready(ssh_key, red_ip, *, runner=None, gateway_octet="1", gateway_tmpl=None):
     remote = (f"cd {INTEL_DIR}/red/payloads 2>/dev/null && sudo -n python3 -c "
-              f"\"{_matrix_probe(gateway_octet)}\"")
+              f"\"{_matrix_probe(gateway_octet, gateway_tmpl)}\"")
     proc = _ssh_run(ssh_key, red_ip, remote, runner=runner, timeout=120)
     return getattr(proc, "returncode", 1) == 0
 
