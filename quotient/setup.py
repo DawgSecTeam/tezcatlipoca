@@ -167,6 +167,7 @@ def build_event_conf(ctx: dict, box_services: dict) -> dict:
             "BindAddress": "0.0.0.0",
         },
         "MiscSettings": {
+            "EasyPCR": True,
             "StartPaused": True,
             "Delay": 60,
             "Jitter": 10,
