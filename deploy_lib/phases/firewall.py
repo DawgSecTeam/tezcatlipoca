@@ -7,6 +7,7 @@ from net.firewall_ops import (bootstrap_firewalls, cut_over_engine, firewall_kin
                           verify_in_path, write_team_configs)
 from common.timing import timed
 from common.utils import compfile_value, is_in_path_fw, record_degradation, run_concurrent, stages_red
+from red.sliver_ops import in_path_gateway_tmpl
 
 from deploy_lib.phases._snapshots import snap_base
 
@@ -32,7 +33,7 @@ def phase5_firewall_bootstrap(ctx):
              else " (config.xml push + reboot)"))
     dnat = compfile_value(ctx.comp_dir / "Compfile", "firewall_dnat")
     red_dnat_spec = [s.strip() for s in dnat.split(",") if s.strip()] or None
-    if not red_dnat_spec:
+    if not red_dnat_spec and not in_path_gateway_tmpl(ctx.comp_dir):
         raise SystemExit(
             "  ERROR: this range puts a firewall at the team gateway, but the Compfile states "
             "no firewall_dnat — the C2 payloads dial 192.168.<tid>.1 and could never check in. "
