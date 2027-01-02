@@ -131,6 +131,9 @@ class SprayAccess(Effect):
                    "the per-login retry cap, and quiet: nothing is planted on the box.")
     params = {
         "ip": {"type": "str", "required": True, "desc": "target box"},
+        "default_only": {"type": "enum", "choices": ["true", "false"],
+                         "desc": ("assume-breach: try the deploy's default box "
+                                  "credentials only — no sweep")},
     }
     tags = frozenset({"access"})
     needs = {"foothold": False, "root": False, "c2": False, "os": "any"}
@@ -138,6 +141,12 @@ class SprayAccess(Effect):
     def check(self, ctx, params):
         super().check(ctx, params)
         ip = params["ip"]
+        if params.get("default_only") == "true":
+            if not ctx.intel.default_credentials(ip):
+                raise PolicyError(
+                    f"spray_access has no default credential for {ip} — intel "
+                    "records no box account for it")
+            return
         if not candidate_pairs(ctx, ip):
             raise PolicyError(f"spray_access has no candidate credential for {ip} — "
                               "intel knows no account on this box")
@@ -148,7 +157,9 @@ class SprayAccess(Effect):
     def run(self, ctx, params):
         ip = params["ip"]
         windows = is_windows_box(ctx, ip)
-        pairs = candidate_pairs(ctx, ip)
+        default_only = params.get("default_only") == "true"
+        pairs = ([ctx.intel.default_credentials(ip)] if default_only
+                 else candidate_pairs(ctx, ip))
         cap, timeout, delay = limits_of(ctx)
         source = f"{self.id}:{getattr(ctx.intel, 'source_name', 'intel')}"
 
@@ -164,12 +175,15 @@ class SprayAccess(Effect):
                                 "candidates": len(pairs)})
 
         user, password, who = found["user"], found["password"], found["who"]
+        label = ("assume-breach default credentials" if default_only
+                 else "credential spray")
         ctx.world.add_cred(user, password, source, ip)
         ctx.world.add_foothold(ip, user, password, "user", windows=windows)
-        ctx.world.note(ip, f"access: credential spray landed {user} "
+        ctx.world.note(ip, f"access: {label} landed {user} "
                            f"({source}) after {outcome['attempts']} attempt(s)")
         return Result(True,
-                      f"credential spray landed {user} on {ip} ({source}, "
+                      f"{label} landed {user} on {ip} ({source}, "
                       f"{outcome['attempts']} attempt(s), box calls it {who or user})",
                       data={"user": user, "password": password, "who": who,
-                            "attempts": outcome["attempts"], "source": source})
+                            "attempts": outcome["attempts"], "source": source,
+                            "default_only": default_only})

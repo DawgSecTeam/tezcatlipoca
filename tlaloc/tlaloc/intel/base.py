@@ -117,6 +117,14 @@ class Intel:
         return [(u, p) for u in self.candidate_users()
                 for p in self.candidate_passwords()]
 
+    def default_credentials(self, ip=None):
+        """The deploy's own default credential pair for a box, or None.
+
+        assume-breach seeds use this directly: the deployer already knows the box
+        account, so there is nothing to sweep for.
+        """
+        return None
+
     def known_creds(self):
         return []
 

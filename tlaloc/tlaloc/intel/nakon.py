@@ -159,6 +159,18 @@ class NakonIntel(Intel):
                 out.append(c["password"])
         return out
 
+    def default_credentials(self, ip=None):
+        """The account the deployer deployed the boxes with — assume-breach seeds it."""
+        if not ip:
+            return None
+        state = self.file(".deploy_state.json") or {}
+        box_pw = state.get("box_password")
+        if not box_pw:
+            return None
+        box = self.box_by_ip(ip) or {}
+        primary = "Administrator" if box.get("windows") else self.box_username()
+        return (primary, box_pw)
+
     def candidate_pairs(self, ip=None):
         pairs = []
         state = self.file(".deploy_state.json") or {}

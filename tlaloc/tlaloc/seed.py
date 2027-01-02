@@ -96,15 +96,23 @@ def _run_stage(ctx, ip, stage, mode, dry_run=False):
         if ctx.world.foothold(ip):
             return {"stage": stage, "effect": None, "ok": True,
                     "detail": "foothold already present"}
+        # assume-breach: the deployer already knows the box credentials, so seed
+        # with them directly (one attempt) and sweep only when that fails.
+        defaults = execute("spray_access", {"ip": ip, "default_only": "true"},
+                           ctx, source="seed")
+        if defaults.ok:
+            return {"stage": stage, "effect": "spray_access", "ok": True,
+                    "detail": defaults.detail}
         result = execute("spray_access", {"ip": ip}, ctx, source="seed")
         if not result.ok:
             # spray failure falls back to eviction-recovery (foothold may exist via a held key); ok is the fallback's, never faked
             fallback = execute("reestablish", {"ip": ip}, ctx, source="seed")
             return {"stage": stage, "effect": "spray_access",
                     "ok": bool(fallback.ok),
-                    "detail": f"spray: {result.detail} | reestablish: {fallback.detail}"}
+                    "detail": (f"defaults: {defaults.detail} | spray: {result.detail}"
+                               f" | reestablish: {fallback.detail}")}
         return {"stage": stage, "effect": "spray_access", "ok": True,
-                "detail": result.detail}
+                "detail": f"defaults did not land ({defaults.detail}); spray: {result.detail}"}
     if stage == "escalate":
         result = execute("escalate", {"ip": ip}, ctx, source="seed")
         foothold = ctx.world.foothold(ip) or {}

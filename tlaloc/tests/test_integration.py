@@ -167,7 +167,8 @@ def test_loop_refuses_to_run_off_the_red_vm(tmp_path):
 
 class _FakeEffect(Effect):
     params = {"ip": {"type": "str", "required": True},
-              "family": {"type": "str"}}
+              "family": {"type": "str"},
+              "default_only": {"type": "enum", "choices": ["true", "false"]}}
 
     def run(self, ctx, params):
         ip = params["ip"]
