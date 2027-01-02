@@ -99,6 +99,12 @@ DEFAULTS = {
         "gateway_tmpl": "",
         "task_timeout_sec": 120,
         "timeout_sec": 30,
+        # Probe each foothold with a one-command C2 task before the cycle's state is
+        # composed for the model: the channel reading must be the live channel, not
+        # the age of the last callback (a beacon blue killed stops calling home).
+        "probe_each_cycle": True,
+        "probe_timeout_sec": 25,
+        "probe_fresh_sec": 600,
     },
     "sensors": {
         "quotient_enabled": True,

@@ -125,6 +125,7 @@ class Loop:
                 self.log.emit("c2_poll_error", error=str(exc))
 
         self.verify_artifacts()
+        self.beacon_check()
 
         candidates = self.policy.candidates(self.ctx)
         include_blue = (self.ctx.cfg["sensors"].get("blue_hunting_every_n_cycles") and
@@ -349,6 +350,52 @@ class Loop:
                                     note=f"pressure budget ({count})")
             out.append(holder)
         return out
+
+    def beacon_check(self):
+        """Live C2 reachability per foothold, before this cycle's state goes to the model.
+
+        The world ledger's last-callback timestamp only moves when a beacon checks
+        in; a beacon blue killed goes quiet but the ledger still reads recently
+        seen. A one-command task round-trip is proof the channel works, so each
+        cycle probes every foothold and records the outcome on the foothold —
+        policy._channel_fresh reads it back into the state the model sees.
+        """
+        if self.ctx.c2 is None or self.ctx.dry_run:
+            return
+        if not bool((self.ctx.cfg.get("c2") or {}).get("probe_each_cycle", True)):
+            return
+        footholds = [fh for fh in self.world.footholds() if fh.get("ip")]
+        if not footholds:
+            return
+        timeout = float((self.ctx.cfg.get("c2") or {}).get("probe_timeout_sec", 25))
+
+        def probe(fh):
+            ip = fh["ip"]
+            command = "whoami" if self.ctx.is_windows(ip) else "id"
+            try:
+                record = self.ctx.c2.task(self._box_id_for_ip(ip), command,
+                                          timeout=timeout)
+            except Exception as exc:          # a dead channel must not kill the cycle
+                return ip, False, f"{type(exc).__name__}: {exc}"
+            ok = bool((record or {}).get("ok"))
+            detail = str((record or {}).get("detail")
+                         or (record or {}).get("output") or "")
+            return ip, ok, detail
+
+        try:
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=max(1, min(8, len(footholds)))) as pool:
+                results = list(pool.map(probe, footholds))
+        except Exception as exc:
+            self.log.emit("c2_probe_error", error=f"{type(exc).__name__}: {exc}")
+            return
+        for ip, ok, detail in results:
+            self.world.note_channel_probe(ip, ok, detail)
+            self.log.emit("c2_probe", ip=ip, ok=ok, detail=detail[:200])
+
+    def _box_id_for_ip(self, ip):
+        from .effects.implant_channel import box_id_for
+        return box_id_for(self.ctx, ip)
 
     def c2_probe(self):
         if self.ctx.c2 is None or self.ctx.dry_run:

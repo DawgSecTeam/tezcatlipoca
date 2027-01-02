@@ -542,6 +542,17 @@ class Policy:
         return f"{box['box']}-{box['identifier']}"
 
     def _channel_fresh(self, ip):
+        # A live probe (a command round-tripped this cycle) outranks the callback ledger: the ledger's seen_at only moves when a beacon checks in, so it never notices a beacon that blue killed.
+        probe = (((self.world.foothold(ip) or {}).get("access") or {})
+                 .get("c2_probe") or {})
+        if isinstance(probe, dict) and probe.get("at"):
+            try:
+                age = time.time() - parse_ts(probe["at"])
+            except (TypeError, ValueError):
+                age = None
+            if age is not None and age <= float(
+                    (self.cfg.get("c2") or {}).get("probe_fresh_sec", 600)):
+                return bool(probe.get("ok"))
         age = self.world.callback_age(self._box_id_for_ip(ip))
         if age is None:
             return False

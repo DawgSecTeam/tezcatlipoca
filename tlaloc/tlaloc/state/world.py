@@ -220,6 +220,17 @@ class World:
         self.save()
         return access
 
+    def note_channel_probe(self, ip, ok, detail=""):
+        """Record a live C2 round-trip for this foothold — policy._channel_fresh reads it back."""
+        access = self.note_access(ip, "c2", ok, detail)
+        fh = self.foothold(ip)
+        if fh is None:
+            return None
+        fh.setdefault("access", {})["c2_probe"] = {
+            "ok": bool(ok), "at": now_iso(), "detail": str(detail)[:200]}
+        self.save()
+        return access
+
     def preferred_access(self, ip):
         fh = self.foothold(ip) or {}
         return (fh.get("access") or {}).get("preferred")
